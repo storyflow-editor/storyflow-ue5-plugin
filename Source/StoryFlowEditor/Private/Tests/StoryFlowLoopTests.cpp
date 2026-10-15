@@ -133,6 +133,13 @@ namespace StoryFlowLoopTests
 		{ TEXT("Random Branch with every weight at zero"), TEXT("randomBranch"), TEXT(R"("options":[{"id":"only","weight":1}])"),
 			[](FScript& Script, const FString& Id) { Script.Edge(TEXT("zero"), TEXT("integer-"), Id, TEXT("integer-only")); } },
 		{ TEXT("Switch On Enum with no output for the value"), TEXT("switchOnEnum"), TEXT(R"("variable":"var_Mode","enumValues":["x"])"), nullptr },
+		{ TEXT("Switch on Enum with a value pin and no output for the value"), TEXT("switchOnEnumValue"), TEXT(R"("enumValues":["x"])"),
+			[](FScript& Script, const FString& Id)
+			{
+				Script.Node(Id + TEXT("Mode"), TEXT("getEnum"), TEXT(R"("variable":"var_Mode")"))
+					.Edge(Id + TEXT("Mode"), TEXT("enum-"), Id, TEXT("enum-1"));
+			} },
+		{ TEXT("Switch on Enum with nothing on its value pin"), TEXT("switchOnEnumValue"), TEXT(R"("enumValues":["x"])"), nullptr },
 		{ TEXT("Run Script whose output is unconnected"), TEXT("runScript"), TEXT(R"("script":"empty.json")"), nullptr },
 		{ TEXT("Block Rollback"), TEXT("blockRollback"), TEXT(""), nullptr },
 		{ TEXT("Run Flow into an Entry Flow with nothing after it"), TEXT("runFlow"), TEXT(R"("flowId":"side")"), nullptr },

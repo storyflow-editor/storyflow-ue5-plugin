@@ -971,6 +971,7 @@ protected:
 
 	// Enum Handlers
 	void HandleSwitchOnEnum(FStoryFlowNode* Node);
+	void HandleSwitchOnEnumValue(FStoryFlowNode* Node);
 	void HandleRandomBranch(FStoryFlowNode* Node);
 
 	// Media Handlers

@@ -2267,6 +2267,7 @@ const TMap<EStoryFlowNodeType, UStoryFlowComponent::FNodeHandler>& UStoryFlowCom
 		T.Add(EStoryFlowNodeType::GetEnum,    &UStoryFlowComponent::HandleGetEnum);
 		T.Add(EStoryFlowNodeType::SetEnum,    &UStoryFlowComponent::HandleSetEnum);
 		T.Add(EStoryFlowNodeType::SwitchOnEnum, &UStoryFlowComponent::HandleSwitchOnEnum);
+		T.Add(EStoryFlowNodeType::SwitchOnEnumValue, &UStoryFlowComponent::HandleSwitchOnEnumValue);
 		T.Add(EStoryFlowNodeType::RandomBranch, &UStoryFlowComponent::HandleRandomBranch);
 
 		// Logic nodes (no-op, evaluated lazily)
@@ -4301,6 +4302,33 @@ void UStoryFlowComponent::HandleSwitchOnEnum(FStoryFlowNode* Node)
 	else
 	{
 		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: switchOnEnum - No output handle found for enum value '%s'"), *EnumValue);
+	}
+}
+
+void UStoryFlowComponent::HandleSwitchOnEnumValue(FStoryFlowNode* Node)
+{
+	// The value arrives on the enum pin, so a character's or a Data Asset's enum can drive the switch
+	// as well as an enum variable. Unwired or unreadable: the empty value
+	FString EnumValue;
+	if (Evaluator)
+	{
+		EnumValue = Evaluator->EvaluateEnumInput(Node, StoryFlowHandles::In_Enum1, TEXT(""));
+	}
+
+	// The connection index matches whole handles, so one value that starts another ("Act1", "Act10")
+	// never leaves through the other's output, and the empty value matches no output
+	FString SourceHandle = StoryFlowHandles::Source(Node->Id, EnumValue);
+	const FStoryFlowConnection* Edge = ExecutionContext.FindEdgeBySourceHandle(SourceHandle);
+
+	// An unconnected output at the end of a ForEach body is a finished iteration:
+	// ProcessNextNode continues the loop
+	if (Edge || ExecutionContext.LoopStack.Num() > 0)
+	{
+		ProcessNextNode(SourceHandle);
+	}
+	else
+	{
+		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: switchOnEnumValue - No output connected for enum value '%s'"), *EnumValue);
 	}
 }
 

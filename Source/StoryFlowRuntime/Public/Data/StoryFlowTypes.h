@@ -262,7 +262,8 @@ enum class EStoryFlowNodeType : uint8
 	ArrayContainsDataAsset,
 	FindInDataAssetArray,
 	ForEachDataAssetLoop,
-	BlockRollback
+	BlockRollback,
+	SwitchOnEnumValue
 };
 
 /**

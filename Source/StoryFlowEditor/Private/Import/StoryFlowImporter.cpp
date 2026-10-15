@@ -124,8 +124,11 @@ namespace
 	    empty arrays forever.
 	    10: persist the Data Asset localization version and declaration opt-out flags, including
 	    assets whose identical source was previously imported without this metadata.
-	    11: persist the project's Maximum Script Nesting setting. */
-	constexpr const TCHAR* ImportHashSchemaVersion = TEXT("12");
+	    11: persist the project's Maximum Script Nesting setting.
+	    13: ParseNodeType learns switchOnEnumValue, so a script imported under 12
+	    that carries one (parsed then as Unknown, which Node.Type persists in the
+	    .uasset) must re-parse or the switch never takes an output. */
+	constexpr const TCHAR* ImportHashSchemaVersion = TEXT("13");
 
 	FString SerializeJsonCondensed(const TSharedRef<FJsonObject>& JsonObject)
 	{
