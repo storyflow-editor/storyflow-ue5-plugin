@@ -151,6 +151,56 @@ namespace StoryFlowSwitchOnEnumValueTests
 			return FString::Printf(TEXT("%s errors=%d"), *Line, Errors->Tags.Num());
 		}
 	};
+
+	/**
+	 * Start -> a switch over [Yes, yes] while Mood holds Value: this node reads Mood on its pin, the older
+	 * Switch on Enum (bValuePin false) names Mood itself. Yes leads to the line "capital" and yes to the line
+	 * "small", the Yes wire exported first when bCapitalFirst. The lines are not named after the values
+	 * because a script's nodes are keyed ignoring case, so "Yes" and "yes" would be one node.
+	 */
+	FScript CaseSwitch(bool bValuePin, const FString& Value, bool bCapitalFirst)
+	{
+		FScript Script;
+		if (bValuePin)
+		{
+			Script.Node(TEXT("mood"), TEXT("getEnum"), TEXT(R"("variable":"var_Mood")"))
+				.Node(TEXT("sw"), TEXT("switchOnEnumValue"), TEXT(R"("enumValues":["Yes","yes"])"))
+				.Edge(TEXT("mood"), TEXT("enum-"), TEXT("sw"), TEXT("enum-1"));
+		}
+		else
+		{
+			Script.Node(TEXT("sw"), TEXT("switchOnEnum"), TEXT(R"("variable":"var_Mood","enumValues":["Yes","yes"])"));
+		}
+		Script.Edge(TEXT("0"), TEXT(""), TEXT("sw"))
+			.Node(TEXT("capital"), TEXT("dialogue"), TEXT(R"("text":"Yes","choices":[])"))
+			.Node(TEXT("small"), TEXT("dialogue"), TEXT(R"("text":"yes","choices":[])"))
+			.Variable(TEXT("Mood"), TEXT("enum"), FString::Printf(TEXT(R"("%s")"), *Value), TEXT(R"("enumValues":["Yes","yes"])"));
+		if (bCapitalFirst)
+		{
+			Script.Edge(TEXT("sw"), TEXT("Yes"), TEXT("capital")).Edge(TEXT("sw"), TEXT("yes"), TEXT("small"));
+		}
+		else
+		{
+			Script.Edge(TEXT("sw"), TEXT("yes"), TEXT("small")).Edge(TEXT("sw"), TEXT("Yes"), TEXT("capital"));
+		}
+		return Script;
+	}
+
+	/** Yes and yes are two values with two outputs, as in the editor: each leaves through its own, whichever wire comes first. */
+	void TestCaseOutputs(FAutomationTestBase& Test, bool bValuePin)
+	{
+		FFixture F;
+		F.Script(TEXT("small_second"), CaseSwitch(bValuePin, TEXT("yes"), true));
+		F.Script(TEXT("small_first"), CaseSwitch(bValuePin, TEXT("yes"), false));
+		F.Script(TEXT("capital_first"), CaseSwitch(bValuePin, TEXT("Yes"), true));
+		F.Script(TEXT("capital_second"), CaseSwitch(bValuePin, TEXT("Yes"), false));
+		if (!Test.TestTrue(TEXT("fixture imported"), F.Import())) { return; }
+
+		Test.TestEqual(TEXT("yes leaves through yes, not through the Yes wire listed before it"), *F.Run(TEXT("small_second")), TEXT("small errors=0"));
+		Test.TestEqual(TEXT("yes leaves through yes when its wire is listed first"), *F.Run(TEXT("small_first")), TEXT("small errors=0"));
+		Test.TestEqual(TEXT("Yes leaves through Yes when its wire is listed first"), *F.Run(TEXT("capital_first")), TEXT("capital errors=0"));
+		Test.TestEqual(TEXT("Yes leaves through Yes, not through the yes wire listed before it"), *F.Run(TEXT("capital_second")), TEXT("capital errors=0"));
+	}
 }
 
 // ============================================================================
@@ -265,6 +315,27 @@ bool FStoryFlowSwitchOnEnumValueExactTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueCaseTest,
+	"StoryFlow.SwitchOnEnumValue.ValuesDifferingOnlyInCaseTakeTheirOwnOutputs",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSwitchOnEnumValueCaseTest::RunTest(const FString& Parameters)
+{
+	StoryFlowSwitchOnEnumValueTests::TestCaseOutputs(*this, /*bValuePin=*/true);
+	return true;
+}
+
+// The older Switch on Enum routes through the same connection index, so its case test sits beside this one.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumCaseTest,
+	"StoryFlow.SwitchOnEnum.ValuesDifferingOnlyInCaseTakeTheirOwnOutputs",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSwitchOnEnumCaseTest::RunTest(const FString& Parameters)
+{
+	StoryFlowSwitchOnEnumValueTests::TestCaseOutputs(*this, /*bValuePin=*/false);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueUnwiredTest,
 	"StoryFlow.SwitchOnEnumValue.UnwiredPinTakesNoOutput",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -282,6 +353,51 @@ bool FStoryFlowSwitchOnEnumValueUnwiredTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
 
 	TestEqual(TEXT("an unwired value pin takes no output"), *F.Run(TEXT("main")), TEXT("no line errors=0"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueHandleCaseTest,
+	"StoryFlow.SwitchOnEnumValue.WiresOnHandlesDifferingOnlyInCaseAreNotRead",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSwitchOnEnumValueHandleCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowSwitchOnEnumValueTests;
+	// Each script reaches the line Rival if one of its wires is read, but an end of that wire is a handle that
+	// differs from the editor's only in case. The editor does not match it, so the switch reads nothing.
+	//   pin:    Get Rel (Rival) -> Switch [Friend, Rival, Lover], landing on target-sw-Enum-1 (the pin is enum-1)
+	//   input:  Get Index (1) -> Int to Enum -> the switch, the index landing on target-conv-Integer- (integer-)
+	//   output: Get Index (1) -> Int to Enum -> the switch, leaving the conversion by source-conv-Enum- (enum-),
+	//           so Int to Enum finds no node to take its list from
+	AddExpectedError(TEXT("switchOnEnumValue - No output connected for enum value ''"), EAutomationExpectedErrorFlags::Contains, 3);
+	const TArray<FString> Values = { TEXT("Friend"), TEXT("Rival"), TEXT("Lover") };
+	const auto Conversion = [&Values](const TCHAR* IndexPin, bool bCaseOnOutput)
+	{
+		FScript Script;
+		Script.Node(TEXT("index"), TEXT("getInt"), TEXT(R"("variable":"var_Index")")).Node(TEXT("conv"), TEXT("intToEnum"))
+			.Edge(TEXT("index"), TEXT("integer-"), TEXT("conv"), IndexPin)
+			.Switch(Values, Values, bCaseOnOutput ? FString() : FString(TEXT("conv")))
+			.Variable(TEXT("Index"), TEXT("integer"), TEXT("1"));
+		if (bCaseOnOutput)
+		{
+			Script.Edge(TEXT("conv"), TEXT("Enum-"), TEXT("sw"), TEXT("enum-1"));
+		}
+		return Script;
+	};
+	FFixture F;
+	FScript Pin;
+	Pin.Node(TEXT("rel"), TEXT("getEnum"), TEXT(R"("variable":"var_Rel")"))
+		.Switch(Values, Values)
+		.Edge(TEXT("rel"), TEXT("enum-"), TEXT("sw"), TEXT("Enum-1"))
+		.Variable(TEXT("Rel"), TEXT("enum"), TEXT(R"("Rival")"), TEXT(R"("enumValues":["Friend","Rival","Lover"])"));
+	F.Script(TEXT("pin"), Pin);
+	F.Script(TEXT("input"), Conversion(TEXT("Integer-"), false));
+	F.Script(TEXT("output"), Conversion(TEXT("integer-"), true));
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	TestEqual(TEXT("a wire on a pin's handle in another case is not read"), *F.Run(TEXT("pin")), TEXT("no line errors=0"));
+	TestEqual(TEXT("a wire on a numbered pin's handle in another case is not read"), *F.Run(TEXT("input")), TEXT("no line errors=0"));
+	TestEqual(TEXT("an output handle in another case does not lead to a list"), *F.Run(TEXT("output")), TEXT("no line errors=0"));
 	return true;
 }
 

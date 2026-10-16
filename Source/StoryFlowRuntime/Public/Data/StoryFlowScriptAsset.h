@@ -9,6 +9,18 @@
 #include "StoryFlowScriptAsset.generated.h"
 
 /**
+ * TMap key functions that compare FString keys case-sensitively. FString's default hash and == ignore
+ * case. The editor's handles and node ids do not: "source-sw-Yes" and "source-sw-yes" are two outputs.
+ */
+template<typename ValueType>
+struct TStoryFlowCaseSensitiveKeyFuncs : BaseKeyFuncs<TPair<FString, ValueType>, FString, /*bInAllowDuplicateKeys*/false>
+{
+	static FORCEINLINE const FString& GetSetKey(const TPair<FString, ValueType>& Element) { return Element.Key; }
+	static FORCEINLINE bool Matches(const FString& A, const FString& B) { return A.Equals(B, ESearchCase::CaseSensitive); }
+	static FORCEINLINE uint32 GetKeyHash(const FString& Key) { return FCrc::StrCrc32(*Key); }
+};
+
+/**
  * DataAsset containing a single StoryFlow script
  */
 UCLASS(BlueprintType)
@@ -61,16 +73,16 @@ public:
 	FString ImportedSourceHash;
 #endif
 
-	// --- Non-serialized connection indices (built after import / load) ---
+	// --- Non-serialized connection indices (built after import / load), keyed case-sensitively ---
 
 	/** SourceHandle -> Connection index (first match) */
-	TMap<FString, int32> SourceHandleIndex;
+	TMap<FString, int32, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<int32>> SourceHandleIndex;
 
 	/** Source node ID -> Connection indices */
-	TMap<FString, TArray<int32>> SourceNodeIndex;
+	TMap<FString, TArray<int32>, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<TArray<int32>>> SourceNodeIndex;
 
 	/** Target node ID -> Connection indices */
-	TMap<FString, TArray<int32>> TargetNodeIndex;
+	TMap<FString, TArray<int32>, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<TArray<int32>>> TargetNodeIndex;
 
 	/** Build connection index maps. Call after Connections are populated. */
 	void BuildConnectionIndices();

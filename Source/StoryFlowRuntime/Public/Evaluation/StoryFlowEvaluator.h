@@ -238,10 +238,10 @@ private:
 	/** Evaluate a float comparison (GT, GTE, LT, LTE, EQ with NearlyEqual) */
 	bool EvaluateFloatComparison(FStoryFlowNode* Node, EStoryFlowNodeType ComparisonType);
 
-	/** Evaluate an intToEnum conversion (integer input clamped into the enum value list as an index) */
+	/** Evaluate an intToEnum conversion (integer input clamped into the enum value list as an index, empty when unwired) */
 	FString EvaluateIntToEnum(FStoryFlowNode* Node);
 
-	/** Evaluate a stringToEnum conversion (exact match passes through, else falls back to the first value) */
+	/** Evaluate a stringToEnum conversion (exact match passes through, else falls back to the first value, empty when unwired) */
 	FString EvaluateStringToEnum(FStoryFlowNode* Node);
 
 	/** Resolve the enum value list an intToEnum/stringToEnum node converts into */

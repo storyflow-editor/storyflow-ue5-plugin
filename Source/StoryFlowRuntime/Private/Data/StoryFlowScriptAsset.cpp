@@ -141,11 +141,12 @@ const FStoryFlowConnection* UStoryFlowScriptAsset::FindInputEdge(const FString& 
 
 	if (const TArray<int32>* Indices = TargetNodeIndex.Find(NodeId))
 	{
-		// Try exact match first
+		// Try exact match first. Handles match case-sensitively, as in the editor: FString's ==
+		// and StartsWith ignore case unless told otherwise.
 		for (int32 Idx : *Indices)
 		{
 			const FStoryFlowConnection& Conn = Connections[Idx];
-			if (Conn.TargetHandle == Pattern)
+			if (Conn.TargetHandle.Equals(Pattern, ESearchCase::CaseSensitive))
 			{
 				return &Conn;
 			}
@@ -163,7 +164,7 @@ const FStoryFlowConnection* UStoryFlowScriptAsset::FindInputEdge(const FString& 
 		for (int32 Idx : *Indices)
 		{
 			const FStoryFlowConnection& Conn = Connections[Idx];
-			if (Conn.TargetHandle.StartsWith(Prefix) && !Conn.TargetHandle.StartsWith(ArrayPrefix))
+			if (Conn.TargetHandle.StartsWith(Prefix, ESearchCase::CaseSensitive) && !Conn.TargetHandle.StartsWith(ArrayPrefix, ESearchCase::CaseSensitive))
 			{
 				return &Conn;
 			}

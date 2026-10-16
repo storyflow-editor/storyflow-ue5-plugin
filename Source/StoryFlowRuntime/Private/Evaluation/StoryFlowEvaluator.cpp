@@ -1775,6 +1775,11 @@ FString FStoryFlowEvaluator::EvaluateEnumInput(FStoryFlowNode* Node, const FStri
 
 FString FStoryFlowEvaluator::EvaluateIntToEnum(FStoryFlowNode* Node)
 {
+	// Unwired: the empty value, not the list's first one. The HTML runtime answers '' before it looks for a list
+	if (!Context->FindInputEdge(Node->Id, StoryFlowHandles::In_Integer))
+	{
+		return TEXT("");
+	}
 	int32 Input = EvaluateIntegerInput(Node, StoryFlowHandles::In_Integer, Node->Data.Value.GetInt(0));
 	TArray<FString> EnumValues = ResolveConversionEnumValues(Node);
 	if (EnumValues.Num() == 0)
@@ -1787,9 +1792,15 @@ FString FStoryFlowEvaluator::EvaluateIntToEnum(FStoryFlowNode* Node)
 
 FString FStoryFlowEvaluator::EvaluateStringToEnum(FStoryFlowNode* Node)
 {
+	// Unwired: the empty value, not the list's first one. The HTML runtime answers '' before it looks for a list
+	if (!Context->FindInputEdge(Node->Id, StoryFlowHandles::In_String))
+	{
+		return TEXT("");
+	}
 	FString Input = EvaluateStringInput(Node, StoryFlowHandles::In_String, Node->Data.Value.GetString());
 	TArray<FString> EnumValues = ResolveConversionEnumValues(Node);
-	if (EnumValues.Contains(Input))
+	// An exact match, as enumValues.includes is. TArray::Contains compares FStrings ignoring case
+	if (EnumValues.ContainsByPredicate([&Input](const FString& Value) { return Value.Equals(Input, ESearchCase::CaseSensitive); }))
 	{
 		return Input;
 	}
@@ -1817,7 +1828,7 @@ TArray<FString> FStoryFlowEvaluator::ResolveConversionEnumValues(FStoryFlowNode*
 	const FString EnumOutPrefix = StoryFlowHandles::Source(Node->Id, StoryFlowHandles::Out_Enum);
 	for (const FStoryFlowConnection* Conn : Script->GetEdgesFromSource(Node->Id))
 	{
-		if (!Conn || !Conn->SourceHandle.StartsWith(EnumOutPrefix))
+		if (!Conn || !Conn->SourceHandle.StartsWith(EnumOutPrefix, ESearchCase::CaseSensitive))
 		{
 			continue;
 		}
