@@ -279,6 +279,10 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 	// Clear waiting state
 	ExecutionContext.bIsWaitingForInput = false;
 
+	// A pick starts a new walk from the line on screen, and no flow frame from an earlier walk is ever
+	// returned to, so the flow count starts over here as well as where a line is shown
+	ExecutionContext.FlowCallStack.Reset();
+
 	// Clear evaluation cache for fresh evaluation
 	if (Evaluator)
 	{
@@ -363,6 +367,9 @@ void UStoryFlowComponent::AdvanceDialogue()
 	const auto InputOwner = Rollback;
 	if (InputOwner) InputOwner->BeforeLeave();
 	if (SessionGeneration != InputSession || DialogueEntrySerial != InputEntry || Rollback != InputOwner || !ExecutionContext.bIsExecuting) return;
+
+	// An advance starts a new walk too (see SelectOption)
+	ExecutionContext.FlowCallStack.Reset();
 
 	if (Evaluator)
 	{

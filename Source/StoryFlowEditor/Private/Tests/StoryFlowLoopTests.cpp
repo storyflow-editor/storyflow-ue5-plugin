@@ -1426,4 +1426,38 @@ bool FStoryFlowWalkExitFlowAfterLineTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkFlowEndingWithoutLineTest,
+	"StoryFlow.Walk.FlowEndingWithoutLinePassesFlowLimit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkFlowEndingWithoutLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// shop: line Shop. buy -> Run Flow(Voice) -> Entry Flow(Voice) -> Set Int(Done = 1) -> Play Audio with nothing
+	// after it, the shape of the example project's purchases. The walk ends without a line and Shop stays up for
+	// the next pick, which starts a new walk, so 60 purchases in a row leave Shop up with no error
+	FFixture F;
+	FScript Shop;
+	Shop.Line(TEXT("Shop"), { TEXT("buy") }).Edge(TEXT("0"), TEXT(""), TEXT("Shop"))
+		.Node(TEXT("voice"), TEXT("runFlow"), TEXT(R"("flowId":"voice")")).Edge(TEXT("Shop"), TEXT("buy"), TEXT("voice"))
+		.Node(TEXT("entry"), TEXT("entryFlow"), TEXT(R"("flowId":"voice")"))
+		.Node(TEXT("count"), TEXT("setInt"), DoneOne).Edge(TEXT("entry"), TEXT(""), TEXT("count"))
+		.Node(TEXT("play"), TEXT("playAudio")).Edge(TEXT("count"), TEXT("1"), TEXT("play"));
+	Shop.Flows.Add(TEXT(R"({"id":"voice","name":"Voice"})"));
+	F.Script(TEXT("shop"), Shop);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	for (const bool bRollback : { false, true })
+	{
+		F.Start(TEXT("shop"), bRollback);
+		for (int32 Purchase = 0; Purchase < 60; ++Purchase)
+		{
+			F.W.Component->SelectOption(TEXT("buy"));
+		}
+		TestEqual(RunLabel(bRollback) + TEXT("60 purchases whose flow ends without a line leave the line up with no error"),
+			F.State(), FString(TEXT("Shop log=[] done=1 errors=0")));
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
