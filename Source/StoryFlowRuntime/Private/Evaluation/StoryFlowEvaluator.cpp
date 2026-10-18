@@ -312,7 +312,8 @@ bool FStoryFlowEvaluator::EvaluateBooleanFromNode(FStoryFlowNode* Node, const FS
 	{
 		FString Haystack = EvaluateStringInput(Node, StoryFlowHandles::In_String1, Context->GetString(Node->Data.Value1.GetString()));
 		FString Needle = EvaluateStringInput(Node, StoryFlowHandles::In_String2, Context->GetString(Node->Data.Value2.GetString()));
-		Result = Haystack.Contains(Needle);
+		// Exact, as String.includes is in the editor: FString::Contains ignores case unless told otherwise
+		Result = Haystack.Contains(Needle, ESearchCase::CaseSensitive);
 		break;
 	}
 
