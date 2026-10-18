@@ -24,7 +24,9 @@
  * the enum pin, so whatever the evaluator reads as an enum drives it: an enum variable, a character's
  * enum variable, Int to Enum or String to Enum, the last two mapping into the list the switch carries.
  * Only the output named exactly after the value is followed: with "Act1" and "Act10" the value Act1
- * never leaves through Act10, and an unwired pin (the empty value) leaves through nothing.
+ * never leaves through Act10. A value with no output of its own, the empty value of an unwired pin
+ * among them, leaves through Default, the output with the empty suffix, or through nothing when
+ * Default is not wired either.
  *
  * The scenarios mirror the editor's switch-on-enum-value runtime test. Scripts are written in the JSON
  * export's own shape and go through the real importer, and everything is read back through the
@@ -81,6 +83,12 @@ namespace StoryFlowSwitchOnEnumValueTests
 				Edge(Source, TEXT("enum-"), TEXT("sw"), TEXT("enum-1"));
 			}
 			return *this;
+		}
+
+		/** The switch's Default output, the empty suffix (source-sw-), leading to the line "default". */
+		FScript& Default()
+		{
+			return Node(TEXT("default"), TEXT("dialogue"), TEXT(R"("text":"Default","choices":[])")).Edge(TEXT("sw"), TEXT(""), TEXT("default"));
 		}
 
 		FString Json() const
@@ -336,23 +344,86 @@ bool FStoryFlowSwitchOnEnumCaseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueDefaultTest,
+	"StoryFlow.SwitchOnEnumValue.ValueWithNoOutputOfItsOwnTakesDefault",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSwitchOnEnumValueDefaultTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowSwitchOnEnumValueTests;
+	// main: Get Mood (Sad) -> Switch [Happy, Sad] with Happy and Default wired, Happy's wire listed first. Sad
+	// has no output of its own, so it leaves through Default. Every value's handle starts with Default's
+	// (source-sw-), so a lookup by prefix would take Happy.
+	FFixture F;
+	F.Script(TEXT("main"), MoodSwitch(TEXT("Sad"), { TEXT("Happy"), TEXT("Sad") }, { TEXT("Happy") }).Default());
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	TestEqual(TEXT("a value with no output of its own leaves through Default"), *F.Run(TEXT("main")), TEXT("default errors=0"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueOwnOutputTest,
+	"StoryFlow.SwitchOnEnumValue.ValueWithItsOwnOutputDoesNotTakeDefault",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSwitchOnEnumValueOwnOutputTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowSwitchOnEnumValueTests;
+	// main: Get Mood (Sad) -> Switch [Happy, Sad] with Happy, Sad and Default wired, Default's wire listed first.
+	// Sad leaves through its own output: Default is for a value that has none.
+	FFixture F;
+	FScript Main;
+	Main.Default()
+		.Node(TEXT("mood"), TEXT("getEnum"), TEXT(R"("variable":"var_Mood")"))
+		.Switch({ TEXT("Happy"), TEXT("Sad") }, { TEXT("Happy"), TEXT("Sad") }, TEXT("mood"))
+		.Variable(TEXT("Mood"), TEXT("enum"), TEXT(R"("Sad")"), TEXT(R"("enumValues":["Happy","Sad"])"));
+	F.Script(TEXT("main"), Main);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	TestEqual(TEXT("a value with its own output leaves through it, not through the Default wire listed before it"), *F.Run(TEXT("main")), TEXT("Sad errors=0"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueCaseDefaultTest,
+	"StoryFlow.SwitchOnEnumValue.ValueDifferingOnlyInCaseFromAWiredOneTakesDefault",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSwitchOnEnumValueCaseDefaultTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowSwitchOnEnumValueTests;
+	// main: Get Mood (yes) -> Switch [Yes, yes] with Yes and Default wired. Yes is not the output of yes, which
+	// has none of its own, so yes leaves through Default.
+	FFixture F;
+	F.Script(TEXT("main"), MoodSwitch(TEXT("yes"), { TEXT("Yes"), TEXT("yes") }, { TEXT("Yes") }).Default());
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	TestEqual(TEXT("yes leaves through Default, not through Yes"), *F.Run(TEXT("main")), TEXT("default errors=0"));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueUnwiredTest,
-	"StoryFlow.SwitchOnEnumValue.UnwiredPinTakesNoOutput",
+	"StoryFlow.SwitchOnEnumValue.UnwiredPinTakesDefault",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FStoryFlowSwitchOnEnumValueUnwiredTest::RunTest(const FString& Parameters)
 {
 	using namespace StoryFlowSwitchOnEnumValueTests;
-	// main: Switch [Happy, Sad] with nothing on its value pin and both outputs wired. The empty value names no
-	// output, so the walk stops there instead of taking the first one.
+	// Switch [Happy, Sad] with nothing on its value pin and both value outputs wired. The empty value has no
+	// output of its own and is Default's, so the walk takes Default rather than the first value:
+	//   with_default:    Default wired too, after the value wires
+	//   without_default: no Default wire, so the walk stops there
 	AddExpectedError(TEXT("switchOnEnumValue - No output connected for enum value ''"), EAutomationExpectedErrorFlags::Contains, 1);
 	FFixture F;
-	FScript Main;
-	Main.Switch({ TEXT("Happy"), TEXT("Sad") }, { TEXT("Happy"), TEXT("Sad") });
-	F.Script(TEXT("main"), Main);
+	FScript WithDefault;
+	WithDefault.Switch({ TEXT("Happy"), TEXT("Sad") }, { TEXT("Happy"), TEXT("Sad") }).Default();
+	FScript WithoutDefault;
+	WithoutDefault.Switch({ TEXT("Happy"), TEXT("Sad") }, { TEXT("Happy"), TEXT("Sad") });
+	F.Script(TEXT("with_default"), WithDefault);
+	F.Script(TEXT("without_default"), WithoutDefault);
 	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
 
-	TestEqual(TEXT("an unwired value pin takes no output"), *F.Run(TEXT("main")), TEXT("no line errors=0"));
+	TestEqual(TEXT("an unwired value pin takes Default"), *F.Run(TEXT("with_default")), TEXT("default errors=0"));
+	TestEqual(TEXT("an unwired value pin with no Default wire takes no output"), *F.Run(TEXT("without_default")), TEXT("no line errors=0"));
 	return true;
 }
 
@@ -408,7 +479,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSwitchOnEnumValueUnconnectedTest,
 bool FStoryFlowSwitchOnEnumValueUnconnectedTest::RunTest(const FString& Parameters)
 {
 	using namespace StoryFlowSwitchOnEnumValueTests;
-	// main: Get Mood (Sad) -> Switch [Happy, Sad] with only Happy wired. Outside a loop the walk stops with a warning.
+	// main: Get Mood (Sad) -> Switch [Happy, Sad] with Happy wired and nothing on Sad or Default. Outside a loop
+	// the walk stops with a warning.
 	AddExpectedError(TEXT("switchOnEnumValue - No output connected for enum value 'Sad'"), EAutomationExpectedErrorFlags::Contains, 1);
 	FFixture F;
 	F.Script(TEXT("main"), MoodSwitch(TEXT("Sad"), { TEXT("Happy"), TEXT("Sad") }, { TEXT("Happy") }));

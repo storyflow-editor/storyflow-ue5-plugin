@@ -4316,9 +4316,13 @@ void UStoryFlowComponent::HandleSwitchOnEnumValue(FStoryFlowNode* Node)
 	}
 
 	// The connection index matches whole handles, so one value that starts another ("Act1", "Act10")
-	// never leaves through the other's output, and the empty value matches no output
-	FString SourceHandle = StoryFlowHandles::Source(Node->Id, EnumValue);
-	const FStoryFlowConnection* Edge = ExecutionContext.FindEdgeBySourceHandle(SourceHandle);
+	// never leaves through the other's output. A value with no output of its own leaves through Default,
+	// the output with the empty suffix, which is the empty value's own output too
+	const FString ValueHandle = StoryFlowHandles::Source(Node->Id, EnumValue);
+	const FString DefaultHandle = StoryFlowHandles::Source(Node->Id, StoryFlowHandles::Out_Default);
+	const FStoryFlowConnection* ValueEdge = ExecutionContext.FindEdgeBySourceHandle(ValueHandle);
+	const FString& SourceHandle = ValueEdge ? ValueHandle : DefaultHandle;
+	const FStoryFlowConnection* Edge = ValueEdge ? ValueEdge : ExecutionContext.FindEdgeBySourceHandle(DefaultHandle);
 
 	// An unconnected output at the end of a ForEach body is a finished iteration:
 	// ProcessNextNode continues the loop
