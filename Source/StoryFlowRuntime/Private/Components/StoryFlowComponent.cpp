@@ -301,6 +301,8 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 		FStoryFlowNode* DialogueNode = ExecutionContext.GetNode(DialogueNodeId);
 		if (DialogueNode && DialogueNode->Type == EStoryFlowNodeType::Dialogue)
 		{
+			// Showing the line again ends this walk too, so the flow count restarts as in HandleDialogue
+			ExecutionContext.FlowCallStack.Reset();
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(DialogueNode);
 			ExecutionContext.bIsWaitingForInput = true;
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
@@ -377,6 +379,8 @@ void UStoryFlowComponent::AdvanceDialogue()
 		FStoryFlowNode* DialogueNode = ExecutionContext.GetNode(DialogueNodeId);
 		if (DialogueNode && DialogueNode->Type == EStoryFlowNodeType::Dialogue)
 		{
+			// Showing the line again ends this walk too, so the flow count restarts as in HandleDialogue
+			ExecutionContext.FlowCallStack.Reset();
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(DialogueNode);
 			ExecutionContext.bIsWaitingForInput = true;
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
@@ -2744,6 +2748,12 @@ void UStoryFlowComponent::HandleDialogue(FStoryFlowNode* Node)
 	{
 		Evaluator->ClearCache();
 	}
+
+	// A line ends the walk that led to it. Run Flow is a jump, so the flow frames pushed on the way are never
+	// returned to, and a story that loops back through Run Flow (a menu's Back, a shop) piled them up until the
+	// 50-frame limit stopped it. That limit is for loops with no pause, so the count restarts here. Exit flows
+	// push and pop in one step.
+	ExecutionContext.FlowCallStack.Reset();
 
 	// Build dialogue state
 	ExecutionContext.CurrentDialogueState = BuildDialogueState(Node);

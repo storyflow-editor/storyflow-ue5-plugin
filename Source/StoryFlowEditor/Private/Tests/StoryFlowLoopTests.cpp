@@ -1314,4 +1314,116 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ============================================================================
+// Run Flow loops and the flow depth limit
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkRunFlowThroughLineTest,
+	"StoryFlow.Walk.RunFlowLoopThroughLinePassesFlowLimit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkRunFlowThroughLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// menu: line Menu. again -> Run Flow(Start), back onto Menu. side -> Run Flow(Side) -> Entry Flow(Side) with
+	//       nothing after it, so Menu is shown again. on -> line Note, which advances into Run Flow(Side) the same way.
+	// Every Run Flow pushes a flow frame and only an End pops one, so each lap left one behind until the 50-frame
+	// limit stopped the story. A line ends the walk that led to it, and showing it, or showing it again, starts the
+	// count over, so each loop runs 60 laps
+	FFixture F;
+	FScript Menu;
+	Menu.Line(TEXT("Menu"), { TEXT("again"), TEXT("side"), TEXT("on") }).Edge(TEXT("0"), TEXT(""), TEXT("Menu"))
+		.Node(TEXT("back"), TEXT("runFlow"), TEXT(R"("flowId":"start")")).Edge(TEXT("Menu"), TEXT("again"), TEXT("back"))
+		.Node(TEXT("toSide"), TEXT("runFlow"), TEXT(R"("flowId":"side")")).Edge(TEXT("Menu"), TEXT("side"), TEXT("toSide"))
+		.Node(TEXT("entry"), TEXT("entryFlow"), TEXT(R"("flowId":"side")"))
+		.Line(TEXT("Note")).Edge(TEXT("Menu"), TEXT("on"), TEXT("Note"))
+		.Node(TEXT("noteSide"), TEXT("runFlow"), TEXT(R"("flowId":"side")")).Edge(TEXT("Note"), TEXT(""), TEXT("noteSide"));
+	Menu.Flows.Add(TEXT(R"({"id":"side","name":"Side"})"));
+	F.Script(TEXT("menu"), Menu);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	const auto Laps = [&F](const TFunctionRef<void()> Lap)
+	{
+		for (int32 Index = 0; Index < 60; ++Index) { Lap(); }
+		return F.State();
+	};
+	for (const bool bRollback : { false, true })
+	{
+		const FString Run = RunLabel(bRollback);
+		F.Start(TEXT("menu"), bRollback);
+		TestEqual(Run + TEXT("60 laps back to Start through the line"),
+			Laps([&F] { F.W.Component->SelectOption(TEXT("again")); }), FString(TEXT("Menu log=[] done=0 errors=0")));
+		F.Start(TEXT("menu"), bRollback);
+		TestEqual(Run + TEXT("60 laps of an option whose Run Flow ends with nothing after it"),
+			Laps([&F] { F.W.Component->SelectOption(TEXT("side")); }), FString(TEXT("Menu log=[] done=0 errors=0")));
+		F.Start(TEXT("menu"), bRollback);
+		F.W.Component->SelectOption(TEXT("on"));
+		TestEqual(Run + TEXT("60 laps of a line that advances into a Run Flow ending with nothing after it"),
+			Laps([&F] { F.W.Component->AdvanceDialogue(); }), FString(TEXT("Note log=[] done=0 errors=0")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkRunFlowWithoutLineTest,
+	"StoryFlow.Walk.RunFlowLoopWithoutLineStopsAtFlowLimit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkRunFlowWithoutLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// spin: Run Flow(Spin) -> Entry Flow(Spin) -> Run Flow(Spin) and round again, with no line to pause at. This is
+	// the loop the limit is for: it still stops at 50 frames with the error
+	FFixture F;
+	FScript Spin;
+	Spin.Node(TEXT("go"), TEXT("runFlow"), TEXT(R"("flowId":"spin")")).Edge(TEXT("0"), TEXT(""), TEXT("go"))
+		.Node(TEXT("entry"), TEXT("entryFlow"), TEXT(R"("flowId":"spin")"))
+		.Node(TEXT("again"), TEXT("runFlow"), TEXT(R"("flowId":"spin")")).Edge(TEXT("entry"), TEXT(""), TEXT("again"));
+	Spin.Flows.Add(TEXT(R"({"id":"spin","name":"Spin"})"));
+	F.Script(TEXT("spin"), Spin);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+	AddExpectedError(TEXT("StoryFlow Error: Too many nested flows"), EAutomationExpectedErrorFlags::Contains, 2);
+
+	for (const bool bRollback : { false, true })
+	{
+		F.Start(TEXT("spin"), bRollback);
+		TestEqual(RunLabel(bRollback) + TEXT("a Run Flow loop with no line in it stops at the limit"),
+			FString::Join(F.Errors->Tags, TEXT("|")), FString(TEXT("Too many nested flows - possible infinite loop")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkExitFlowAfterLineTest,
+	"StoryFlow.Walk.ExitFlowAfterLineLeavesThroughCallerExit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkExitFlowAfterLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// main: Run Script(sub), its Quit exit into line Quit and its default output into line Normal.
+	// sub: line Inside. leave -> Run Flow(Quit, an exit flow). The line empties the flow stack before the exit is
+	// taken, and an exit flow pushes its frame and ends in one step, so the story leaves through Quit
+	FFixture F;
+	FScript Sub;
+	Sub.Line(TEXT("Inside"), { TEXT("leave") }).Edge(TEXT("0"), TEXT(""), TEXT("Inside"))
+		.Node(TEXT("quit"), TEXT("runFlow"), TEXT(R"("flowId":"quit")")).Edge(TEXT("Inside"), TEXT("leave"), TEXT("quit"));
+	Sub.Flows.Add(TEXT(R"({"id":"quit","name":"Quit","isExit":true})"));
+	FScript Main;
+	Main.Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"sub.json")")).Edge(TEXT("0"), TEXT(""), TEXT("call"))
+		.Line(TEXT("Quit")).Line(TEXT("Normal"))
+		.Edge(TEXT("call"), TEXT("exit-quit"), TEXT("Quit")).Edge(TEXT("call"), TEXT("output"), TEXT("Normal"));
+	F.Script(TEXT("main"), Main);
+	F.Script(TEXT("sub"), Sub);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	for (const bool bRollback : { false, true })
+	{
+		const FString Run = RunLabel(bRollback);
+		F.Start(TEXT("main"), bRollback);
+		TestEqual(Run + TEXT("the called script shows its line"), F.Line(), FString(TEXT("Inside")));
+		F.W.Component->SelectOption(TEXT("leave"));
+		TestEqual(Run + TEXT("the exit flow leaves through the caller's Quit route"), F.State(), FString(TEXT("Quit log=[] done=0 errors=0")));
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
