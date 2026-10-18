@@ -127,8 +127,11 @@ namespace
 	    11: persist the project's Maximum Script Nesting setting.
 	    13: ParseNodeType learns switchOnEnumValue, so a script imported under 12
 	    that carries one (parsed then as Unknown, which Node.Type persists in the
-	    .uasset) must re-parse or the switch never takes an output. */
-	constexpr const TCHAR* ImportHashSchemaVersion = TEXT("13");
+	    .uasset) must re-parse or the switch never takes an output.
+	    14: character variables whose names differ only in case are kept apart, the
+	    later one keyed by its id, so a character imported under 13, which merged
+	    them into one, must re-parse to get the other back. */
+	constexpr const TCHAR* ImportHashSchemaVersion = TEXT("14");
 
 	FString SerializeJsonCondensed(const TSharedRef<FJsonObject>& JsonObject)
 	{
@@ -1594,7 +1597,9 @@ void UStoryFlowImporter::ParseVariables(const TSharedPtr<FJsonObject>& Variables
 		if (VarObject.IsValid())
 		{
 			FStoryFlowVariable Variable = ParseVariable(VariableId, VarObject);
-			FString Key = (bKeyByName && !Variable.Name.IsEmpty()) ? Variable.Name : VariableId;
+			// A TMap ignores case and the editor's names do not, so a name that differs only in case
+			// from one already stored keys its variable by id: both variables are kept
+			FString Key = (bKeyByName && !Variable.Name.IsEmpty() && !OutVariables.Contains(Variable.Name)) ? Variable.Name : VariableId;
 			OutVariables.Add(Key, MoveTemp(Variable));
 		}
 	}

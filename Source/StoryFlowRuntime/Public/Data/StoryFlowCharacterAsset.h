@@ -25,7 +25,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	FString Image;
 
-	/** Character-specific variables */
+	/** Character-specific variables, keyed as FStoryFlowCharacterDef::Variables is */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	TMap<FString, FStoryFlowVariable> Variables;
 

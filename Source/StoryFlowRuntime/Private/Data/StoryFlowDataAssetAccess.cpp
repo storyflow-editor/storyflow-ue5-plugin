@@ -95,7 +95,7 @@ namespace
 			return true;
 		}
 
-		const FStoryFlowVariable* Variable = CharDef.Variables.Find(VariableName);
+		const FStoryFlowVariable* Variable = CharDef.FindVariable(VariableName);
 		if (!Variable || Variable->bIsArray || !DataAssetAccessorTypeMatches(Variable->Type, ExpectedType))
 		{
 			return false;
@@ -127,7 +127,7 @@ namespace
 			return true;
 		}
 
-		FStoryFlowVariable* Variable = CharDef.Variables.Find(VariableName);
+		FStoryFlowVariable* Variable = CharDef.FindVariable(VariableName);
 		if (!Variable || Variable->bIsArray || !DataAssetAccessorTypeMatches(Variable->Type, ExpectedType))
 		{
 			return false;
@@ -150,7 +150,7 @@ namespace
 			return true;
 		}
 
-		const FStoryFlowVariable* Variable = CharDef.Variables.Find(VariableName);
+		const FStoryFlowVariable* Variable = CharDef.FindVariable(VariableName);
 		if (!Variable)
 		{
 			return false;

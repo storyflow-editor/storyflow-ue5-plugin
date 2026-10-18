@@ -1305,9 +1305,17 @@ struct STORYFLOWRUNTIME_API FStoryFlowCharacterDef
 	UPROPERTY()
 	TObjectPtr<UTexture2D> CachedImage = nullptr;
 
-	/** Character-specific variables */
+	/**
+	 * Character-specific variables, keyed by name. A TMap ignores case and the editor's names do not, so a
+	 * name that differs only in case from one already stored is keyed by its variable's id. Find a
+	 * variable with FindVariable rather than by key.
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	TMap<FString, FStoryFlowVariable> Variables;
+
+	/** The variable whose id is IdOrName, else the one named exactly IdOrName, as the editor matches. Null when neither is. */
+	FStoryFlowVariable* FindVariable(const FString& IdOrName);
+	const FStoryFlowVariable* FindVariable(const FString& IdOrName) const;
 };
 
 // ============================================================================

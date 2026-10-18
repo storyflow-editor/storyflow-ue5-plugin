@@ -1522,7 +1522,7 @@ FStoryFlowVariant UStoryFlowComponent::GetCharacterVariable(const FString& Chara
 	}
 
 	// Find custom variable
-	if (const FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (const FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
 	{
 		return Variable->Value;
 	}
@@ -1560,7 +1560,7 @@ void UStoryFlowComponent::SetCharacterVariable(const FString& CharacterPath, con
 	}
 
 	// Find and set custom variable
-	if (FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
 	{
 		Variable->Value = Value;
 		InvalidateVariableReads();
@@ -1624,7 +1624,11 @@ TArray<FString> UStoryFlowComponent::GetCharacterVariableNames(const FString& Ch
 	TArray<FString> Out;
 	if (FStoryFlowCharacterDef* CharDef = FindCharacter(CharacterPath))
 	{
-		CharDef->Variables.GetKeys(Out);
+		// The names, not the keys: a name that differs only in case from another is keyed by its id
+		for (const TPair<FString, FStoryFlowVariable>& Pair : CharDef->Variables)
+		{
+			Out.Add(Pair.Value.Name.IsEmpty() ? Pair.Key : Pair.Value.Name);
+		}
 	}
 	return Out;
 }
@@ -1771,7 +1775,7 @@ bool UStoryFlowComponent::GetCharacterBoolVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return false;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		return Var->Value.GetBool();
 	}
@@ -1785,7 +1789,7 @@ void UStoryFlowComponent::SetCharacterBoolVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetBool(bValue);
@@ -1803,7 +1807,7 @@ int32 UStoryFlowComponent::GetCharacterIntVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return 0;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		return Var->Value.GetInt();
 	}
@@ -1817,7 +1821,7 @@ void UStoryFlowComponent::SetCharacterIntVariable(UStoryFlowCharacterAsset* Char
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetInt(Value);
@@ -1835,7 +1839,7 @@ float UStoryFlowComponent::GetCharacterFloatVariable(UStoryFlowCharacterAsset* C
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return 0.0f;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		return Var->Value.GetFloat();
 	}
@@ -1849,7 +1853,7 @@ void UStoryFlowComponent::SetCharacterFloatVariable(UStoryFlowCharacterAsset* Ch
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetFloat(Value);
@@ -1913,7 +1917,7 @@ FString UStoryFlowComponent::GetCharacterStringVariable(UStoryFlowCharacterAsset
 		return CharDef->Image;
 	}
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		return Var->Value.GetString();
 	}
@@ -1943,7 +1947,7 @@ void UStoryFlowComponent::SetCharacterStringVariable(UStoryFlowCharacterAsset* C
 		return;
 	}
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetString(Value);
@@ -1967,7 +1971,7 @@ void UStoryFlowComponent::SetCharacterEnumVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetEnum(Value);
@@ -4704,7 +4708,7 @@ void UStoryFlowComponent::HandleSetCharacterVar(FStoryFlowNode* Node)
 		{
 			bMutated = true;
 		}
-		else if (PreCharDef->Variables.Contains(VariableName))
+		else if (PreCharDef->FindVariable(VariableName))
 		{
 			// Contract §5 type-mismatch pin (character-contract type-mismatch-write-refused):
 			// a write whose node snapshot disagrees with the declaration is REFUSED, exactly
@@ -4713,7 +4717,7 @@ void UStoryFlowComponent::HandleSetCharacterVar(FStoryFlowNode* Node)
 			// evidence of a mismatch — both stay ungated.
 			if (!VariableType.IsEmpty())
 			{
-				const FStoryFlowVariable* Declaration = PreCharDef->Variables.Find(VariableName);
+				const FStoryFlowVariable* Declaration = PreCharDef->FindVariable(VariableName);
 				if (Declaration && !StoryFlowDataAssets::DeclMatchesNodeData(*Declaration, Node->Data))
 				{
 					UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: SetCharacterVar type mismatch - variable '%s' on '%s' does not declare the node snapshot's type - write refused"), *VariableName, *CharacterPath);

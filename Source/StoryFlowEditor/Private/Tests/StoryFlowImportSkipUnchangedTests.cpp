@@ -387,7 +387,8 @@ bool FStoryFlowImportHashSchemaSaltTest::RunTest(const FString& Parameters)
 	// 7 -> 8 because ParseNodeType learned the type and a persisted Unknown must re-parse):
 	// a hash recorded under the old salt can never match one computed under the new, so the
 	// skip comparison fails and the asset re-parses. This test pins both halves — the salt is
-	// exactly "13" for switchOnEnumValue, and a stale old-salt hash re-imports.
+	// exactly "14" for character variables whose names differ only in case, and a stale old-salt
+	// hash re-imports.
 	UEditorAssetLibrary::DeleteDirectory(TestRoot);
 
 	TSharedPtr<FJsonObject> V1 = ScriptV1();
@@ -404,13 +405,13 @@ bool FStoryFlowImportHashSchemaSaltTest::RunTest(const FString& Parameters)
 
 	// A script's hash parts are exactly {condensed source JSON, script path}.
 	const TArray<FString> HashParts = { CondenseJson(V1), TEXT("salt/subject") };
-	const FString CurrentSaltHash = HashWithSalt(TEXT("13"), HashParts);
-	const FString OldSaltHash = HashWithSalt(TEXT("12"), HashParts);
+	const FString CurrentSaltHash = HashWithSalt(TEXT("14"), HashParts);
+	const FString OldSaltHash = HashWithSalt(TEXT("13"), HashParts);
 
-	TestEqual(TEXT("the recorded hash is salted with schema version 13"), Imported->ImportedSourceHash, CurrentSaltHash);
+	TestEqual(TEXT("the recorded hash is salted with schema version 14"), Imported->ImportedSourceHash, CurrentSaltHash);
 	TestNotEqual(TEXT("a hash recorded under the old salt can never match"), CurrentSaltHash, OldSaltHash);
 
-	// Simulate an asset last written under import schema 12: same source, old-salt hash.
+	// Simulate an asset last written under import schema 13: same source, old-salt hash.
 	// The re-import must NOT skip — it must re-parse and re-record the current hash.
 	Imported->ImportedSourceHash = OldSaltHash;
 	UStoryFlowScriptAsset* Reimported = UStoryFlowImporter::ImportScriptFromJson(V1, TEXT("salt/subject"), TestRoot);

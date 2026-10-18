@@ -327,6 +327,36 @@ void DeepCopyMapVariants(TMap<FString, FStoryFlowVariant>& Variants)
 	}
 }
 
+const FStoryFlowVariable* FStoryFlowCharacterDef::FindVariable(const FString& IdOrName) const
+{
+	if (IdOrName.IsEmpty())
+	{
+		return nullptr;
+	}
+	// The editor's findCharacterVariable: the id first, then the exact name. Not the map key, which
+	// ignores case and is an id for a name that differs only in case from another
+	for (const TPair<FString, FStoryFlowVariable>& Pair : Variables)
+	{
+		if (Pair.Value.Id.Equals(IdOrName, ESearchCase::CaseSensitive))
+		{
+			return &Pair.Value;
+		}
+	}
+	for (const TPair<FString, FStoryFlowVariable>& Pair : Variables)
+	{
+		if (Pair.Value.Name.Equals(IdOrName, ESearchCase::CaseSensitive))
+		{
+			return &Pair.Value;
+		}
+	}
+	return nullptr;
+}
+
+FStoryFlowVariable* FStoryFlowCharacterDef::FindVariable(const FString& IdOrName)
+{
+	return const_cast<FStoryFlowVariable*>(static_cast<const FStoryFlowCharacterDef*>(this)->FindVariable(IdOrName));
+}
+
 EStoryFlowVariableType ParseVariableType(const FString& TypeString)
 {
 	// A scanned table, not a TMap, BECAUSE it must be exact: FString's TMap key funcs hash and

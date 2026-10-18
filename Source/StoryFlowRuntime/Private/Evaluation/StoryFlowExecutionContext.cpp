@@ -385,7 +385,7 @@ FStoryFlowVariable* FStoryFlowExecutionContext::FindCharacterVariable(const FStr
 	// be answered here. That is correct for every caller: this function serves the map and
 	// array paths, and the builtins are scalar strings. Builtin-aware access goes through
 	// SetCharacterVariable / GetCharacterVariableValue below.
-	return CharDef->Variables.Find(VariableName);
+	return CharDef->FindVariable(VariableName);
 }
 
 void FStoryFlowExecutionContext::SetCharacterVariable(const FString& CharacterPath, const FString& VariableName, const FStoryFlowVariant& Value)
@@ -416,7 +416,7 @@ void FStoryFlowExecutionContext::SetCharacterVariable(const FString& CharacterPa
 	}
 
 	// Find and set custom variable
-	if (FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
 	{
 		Variable->Value = Value;
 		NotifyStateChanged();
@@ -453,7 +453,7 @@ FStoryFlowVariant FStoryFlowExecutionContext::GetCharacterVariableValue(const FS
 	}
 
 	// Find custom variable
-	if (const FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (const FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
 	{
 		return Variable->Value;
 	}
