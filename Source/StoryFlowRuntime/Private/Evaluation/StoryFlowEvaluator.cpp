@@ -744,8 +744,12 @@ int32 FStoryFlowEvaluator::EvaluateIntegerFromNode(FStoryFlowNode* Node, const F
 
 	case EStoryFlowNodeType::FloatToInt:
 	{
-		float Input = EvaluateFloatInput(Node, StoryFlowHandles::In_Float, Node->Data.Value.GetFloat(0.0f));
-		Result = FMath::FloorToInt(Input);
+		// Math.round, as the editor converts: the nearest integer, an exact half toward +infinity (2.5 -> 3,
+		// -2.5 -> -2). floor(x) plus the fraction's carry rather than floor(x + 0.5), which rounds the float
+		// just below a half up to 1; in double, where x - floor(x) is exact for every float x
+		const double Input = EvaluateFloatInput(Node, StoryFlowHandles::In_Float, Node->Data.Value.GetFloat(0.0f));
+		const double Floor = FMath::FloorToDouble(Input);
+		Result = FMath::FloorToInt32(Floor) + (Input - Floor >= 0.5 ? 1 : 0);
 		break;
 	}
 
