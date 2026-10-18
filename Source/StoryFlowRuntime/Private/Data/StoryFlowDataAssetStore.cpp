@@ -31,12 +31,12 @@ namespace StoryFlowDataAssets
 		 * seed format enforces it and a hand-edited export can carry two. Between LEVELS the
 		 * root-most declaration still wins — that rule lives in the walk, not here.
 		 */
-		const FStoryFlowVariable* FindDeclaredOnLevelByName(const FStoryFlowDataAssetDef& Level, const FString& VariableName)
+		const FStoryFlowVariable* FindDeclaredOnLevelByName(const FStoryFlowDataAssetDef& Level, const FString& VariableName, ESearchCase::Type SearchCase)
 		{
 			for (const FStoryFlowVariable& Variable : Level.Variables)
 			{
-				// Exact, as the editor's decl.name === name: HP and hp are two variables
-				if (Variable.Name.Equals(VariableName, ESearchCase::CaseSensitive))
+				// Exact by default, as the editor's decl.name === name: HP and hp are two variables
+				if (Variable.Name.Equals(VariableName, SearchCase))
 				{
 					return &Variable;
 				}
@@ -194,7 +194,7 @@ namespace StoryFlowDataAssets
 		return Declared;
 	}
 
-	const FStoryFlowVariable* FindDeclarationByName(const FSeed& Seed, const FString& AssetId, const FString& VariableName)
+	const FStoryFlowVariable* FindDeclarationByName(const FSeed& Seed, const FString& AssetId, const FString& VariableName, ESearchCase::Type SearchCase)
 	{
 		// Same walk, same root-most-wins rule as FindDeclaration — only the match differs. Two
 		// shapes reach this, and they are not the same problem:
@@ -212,7 +212,7 @@ namespace StoryFlowDataAssets
 		const FStoryFlowVariable* Declared = nullptr;
 		WalkChain(Seed, AssetId, [&](const FStoryFlowDataAssetDef& Level)
 		{
-			if (const FStoryFlowVariable* Decl = FindDeclaredOnLevelByName(Level, VariableName))
+			if (const FStoryFlowVariable* Decl = FindDeclaredOnLevelByName(Level, VariableName, SearchCase))
 			{
 				if (Declared && Declared->Id != Decl->Id)
 				{

@@ -118,12 +118,15 @@ namespace StoryFlowDataAssets
 	 * (the contract keys the whole system that way, and ids survive a rename), while a Blueprint
 	 * author holds an asset reference and the name they typed in the editor. The declaration the
 	 * caller gets back carries the id, so a name is resolved to an id exactly once, at the
-	 * boundary — nothing downstream of here knows names exist. The name matches exactly, as the
-	 * reference implementation's declarationByName does: "HP" and "hp" are two variables.
+	 * boundary — nothing downstream of here knows names exist. The name matches exactly by default,
+	 * as the reference implementation's declarationByName does: "HP" and "hp" are two variables.
+	 * IgnoreCase is for the Blueprint and C++ accessors alone, which fall back to it when no name
+	 * matches exactly, because they ignored case before (StoryFlowDataAssetAccess).
 	 *
 	 * Returned by pointer INTO the seed; see FindDeclaration.
 	 */
-	STORYFLOWRUNTIME_API const FStoryFlowVariable* FindDeclarationByName(const FSeed& Seed, const FString& AssetId, const FString& VariableName);
+	STORYFLOWRUNTIME_API const FStoryFlowVariable* FindDeclarationByName(const FSeed& Seed, const FString& AssetId, const FString& VariableName,
+		ESearchCase::Type SearchCase = ESearchCase::CaseSensitive);
 
 	/**
 	 * The display NAMES of every variable `AssetId`'s chain DECLARES (contract §11.1) — the Get

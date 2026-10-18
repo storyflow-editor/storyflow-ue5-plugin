@@ -195,6 +195,13 @@ namespace
 		const FStoryFlowVariable* Declaration = StoryFlowDataAssets::FindDeclarationByName(*OutStore.Seed, DataAsset->AssetId, VariableName);
 		if (!Declaration)
 		{
+			// No exact match: the name in another case, which these accessors accepted before and game
+			// code may rely on. Only here: {Asset.Field} in text and Get Variable Names stay exact, as
+			// the editor is.
+			Declaration = StoryFlowDataAssets::FindDeclarationByName(*OutStore.Seed, DataAsset->AssetId, VariableName, ESearchCase::IgnoreCase);
+		}
+		if (!Declaration)
+		{
 			UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Data Asset '%s' declares no variable named '%s' on its chain"), *DataAsset->AssetId, *VariableName);
 		}
 		return Declaration;

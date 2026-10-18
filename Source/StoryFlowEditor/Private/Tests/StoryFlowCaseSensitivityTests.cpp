@@ -5,6 +5,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Components/StoryFlowComponent.h"
+#include "Data/StoryFlowDataAssetAsset.h"
 #include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowTypes.h"
 #include "Data/StoryFlowScriptAsset.h"
@@ -329,6 +330,67 @@ bool FStoryFlowBlueprintVariableNameCaseTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("and leaves Score alone"), W.Component->GetIntVariable(TEXT("Score"), true), 1);
 	}
 	W.Component->StopDialogue();
+	W.Subsystem->SetProject(nullptr);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDataAssetAccessorNameCaseTest,
+	"StoryFlow.CaseSensitivity.DataAssetAccessorsPreferExactCase",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDataAssetAccessorNameCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowCaseSensitivityTests;
+
+	StoryFlowTestWorld::FScopedWorld W;
+	if (!TestTrue(TEXT("world initializes"), W.Init()))
+	{
+		return false;
+	}
+
+	// Sword declares Damage, and Stats declares Score and score, two variables. The accessors that take a name
+	// find the exact case first and, with no exact match, a name in another case, as game code written against
+	// the old lookup expects. {Asset.Field} in text and Get Variable Names stay exact, as in the editor
+	UStoryFlowProjectAsset* Project = NewObject<UStoryFlowProjectAsset>(GetTransientPackage());
+	FGCObjectScopeGuard ProjectGuard(Project);
+	UStoryFlowDataAssetAsset* Sword = NewObject<UStoryFlowDataAssetAsset>(GetTransientPackage());
+	Sword->AssetId = TEXT("da_sword");
+	Sword->Variables.Add(IntVariable(TEXT("sword_damage"), TEXT("Damage"), 12));
+	Project->DataAssets.Add(Sword->AssetId, Sword);
+	UStoryFlowDataAssetAsset* Stats = NewObject<UStoryFlowDataAssetAsset>(GetTransientPackage());
+	Stats->AssetId = TEXT("da_stats");
+	Stats->Variables.Add(IntVariable(TEXT("score_up"), TEXT("Score"), 1));
+	Stats->Variables.Add(IntVariable(TEXT("score_low"), TEXT("score"), 2));
+	Project->DataAssets.Add(Stats->AssetId, Stats);
+	W.Subsystem->SetProject(Project);
+
+	bool bFound = false;
+	TestEqual(TEXT("damage finds Damage"), W.Subsystem->GetDataAssetIntVariable(Sword, TEXT("damage"), bFound), 12);
+	TestTrue(TEXT("and reports it found"), bFound);
+	TestEqual(TEXT("on the component too, DAMAGE finds Damage"), W.Component->GetDataAssetIntVariable(Sword, TEXT("DAMAGE"), bFound), 12);
+	TestEqual(TEXT("Score reads Score"), W.Subsystem->GetDataAssetIntVariable(Stats, TEXT("Score"), bFound), 1);
+	TestEqual(TEXT("score reads score"), W.Subsystem->GetDataAssetIntVariable(Stats, TEXT("score"), bFound), 2);
+	TestEqual(TEXT("Get Variable Names lists both"), *FString::Join(W.Subsystem->GetDataAssetVariableNames(Stats), TEXT(",")), TEXT("Score,score"));
+
+	// {Asset.Field} in text and the Get Variable Names node, over the same store
+	FStoryFlowExecutionContext Context;
+	Context.InitializeWithSubsystem(Project, nullptr, &W.Subsystem->GetGlobalVariables(), nullptr, nullptr, W.Subsystem->GetDataAssetStore());
+	FStoryFlowVariable SwordRef;
+	SwordRef.Id = TEXT("var_sword");
+	SwordRef.Name = TEXT("Sword");
+	SwordRef.Type = EStoryFlowVariableType::DataAsset;
+	SwordRef.Value.SetDataAsset(Sword->AssetId);
+	Context.LocalVariables.Add(SwordRef.Id, SwordRef);
+	TestEqual(TEXT("{Sword.Damage} reads Damage"), *Context.InterpolateVariables(TEXT("{Sword.Damage}")), TEXT("12"));
+	TestEqual(TEXT("{Sword.damage} names no variable and is left as written"), *Context.InterpolateVariables(TEXT("{Sword.damage}")), TEXT("{Sword.damage}"));
+	TestEqual(TEXT("the Get Variable Names node lists both"), *FString::Join(Context.GetDataAssetVariableNames(Stats->AssetId), TEXT(",")), TEXT("Score,score"));
+
+	TestTrue(TEXT("a write to DAMAGE lands"), W.Subsystem->SetDataAssetIntVariable(Sword, TEXT("DAMAGE"), 30));
+	TestEqual(TEXT("on Damage"), W.Subsystem->GetDataAssetIntVariable(Sword, TEXT("Damage"), bFound), 30);
+	W.Subsystem->SetDataAssetIntVariable(Stats, TEXT("score"), 5);
+	TestEqual(TEXT("a write to score lands on score"), W.Subsystem->GetDataAssetIntVariable(Stats, TEXT("score"), bFound), 5);
+	TestEqual(TEXT("and leaves Score alone"), W.Subsystem->GetDataAssetIntVariable(Stats, TEXT("Score"), bFound), 1);
+
 	W.Subsystem->SetProject(nullptr);
 	return true;
 }
