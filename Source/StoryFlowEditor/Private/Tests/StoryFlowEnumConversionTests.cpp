@@ -388,4 +388,51 @@ bool FStoryFlowEnumConversionNoListTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowEnumConversionFirstWireTest,
+	"StoryFlow.EnumConversions.ListComesFromTheFirstEnumWireOnly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowEnumConversionFirstWireTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowEnumConversionTestHelpers;
+
+	// Int to Enum (index 1) feeds the Set Enum, whose variable lists apple/banana/cherry, and one more node: a
+	// switch listing Friend/Rival, or an Enum to String with no list. The editor takes the list from the first
+	// enum wire in connection order (edges.find) and never looks at a second one
+	const auto Build = [](bool bOtherHasList, bool bOtherFirst)
+	{
+		UStoryFlowScriptAsset* Script = BuildConversionScript(EStoryFlowNodeType::IntToEnum, TEXT("intToEnum"), FStoryFlowVariant::FromInt(1), {}, AppleBananaCherry());
+		FStoryFlowNode Other;
+		Other.Id = TEXT("5");
+		Other.Type = bOtherHasList ? EStoryFlowNodeType::SwitchOnEnumValue : EStoryFlowNodeType::EnumToString;
+		Other.TypeString = bOtherHasList ? TEXT("switchOnEnumValue") : TEXT("enumToString");
+		if (bOtherHasList)
+		{
+			Other.Data.EnumValues = { TEXT("Friend"), TEXT("Rival") };
+		}
+		Script->Nodes.Add(Other.Id, Other);
+
+		FStoryFlowConnection Wire;
+		Wire.Id = TEXT("c5");
+		Wire.Source = ConversionNodeId;
+		Wire.Target = Other.Id;
+		Wire.SourceHandle = TEXT("source-2-enum-");
+		Wire.TargetHandle = bOtherHasList ? TEXT("target-5-enum-1") : TEXT("target-5-enum-");
+		if (bOtherFirst)
+		{
+			Script->Connections.Insert(Wire, 0);
+		}
+		else
+		{
+			Script->Connections.Add(Wire);
+		}
+		Script->BuildConnectionIndices();
+		return Script;
+	};
+	TestEqual(TEXT("a first wire to a node with a list gives that list's value"), *EvaluateSetEnumInput(Build(true, true)), TEXT("Rival"));
+	TestEqual(TEXT("a first wire to a node with no list gives the empty value, not the second wire's list"), *EvaluateSetEnumInput(Build(false, true)), TEXT(""));
+	TestEqual(TEXT("with the Set Enum's wire first, its variable's list is used"), *EvaluateSetEnumInput(Build(true, false)), TEXT("banana"));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

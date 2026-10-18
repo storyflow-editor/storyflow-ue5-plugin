@@ -1830,6 +1830,8 @@ TArray<FString> FStoryFlowEvaluator::ResolveConversionEnumValues(FStoryFlowNode*
 		return TArray<FString>();
 	}
 
+	// Only the first enum wire, in connection order, as the editor's edges.find takes it: the list comes from
+	// that wire's target or from nowhere, never from a later wire
 	const FString EnumOutPrefix = StoryFlowHandles::Source(Node->Id, StoryFlowHandles::Out_Enum);
 	for (const FStoryFlowConnection* Conn : Script->GetEdgesFromSource(Node->Id))
 	{
@@ -1840,7 +1842,7 @@ TArray<FString> FStoryFlowEvaluator::ResolveConversionEnumValues(FStoryFlowNode*
 		FStoryFlowNode* TargetNode = Context->GetNode(Conn->Target);
 		if (!TargetNode)
 		{
-			continue;
+			break;
 		}
 		if (TargetNode->Type == EStoryFlowNodeType::GetEnum || TargetNode->Type == EStoryFlowNodeType::SetEnum)
 		{
@@ -1854,6 +1856,7 @@ TArray<FString> FStoryFlowEvaluator::ResolveConversionEnumValues(FStoryFlowNode*
 		{
 			return TargetNode->Data.EnumValues;
 		}
+		break;
 	}
 
 	return TArray<FString>();
