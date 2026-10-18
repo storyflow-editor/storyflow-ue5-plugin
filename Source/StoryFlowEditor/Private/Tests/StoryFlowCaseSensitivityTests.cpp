@@ -223,4 +223,50 @@ bool FStoryFlowRunScriptCaseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDataAssetNameCaseTest,
+	"StoryFlow.CaseSensitivity.DataAssetNamesMatchExactly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDataAssetNameCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowCaseSensitivityTests;
+
+	// The Stats asset declares HP and hp, two variables the editor keeps apart; it finds one by name with
+	// decl.name === name and lists each name once by its exact spelling
+	StoryFlowDataAssets::FSeed Seed;
+	StoryFlowDataAssets::FOverlay Overlay;
+	FStoryFlowDataAssetDef Stats;
+	Stats.Id = TEXT("stats");
+	Stats.Variables.Add(IntVariable(TEXT("hp_up"), TEXT("HP"), 10));
+	Stats.Variables.Add(IntVariable(TEXT("hp_low"), TEXT("hp"), 20));
+	Seed.Add(Stats.Id, Stats);
+
+	const FStoryFlowVariable* Lower = StoryFlowDataAssets::FindDeclarationByName(Seed, TEXT("stats"), TEXT("hp"));
+	if (TestNotNull(TEXT("hp is declared"), Lower))
+	{
+		TestEqual(TEXT("hp names the variable hp"), *Lower->Id, TEXT("hp_low"));
+	}
+	TestNull(TEXT("Hp names neither variable"), StoryFlowDataAssets::FindDeclarationByName(Seed, TEXT("stats"), TEXT("Hp")));
+	TestEqual(TEXT("Get Variable Names lists both"), *FString::Join(StoryFlowDataAssets::VariableNames(Seed, TEXT("stats")), TEXT(",")), TEXT("HP,hp"));
+
+	// {Asset.Field} in text
+	UStoryFlowProjectAsset* Project = NewObject<UStoryFlowProjectAsset>(GetTransientPackage());
+	FGCObjectScopeGuard ProjectGuard(Project);
+	TMap<FString, FStoryFlowVariable> Globals;
+	TMap<FString, FStoryFlowCharacterDef> Characters;
+	FString Language = TEXT("en");
+	FStoryFlowExecutionContext Context;
+	Context.InitializeWithSubsystem(Project, nullptr, &Globals, &Characters, nullptr, { &Seed, &Overlay }, nullptr, &Language);
+	FStoryFlowVariable Stat;
+	Stat.Id = TEXT("var_stat");
+	Stat.Name = TEXT("Stat");
+	Stat.Type = EStoryFlowVariableType::DataAsset;
+	Stat.Value.SetDataAsset(TEXT("stats"));
+	Context.LocalVariables.Add(Stat.Id, Stat);
+	TestEqual(TEXT("{Stat.HP} reads HP"), *Context.InterpolateVariables(TEXT("{Stat.HP}")), TEXT("10"));
+	TestEqual(TEXT("{Stat.hp} reads hp"), *Context.InterpolateVariables(TEXT("{Stat.hp}")), TEXT("20"));
+	TestEqual(TEXT("{Stat.Hp} names neither and is left as written"), *Context.InterpolateVariables(TEXT("{Stat.Hp}")), TEXT("{Stat.Hp}"));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

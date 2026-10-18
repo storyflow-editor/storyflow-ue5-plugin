@@ -35,7 +35,8 @@ namespace StoryFlowDataAssets
 		{
 			for (const FStoryFlowVariable& Variable : Level.Variables)
 			{
-				if (Variable.Name == VariableName)
+				// Exact, as the editor's decl.name === name: HP and hp are two variables
+				if (Variable.Name.Equals(VariableName, ESearchCase::CaseSensitive))
 				{
 					return &Variable;
 				}
@@ -242,7 +243,6 @@ namespace StoryFlowDataAssets
 
 		TArray<FString> Names;
 		TSet<FString> ClaimedIds;
-		TSet<FString> ClaimedNames;
 		for (int32 Index = Chain.Num() - 1; Index >= 0; --Index)
 		{
 			// Declarations only — Overrides are deliberately never visited (see the header note).
@@ -260,9 +260,9 @@ namespace StoryFlowDataAssets
 				{
 					continue;
 				}
-				bool bNameClaimed = false;
-				ClaimedNames.Add(Declaration.Name, &bNameClaimed);
-				if (bNameClaimed)
+				// Names holds every name claimed so far, compared exactly as FindDeclarationByName
+				// compares them (a TSet<FString> would ignore case)
+				if (Names.ContainsByPredicate([&Declaration](const FString& Claimed) { return Claimed.Equals(Declaration.Name, ESearchCase::CaseSensitive); }))
 				{
 					// The same display name under a different id: stated once, at the root-most
 					// position — the only one FindDeclarationByName can reach.

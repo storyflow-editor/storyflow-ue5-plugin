@@ -118,7 +118,8 @@ namespace StoryFlowDataAssets
 	 * (the contract keys the whole system that way, and ids survive a rename), while a Blueprint
 	 * author holds an asset reference and the name they typed in the editor. The declaration the
 	 * caller gets back carries the id, so a name is resolved to an id exactly once, at the
-	 * boundary — nothing downstream of here knows names exist.
+	 * boundary — nothing downstream of here knows names exist. The name matches exactly, as the
+	 * reference implementation's declarationByName does: "HP" and "hp" are two variables.
 	 *
 	 * Returned by pointer INTO the seed; see FindDeclaration.
 	 */
@@ -140,13 +141,10 @@ namespace StoryFlowDataAssets
 	 *
 	 * DEDUPED BY NAME on top of the dedupe by id, at the root-most position: two levels can declare
 	 * the same display name under different ids, and FindDeclarationByName can only ever reach one
-	 * of them. The name comparison is FindDeclarationByName's own (default FString equality), so
-	 * the list and the by-name getter cannot disagree about what "the same name" means. That
-	 * equality is case-INSENSITIVE, which is STRICTER than the reference implementation's exact
-	 * string keys — "Power" and "power" list twice there and once here. Not a drift to "fix":
-	 * this engine's by-name getter treats them as one name, so listing both would advertise a
-	 * name the getter cannot distinguish. Empty names are skipped — a by-name getter can never
-	 * reach them.
+	 * of them. The name comparison is FindDeclarationByName's own, exact like the reference
+	 * implementation's string keys, so the list and the by-name getter cannot disagree about what
+	 * "the same name" means: "Power" and "power" are two names and list twice. Empty names are
+	 * skipped — a by-name getter can never reach them.
 	 *
 	 * Empty for an unknown asset, which is every degraded case the node can meet.
 	 */
