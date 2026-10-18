@@ -45,6 +45,13 @@ namespace StoryFlowCharacterVariableCaseTests
 			"var_tags_low":{"name":"tags","type":"string","isArray":true,"value":["c"]}}},
 		"chars\\villain.sfc":{"name":"Villain"}}})JSON");
 
+	/** The hero carries custom variables named name and image, which the builtins Name and Image do not claim. */
+	const TCHAR* BuiltinCaseCharactersJson = TEXT(R"JSON({"characters":{
+		"chars\\hero.sfc":{"name":"Hero","image":"","variables":{
+			"var_nick":{"name":"name","type":"string","value":"nickname"},
+			"var_pic":{"name":"image","type":"string","value":"sketch"}}},
+		"chars\\villain.sfc":{"name":"Villain"}}})JSON");
+
 	const TCHAR* SlotName = TEXT("StoryFlowCharacterVariableCaseSlotTest");
 
 	/** The key a variable named exactly Name is stored under, or "<none>". */
@@ -251,6 +258,91 @@ bool FStoryFlowCharacterVariableCaseSaveTest::RunTest(const FString& Parameters)
 	}
 
 	UGameplayStatics::DeleteGameInSlot(SlotName, 0);
+	CleanUp();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowCharacterBuiltinCaseTest,
+	"StoryFlow.Characters.VariableCase.OnlyExactNameAndImageAreBuiltins",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowCharacterBuiltinCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowCharacterVariableCaseTests;
+
+	FScopedWorld W;
+	if (!TestTrue(TEXT("world initializes"), W.Init()))
+	{
+		return false;
+	}
+	UStoryFlowProjectAsset* Project = ImportFixture(*this, TwoCharacterIndex, BuiltinCaseCharactersJson);
+	if (!Project)
+	{
+		return false;
+	}
+	FGCObjectScopeGuard ProjectGuard(Project);
+	W.Subsystem->SetProject(Project);
+
+	// The editor's Get and Set Character Variable take exactly Name and Image (or cf_name and cf_image) as
+	// the builtins, so name and image are the hero's own variables
+	UStoryFlowScriptAsset* Script = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
+	FGCObjectScopeGuard ScriptGuard(Script);
+	Script->StartNode = TEXT("0");
+	Script->Nodes.Add(TEXT("0"), MakeNode(TEXT("0"), EStoryFlowNodeType::Start, TEXT("start")));
+	Script->Nodes.Add(TEXT("GN"), MakeHeroGetter(TEXT("GN"), TEXT("name"), TEXT("string")));
+	Script->Nodes.Add(TEXT("GB"), MakeHeroGetter(TEXT("GB"), TEXT("Name"), TEXT("string")));
+	Script->Nodes.Add(TEXT("GI"), MakeHeroGetter(TEXT("GI"), TEXT("image"), TEXT("string")));
+	Script->BuildConnectionIndices();
+	{
+		FStoryFlowExecutionContext Context;
+		Context.CurrentScript = Script;
+		Context.ExternalCharacters = &W.Subsystem->GetRuntimeCharacters();
+		Context.CharacterIdToPath = &W.Subsystem->GetCharacterIdToPath();
+		FStoryFlowEvaluator Evaluator(&Context);
+		TestEqual(TEXT("Get Character Variable name reads the variable name"), *Evaluator.EvaluateStringFromNode(Context.GetNode(TEXT("GN")), TEXT(""), TEXT("")), TEXT("nickname"));
+		TestEqual(TEXT("Get Character Variable Name reads the builtin Name"), *Evaluator.EvaluateStringFromNode(Context.GetNode(TEXT("GB")), TEXT(""), TEXT("")), TEXT("Hero"));
+		TestEqual(TEXT("Get Character Variable image reads the variable image"), *Evaluator.EvaluateStringFromNode(Context.GetNode(TEXT("GI")), TEXT(""), TEXT("")), TEXT("sketch"));
+
+		// Text interpolation is where the editor lowercases before comparing, so {Character.name} stays the builtin
+		Context.CurrentDialogueState.Character.CharacterPath = HeroKey;
+		TestEqual(TEXT("{Character.name} is still the builtin Name"), *Context.InterpolateVariables(TEXT("{Character.name}")), TEXT("Hero"));
+	}
+
+	// Set Character Variable name and image write the hero's own variables
+	UStoryFlowScriptAsset* Writer = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
+	FGCObjectScopeGuard WriterGuard(Writer);
+	Writer->StartNode = TEXT("0");
+	Writer->Nodes.Add(TEXT("0"), MakeNode(TEXT("0"), EStoryFlowNodeType::Start, TEXT("start")));
+	{
+		FStoryFlowNode SetName = MakeCharSetter(TEXT("SN"), HeroId, TEXT(""), TEXT("name"), TEXT("string"));
+		SetName.Data.Value.SetString(TEXT("new nickname"));
+		Writer->Nodes.Add(SetName.Id, SetName);
+		FStoryFlowNode SetImage = MakeCharSetter(TEXT("SI"), HeroId, TEXT(""), TEXT("image"), TEXT("string"));
+		SetImage.Data.Value.SetString(TEXT("new sketch"));
+		Writer->Nodes.Add(SetImage.Id, SetImage);
+	}
+	Writer->Nodes.Add(TEXT("End"), MakeNode(TEXT("End"), EStoryFlowNodeType::End, TEXT("end")));
+	Writer->Connections.Add(MakeEdge(TEXT("0"), TEXT("SN"), StoryFlowHandles::Source(TEXT("0")), StoryFlowHandles::Target(TEXT("SN"), TEXT("0"))));
+	Writer->Connections.Add(MakeEdge(TEXT("SN"), TEXT("SI"), StoryFlowHandles::Source(TEXT("SN"), StoryFlowHandles::Out_Flow), StoryFlowHandles::Target(TEXT("SI"), TEXT("0"))));
+	Writer->Connections.Add(MakeEdge(TEXT("SI"), TEXT("End"), StoryFlowHandles::Source(TEXT("SI"), StoryFlowHandles::Out_Flow), StoryFlowHandles::Target(TEXT("End"), TEXT(""))));
+	Writer->BuildConnectionIndices();
+	Project->Scripts.Add(TEXT("builtinwriter"), Writer);
+	W.Component->StartDialogueWithScript(TEXT("builtinwriter"));
+
+	const FStoryFlowCharacterDef* Hero = W.Subsystem->GetRuntimeCharacters().Find(HeroKey);
+	if (TestNotNull(TEXT("the hero is loaded"), Hero))
+	{
+		TestEqual(TEXT("Set Character Variable name wrote the variable name"), *Hero->FindVariable(TEXT("name"))->Value.GetString(), TEXT("new nickname"));
+		TestEqual(TEXT("and left the builtin Name alone"), *Hero->Name, TEXT("Hero"));
+		TestEqual(TEXT("Set Character Variable image wrote the variable image"), *Hero->FindVariable(TEXT("image"))->Value.GetString(), TEXT("new sketch"));
+		TestEqual(TEXT("and left the builtin Image alone"), *Hero->Image, TEXT(""));
+	}
+
+	// The Blueprint lane takes the same rule
+	TestEqual(TEXT("GetCharacterVariableById name reads the variable name"), *W.Component->GetCharacterVariableById(HeroId, TEXT("name")).GetString(), TEXT("new nickname"));
+	TestEqual(TEXT("GetCharacterVariableById Name reads the builtin Name"), *W.Component->GetCharacterVariableById(HeroId, TEXT("Name")).GetString(), TEXT("Hero"));
+	TestEqual(TEXT("GetCharacterVariableById cf_name reads the builtin Name"), *W.Component->GetCharacterVariableById(HeroId, TEXT("cf_name")).GetString(), TEXT("Hero"));
+
 	CleanUp();
 	return true;
 }

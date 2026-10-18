@@ -733,7 +733,8 @@ FString FStoryFlowExecutionContext::InterpolateVariables(const FString& Text) co
 			}
 			return false;
 		}
-		if (IsCharacterNameBuiltin(Name)) {
+		// The editor lowercases before comparing here, unlike Get and Set Character Variable
+		if (Name.Equals(TEXT("Name"), ESearchCase::IgnoreCase) || IsCharacterNameBuiltin(Name)) {
 			Out.Type = EStoryFlowVariableType::String;
 			Out.Value.SetString(ResolveCharacterName(*Character)); return true;
 		}
