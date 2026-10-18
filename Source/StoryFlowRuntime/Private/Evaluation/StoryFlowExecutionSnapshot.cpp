@@ -40,9 +40,10 @@ struct FStoryFlowRollbackCloner
     }
     bool Variable(FStoryFlowVariable& V)
     { return String(V.Id) && String(V.Name) && Strings(V.EnumValues) && Strings(V.KeyEnumValues) && Strings(V.ValueEnumValues) && Variant(V.Value); }
-    bool Variables(TMap<FString, FStoryFlowVariable>& Map)
+    // Templates: Run Script outputs are keyed case-sensitively, every other map by default
+    template<typename MapType> bool Variables(MapType& Map)
     { for (auto& P : Map) if (!Add(64) || !String(P.Key) || !Variable(P.Value)) return false; return true; }
-    bool Values(TMap<FString, FStoryFlowVariant>& Map)
+    template<typename MapType> bool Values(MapType& Map)
     { for (auto& P : Map) if (!Add(64) || !String(P.Key) || !Variant(P.Value)) return false; return true; }
     bool Nodes(TMap<FString, FNodeRuntimeState>& Map)
     {

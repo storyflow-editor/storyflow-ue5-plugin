@@ -2586,9 +2586,9 @@ void UStoryFlowComponent::HandleEnd(FStoryFlowNode* Node)
 
 		// Gather output variable values BEFORE popping (still in called script)
 		// Key by variable Name so evaluators can match via ScriptOutputs name lookup
-		TMap<FString, FStoryFlowVariant> OutputValues;
-		TMap<FString, TPair<EStoryFlowVariableType, bool>> OutputDeclarations;
-		TMap<FString, FStoryFlowVariable> MapOutputVariables;
+		decltype(FNodeRuntimeState::OutputValues) OutputValues;
+		decltype(FNodeRuntimeState::OutputDeclarations) OutputDeclarations;
+		decltype(FNodeRuntimeState::MapOutputVariables) MapOutputVariables;
 		for (const auto& VarPair : ExecutionContext.LocalVariables)
 		{
 			if (!VarPair.Value.bIsOutput)
@@ -2858,8 +2858,9 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 	// Evaluate parameter values BEFORE pushing (while still in calling script context)
 	// NOTE: ParamValues is keyed by variable NAME (not Id), because the scriptInterface
 	// stores editor UUIDs as IDs, but the exported JSON variable map uses hash-based IDs.
-	// Matching by Name ensures correct lookup regardless of ID format.
-	TMap<FString, FStoryFlowVariant> ParamValues;
+	// Matching by Name ensures correct lookup regardless of ID format. The exact name: two
+	// may differ only in case
+	TMap<FString, FStoryFlowVariant, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FStoryFlowVariant>> ParamValues;
 	if (Evaluator && Node->Data.ScriptParameters.Num() > 0)
 	{
 		for (const FStoryFlowScriptInterfaceParam& Param : Node->Data.ScriptParameters)
@@ -2972,7 +2973,7 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 		{
 			for (auto& VarPair : ExecutionContext.LocalVariables)
 			{
-				if (VarPair.Value.Name == ParamPair.Key)
+				if (VarPair.Value.Name.Equals(ParamPair.Key, ESearchCase::CaseSensitive))
 				{
 					VarPair.Value.Value = ParamPair.Value;
 					break;

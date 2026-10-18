@@ -4,10 +4,15 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Components/StoryFlowComponent.h"
+#include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowTypes.h"
 #include "Data/StoryFlowScriptAsset.h"
 #include "Evaluation/StoryFlowExecutionContext.h"
 #include "Evaluation/StoryFlowEvaluator.h"
+#include "StoryFlowScopedWorld.h"
+#include "Subsystems/StoryFlowSubsystem.h"
+#include "UObject/GCObjectScopeGuard.h"
 #include "UObject/Package.h"
 
 /**
@@ -48,6 +53,36 @@ namespace StoryFlowCaseSensitivityTests
 		Variable.Type = EStoryFlowVariableType::String;
 		Variable.Value.SetString(Value);
 		return Variable;
+	}
+
+	FStoryFlowVariable IntVariable(const TCHAR* Id, const TCHAR* Name, int32 Value)
+	{
+		FStoryFlowVariable Variable;
+		Variable.Id = Id;
+		Variable.Name = Name;
+		Variable.Type = EStoryFlowVariableType::Integer;
+		Variable.Value.SetInt(Value);
+		return Variable;
+	}
+
+	FStoryFlowNode MakeNode(const TCHAR* Id, EStoryFlowNodeType Type)
+	{
+		FStoryFlowNode Node;
+		Node.Id = Id;
+		Node.Type = Type;
+		return Node;
+	}
+
+	/** "source-{From}-{Out}" into "target-{To}-{In}" */
+	void Wire(UStoryFlowScriptAsset* Script, const FString& From, const FString& Out, const FString& To, const FString& In)
+	{
+		FStoryFlowConnection Edge;
+		Edge.Id = From + TEXT(">") + To + TEXT("@") + In;
+		Edge.Source = From;
+		Edge.Target = To;
+		Edge.SourceHandle = TEXT("source-") + From + TEXT("-") + Out;
+		Edge.TargetHandle = TEXT("target-") + To + TEXT("-") + In;
+		Script->Connections.Add(Edge);
 	}
 }
 
@@ -91,6 +126,100 @@ bool FStoryFlowInterpolationCaseTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("{Character.Title} reads the speaker's Title"), *Context.InterpolateVariables(TEXT("{Character.Title}")), TEXT("the bold"));
 	TestEqual(TEXT("{Character.title} names none of the speaker's variables"), *Context.InterpolateVariables(TEXT("{Character.title}")), TEXT("{Character.title}"));
 	TestEqual(TEXT("{Character.NAME} still reads the speaker's name"), *Context.InterpolateVariables(TEXT("{Character.NAME}")), TEXT("Hero"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowRunScriptCaseTest,
+	"StoryFlow.CaseSensitivity.RunScriptMatchesExactNames",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowRunScriptCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowCaseSensitivityTests;
+
+	StoryFlowTestWorld::FScopedWorld W;
+	if (!TestTrue(TEXT("world initializes"), W.Init()))
+	{
+		return false;
+	}
+
+	// The callee has an input and output pair Score and score, and returns at once. The editor passes and
+	// returns them by variable id; the export carries the names that join the run node's interface to the
+	// callee's variables, so they must match exactly
+	UStoryFlowProjectAsset* Project = NewObject<UStoryFlowProjectAsset>(GetTransientPackage());
+	FGCObjectScopeGuard ProjectGuard(Project);
+	for (const FStoryFlowVariable& Global : { IntVariable(TEXT("g_in10"), TEXT("In10"), 10), IntVariable(TEXT("g_in20"), TEXT("In20"), 20),
+		IntVariable(TEXT("g_got_up"), TEXT("GotUpper"), -1), IntVariable(TEXT("g_got_low"), TEXT("GotLower"), -1) })
+	{
+		Project->GlobalVariables.Add(Global.Id, Global);
+	}
+
+	UStoryFlowScriptAsset* Callee = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
+	FGCObjectScopeGuard CalleeGuard(Callee);
+	Callee->ScriptPath = TEXT("callee");
+	for (FStoryFlowVariable Variable : { IntVariable(TEXT("cs_up"), TEXT("Score"), 0), IntVariable(TEXT("cs_low"), TEXT("score"), 0) })
+	{
+		Variable.bIsInput = true;
+		Variable.bIsOutput = true;
+		Callee->Variables.Add(Variable.Id, Variable);
+	}
+	Callee->Nodes.Add(TEXT("0"), MakeNode(TEXT("0"), EStoryFlowNodeType::End));
+	Callee->BuildConnectionIndices();
+
+	// The caller: Run Script passing In10 to Score and In20 to score, then saving its Score and score outputs
+	// into GotUpper and GotLower
+	UStoryFlowScriptAsset* Caller = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
+	FGCObjectScopeGuard CallerGuard(Caller);
+	Caller->ScriptPath = TEXT("caller");
+	{
+		FStoryFlowNode Run = MakeNode(TEXT("0"), EStoryFlowNodeType::RunScript);
+		Run.Data.Script = TEXT("callee");
+		struct FInterfaceVariable { const TCHAR* Suffix; const TCHAR* Name; };
+		for (const FInterfaceVariable& Variable : { FInterfaceVariable{ TEXT("up"), TEXT("Score") }, FInterfaceVariable{ TEXT("low"), TEXT("score") } })
+		{
+			FStoryFlowScriptInterfaceParam Param;
+			Param.Id = FString(TEXT("p_")) + Variable.Suffix;
+			Param.Name = Variable.Name;
+			Param.Type = TEXT("integer");
+			Run.Data.ScriptParameters.Add(Param);
+			Param.Id = FString(TEXT("o_")) + Variable.Suffix;
+			Run.Data.ScriptOutputs.Add(Param);
+		}
+		Caller->Nodes.Add(Run.Id, Run);
+	}
+	// Each node reads or writes a global and is wired to one port of the Run Script
+	struct FPort { const TCHAR* Node; const TCHAR* Global; const TCHAR* Port; };
+	for (const FPort& Get : { FPort{ TEXT("in10"), TEXT("g_in10"), TEXT("p_up") }, FPort{ TEXT("in20"), TEXT("g_in20"), TEXT("p_low") } })
+	{
+		FStoryFlowNode Node = MakeNode(Get.Node, EStoryFlowNodeType::GetInt);
+		Node.Data.Variable = Get.Global;
+		Node.Data.bIsGlobal = true;
+		Caller->Nodes.Add(Node.Id, Node);
+		Wire(Caller, Get.Node, TEXT("integer-"), TEXT("0"), FString(TEXT("integer-param-")) + Get.Port);
+	}
+	for (const FPort& Save : { FPort{ TEXT("save_up"), TEXT("g_got_up"), TEXT("o_up") }, FPort{ TEXT("save_low"), TEXT("g_got_low"), TEXT("o_low") } })
+	{
+		FStoryFlowNode Node = MakeNode(Save.Node, EStoryFlowNodeType::SetInt);
+		Node.Data.Variable = Save.Global;
+		Node.Data.bIsGlobal = true;
+		Caller->Nodes.Add(Node.Id, Node);
+		Wire(Caller, TEXT("0"), FString(TEXT("integer-out-")) + Save.Port, Save.Node, TEXT("integer-2"));
+	}
+	Caller->Nodes.Add(TEXT("end"), MakeNode(TEXT("end"), EStoryFlowNodeType::End));
+	Wire(Caller, TEXT("0"), TEXT("output"), TEXT("save_up"), TEXT("0"));
+	Wire(Caller, TEXT("save_up"), TEXT("1"), TEXT("save_low"), TEXT("0"));
+	Wire(Caller, TEXT("save_low"), TEXT("1"), TEXT("end"), TEXT(""));
+	Caller->BuildConnectionIndices();
+
+	Project->Scripts.Add(TEXT("caller"), Caller);
+	Project->Scripts.Add(TEXT("callee"), Callee);
+	W.Subsystem->SetProject(Project);
+	W.Component->StartDialogueWithScript(TEXT("caller"));
+
+	TestEqual(TEXT("Score was passed 10 and returned it"), W.Subsystem->GetGlobalVariables()[TEXT("g_got_up")].Value.GetInt(), 10);
+	TestEqual(TEXT("score was passed 20 and returned it"), W.Subsystem->GetGlobalVariables()[TEXT("g_got_low")].Value.GetInt(), 20);
+
+	W.Subsystem->SetProject(nullptr);
 	return true;
 }
 

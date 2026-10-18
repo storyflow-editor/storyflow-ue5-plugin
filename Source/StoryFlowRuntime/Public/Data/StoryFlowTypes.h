@@ -10,6 +10,18 @@
 // Forward declarations
 class UStoryFlowScriptAsset;
 
+/**
+ * TMap key functions that compare FString keys case-sensitively. FString's default hash and == ignore
+ * case. The editor's handles, ids and names do not: "source-sw-Yes" and "source-sw-yes" are two outputs.
+ */
+template<typename ValueType>
+struct TStoryFlowCaseSensitiveKeyFuncs : BaseKeyFuncs<TPair<FString, ValueType>, FString, /*bInAllowDuplicateKeys*/false>
+{
+	static FORCEINLINE const FString& GetSetKey(const TPair<FString, ValueType>& Element) { return Element.Key; }
+	static FORCEINLINE bool Matches(const FString& A, const FString& B) { return A.Equals(B, ESearchCase::CaseSensitive); }
+	static FORCEINLINE uint32 GetKeyHash(const FString& Key) { return FCrc::StrCrc32(*Key); }
+};
+
 // ============================================================================
 // Enums
 // ============================================================================

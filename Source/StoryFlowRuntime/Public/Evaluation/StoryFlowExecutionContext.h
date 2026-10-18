@@ -70,10 +70,14 @@ struct FNodeRuntimeState
 	FStoryFlowVariant LoopKey;
 	FStoryFlowVariant LoopValue;
 
-	/** Output values from a completed RunScript call (keyed by variable ID) */
-	TMap<FString, FStoryFlowVariant> OutputValues;
-	/** Actual callee declarations: caller interface snapshots can become stale. */
-	TMap<FString, TPair<EStoryFlowVariableType, bool>> OutputDeclarations;
+	/**
+	 * Output values from a completed RunScript call, keyed by the callee variable's exact name: the
+	 * export joins the run node's interface to the callee's variables by name alone, and two names
+	 * may differ only in case
+	 */
+	TMap<FString, FStoryFlowVariant, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FStoryFlowVariant>> OutputValues;
+	/** Actual callee declarations: caller interface snapshots can become stale. Keyed as OutputValues is */
+	TMap<FString, TPair<EStoryFlowVariableType, bool>, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<TPair<EStoryFlowVariableType, bool>>> OutputDeclarations;
 	bool bHasOutputValues = false;
 
 	/**
@@ -83,9 +87,9 @@ struct FNodeRuntimeState
 	 * map storage is DETACHED from the dead invocation at capture (HandleEnd) —
 	 * the HTML runtime converts _outputValues to a fresh Map at the read site,
 	 * so the boundary is observably a snapshot. Read-only by contract (see
-	 * EMapSourceKind::RunScriptOutput).
+	 * EMapSourceKind::RunScriptOutput). Keyed by exact name, as OutputValues is.
 	 */
-	TMap<FString, FStoryFlowVariable> MapOutputVariables;
+	TMap<FString, FStoryFlowVariable, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FStoryFlowVariable>> MapOutputVariables;
 
 	/**
 	 * Scratch storage for a map-typed `.sfd` accessor's read (contract §4). The store resolves
