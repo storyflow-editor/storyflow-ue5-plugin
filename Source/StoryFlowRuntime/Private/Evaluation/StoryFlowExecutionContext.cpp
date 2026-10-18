@@ -694,7 +694,8 @@ FString FStoryFlowExecutionContext::GetString(const FString& Key, const FString&
 
 FString FStoryFlowExecutionContext::InterpolateVariables(const FString& Text) const
 {
-	TMap<FString, const FStoryFlowVariable*> Roots;
+	// Exact names, as the editor's roots[v.name]: a TMap's default keys ignore case
+	TMap<FString, const FStoryFlowVariable*, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<const FStoryFlowVariable*>> Roots;
 	const auto* Globals = ExternalGlobalVariables ? ExternalGlobalVariables : (Project.IsValid() ? &Project->GlobalVariables : nullptr);
 	if (Globals) { for (const auto& Pair : *Globals) { Roots.Add(Pair.Value.Name, &Pair.Value); Roots.Add(Pair.Value.Id, &Pair.Value); } }
 	for (const auto& Pair : LocalVariables) { Roots.Add(Pair.Value.Name, &Pair.Value); Roots.Add(Pair.Value.Id, &Pair.Value); }
@@ -727,7 +728,9 @@ FString FStoryFlowExecutionContext::InterpolateVariables(const FString& Text) co
 			if (Name.Equals(TEXT("name"), ESearchCase::IgnoreCase)) {
 				Out.Type = EStoryFlowVariableType::String; Out.Value.SetString(CurrentDialogueState.Character.Name); return true;
 			}
-			if (const auto* Value = CurrentDialogueState.Character.Variables.Find(Name)) { Out.Type = Value->GetType(); Out.Value = *Value; return true; }
+			for (const auto& Pair : CurrentDialogueState.Character.Variables) {
+				if (Pair.Key.Equals(Name, ESearchCase::CaseSensitive)) { Out.Type = Pair.Value.GetType(); Out.Value = Pair.Value; return true; }
+			}
 			return false;
 		}
 		if (IsCharacterNameBuiltin(Name)) {
