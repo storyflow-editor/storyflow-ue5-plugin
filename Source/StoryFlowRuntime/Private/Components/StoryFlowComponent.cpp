@@ -570,15 +570,12 @@ FStoryFlowVariable* UStoryFlowComponent::FindVariableByName(const FString& Varia
 		return nullptr;
 	}
 
-	// Outside dialogue: look up global variables directly from the subsystem
+	// Outside dialogue: look up global variables directly from the subsystem, by the same rule
 	if (UStoryFlowSubsystem* Subsystem = GetStoryFlowSubsystem())
 	{
-		for (auto& Pair : Subsystem->GetGlobalVariables())
+		if (FStoryFlowVariable* Var = FStoryFlowExecutionContext::FindVariableByNameIn(Subsystem->GetGlobalVariables(), VariableName))
 		{
-			if (Pair.Value.Name == VariableName)
-			{
-				return &Pair.Value;
-			}
+			return Var;
 		}
 	}
 

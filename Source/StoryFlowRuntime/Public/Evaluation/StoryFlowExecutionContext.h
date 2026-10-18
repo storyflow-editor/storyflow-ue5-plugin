@@ -217,11 +217,11 @@ public:
 
 	// === Variable Name Index (Name -> ID for O(1) lookup by name) ===
 
-	/** Name-to-ID index for local variables. Rebuilt when local vars change. */
-	TMap<FString, FString> LocalVariableNameIndex;
+	/** Name-to-ID index for local variables, by exact name. Rebuilt when local vars change. */
+	TMap<FString, FString, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FString>> LocalVariableNameIndex;
 
-	/** Name-to-ID index for global variables. Rebuilt when global vars change. */
-	TMap<FString, FString> GlobalVariableNameIndex;
+	/** Name-to-ID index for global variables, by exact name. Rebuilt when global vars change. */
+	TMap<FString, FString, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FString>> GlobalVariableNameIndex;
 
 	/**
 	 * Non-owning pointer to external runtime characters (owned by UStoryFlowSubsystem).
@@ -391,6 +391,12 @@ public:
 
 	/** Find variable by display name (for public Blueprint API). Uses name-to-ID index with lazy fallback. */
 	FStoryFlowVariable* FindVariableByName(const FString& VariableName, bool bIsGlobal);
+
+	/**
+	 * The variable named exactly VariableName, else the first whose name matches it ignoring case: Blueprint
+	 * lookups by name ignored case before, and game code may rely on it. Null when neither matches.
+	 */
+	static FStoryFlowVariable* FindVariableByNameIn(TMap<FString, FStoryFlowVariable>& Variables, const FString& VariableName);
 
 	/** Set variable value by ID (internal use) */
 	void SetVariable(const FString& VariableId, const FStoryFlowVariant& Value, bool bIsGlobal);

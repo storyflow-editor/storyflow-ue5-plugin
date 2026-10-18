@@ -870,9 +870,9 @@ void FStoryFlowExecutionContext::RebuildGlobalNameIndex()
 FStoryFlowVariable* FStoryFlowExecutionContext::FindVariableByName(const FString& VariableName, bool bIsGlobal)
 {
 	RefreshSharedState();
-	TMap<FString, FString>& Index = bIsGlobal ? GlobalVariableNameIndex : LocalVariableNameIndex;
+	auto& Index = bIsGlobal ? GlobalVariableNameIndex : LocalVariableNameIndex;
 
-	// Fast path: O(1) index lookup
+	// Fast path: O(1) index lookup of the exact name
 	if (const FString* FoundId = Index.Find(VariableName))
 	{
 		if (FStoryFlowVariable* Var = FindVariable(*FoundId, bIsGlobal))
@@ -899,19 +899,39 @@ FStoryFlowVariable* FStoryFlowExecutionContext::FindVariableByName(const FString
 
 	if (VarMap)
 	{
-		for (auto& Pair : *VarMap)
+		if (FStoryFlowVariable* Var = FindVariableByNameIn(*VarMap, VariableName))
 		{
-			if (Pair.Value.Name == VariableName)
+			// Repair index entry, which holds exact names only
+			if (Var->Name.Equals(VariableName, ESearchCase::CaseSensitive))
 			{
-				// Repair index entry
-				Index.Add(VariableName, Pair.Key);
-				return &Pair.Value;
+				Index.Add(VariableName, Var->Id);
 			}
+			return Var;
 		}
 	}
 
 	UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: Variable '%s' not found by name (bIsGlobal=%s)"),
 		*VariableName, bIsGlobal ? TEXT("true") : TEXT("false"));
+	return nullptr;
+}
+
+FStoryFlowVariable* FStoryFlowExecutionContext::FindVariableByNameIn(TMap<FString, FStoryFlowVariable>& Variables, const FString& VariableName)
+{
+	for (auto& Pair : Variables)
+	{
+		if (Pair.Value.Name.Equals(VariableName, ESearchCase::CaseSensitive))
+		{
+			return &Pair.Value;
+		}
+	}
+	// No exact match: the name in another case, which Blueprint lookups accepted before
+	for (auto& Pair : Variables)
+	{
+		if (Pair.Value.Name.Equals(VariableName, ESearchCase::IgnoreCase))
+		{
+			return &Pair.Value;
+		}
+	}
 	return nullptr;
 }
 

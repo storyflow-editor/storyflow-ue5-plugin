@@ -269,4 +269,68 @@ bool FStoryFlowDataAssetNameCaseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowBlueprintVariableNameCaseTest,
+	"StoryFlow.CaseSensitivity.BlueprintVariableNamesPreferExactCase",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowBlueprintVariableNameCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowCaseSensitivityTests;
+
+	StoryFlowTestWorld::FScopedWorld W;
+	if (!TestTrue(TEXT("world initializes"), W.Init()))
+	{
+		return false;
+	}
+
+	// Globals Score and score, two variables, and Gold; the script's locals Level and level. A name in the exact
+	// case finds its own variable; a name with no exact match still finds one ignoring case, as game code
+	// written against the old lookup expects
+	UStoryFlowProjectAsset* Project = NewObject<UStoryFlowProjectAsset>(GetTransientPackage());
+	FGCObjectScopeGuard ProjectGuard(Project);
+	for (const FStoryFlowVariable& Global : { IntVariable(TEXT("g_score_up"), TEXT("Score"), 1), IntVariable(TEXT("g_score_low"), TEXT("score"), 2),
+		IntVariable(TEXT("g_gold"), TEXT("Gold"), 9) })
+	{
+		Project->GlobalVariables.Add(Global.Id, Global);
+	}
+	UStoryFlowScriptAsset* Script = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
+	FGCObjectScopeGuard ScriptGuard(Script);
+	Script->ScriptPath = TEXT("wait");
+	for (const FStoryFlowVariable& Local : { IntVariable(TEXT("l_level_up"), TEXT("Level"), 3), IntVariable(TEXT("l_level_low"), TEXT("level"), 4) })
+	{
+		Script->Variables.Add(Local.Id, Local);
+	}
+	Script->Nodes.Add(TEXT("0"), MakeNode(TEXT("0"), EStoryFlowNodeType::Start));
+	{
+		FStoryFlowNode Line = MakeNode(TEXT("line"), EStoryFlowNodeType::Dialogue);
+		Line.Data.Text = TEXT("line");
+		Script->Nodes.Add(Line.Id, Line);
+	}
+	Wire(Script, TEXT("0"), TEXT(""), TEXT("line"), TEXT("0"));
+	Script->BuildConnectionIndices();
+	Project->Scripts.Add(TEXT("wait"), Script);
+	W.Subsystem->SetProject(Project);
+
+	TestEqual(TEXT("outside a dialogue, Score reads Score"), W.Component->GetIntVariable(TEXT("Score"), true), 1);
+	TestEqual(TEXT("outside a dialogue, score reads score"), W.Component->GetIntVariable(TEXT("score"), true), 2);
+	TestEqual(TEXT("outside a dialogue, GOLD still finds Gold"), W.Component->GetIntVariable(TEXT("GOLD"), true), 9);
+
+	W.Component->StartDialogueWithScript(TEXT("wait"));
+	if (TestTrue(TEXT("the dialogue waits on its line"), W.Component->IsWaitingForInput()))
+	{
+		TestEqual(TEXT("in a dialogue, Score reads Score"), W.Component->GetIntVariable(TEXT("Score"), true), 1);
+		TestEqual(TEXT("in a dialogue, score reads score"), W.Component->GetIntVariable(TEXT("score"), true), 2);
+		TestEqual(TEXT("in a dialogue, GOLD still finds Gold"), W.Component->GetIntVariable(TEXT("GOLD"), true), 9);
+		TestEqual(TEXT("in a dialogue, Level reads Level"), W.Component->GetIntVariable(TEXT("Level"), false), 3);
+		TestEqual(TEXT("in a dialogue, level reads level"), W.Component->GetIntVariable(TEXT("level"), false), 4);
+
+		W.Component->SetIntVariable(TEXT("score"), 5, true);
+		TestEqual(TEXT("a write to score lands on score"), W.Component->GetIntVariable(TEXT("score"), true), 5);
+		TestEqual(TEXT("and leaves Score alone"), W.Component->GetIntVariable(TEXT("Score"), true), 1);
+	}
+	W.Component->StopDialogue();
+	W.Subsystem->SetProject(nullptr);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
