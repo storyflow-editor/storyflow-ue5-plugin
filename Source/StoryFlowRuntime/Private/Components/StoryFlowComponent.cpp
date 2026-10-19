@@ -1512,9 +1512,13 @@ FStoryFlowVariant UStoryFlowComponent::GetCharacterVariable(const FString& Chara
 		return FStoryFlowVariant();
 	}
 
+	// The exact spelling first, then another case (FindHostField)
+	const FStoryFlowVariable* Variable = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Variable);
+
 	// Handle built-in "Name" field (stored as string table key — resolve it). The cf_name
 	// alias applies on EVERY name-accepting lane (amendment A2a), this public one included.
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		FStoryFlowVariant Result;
 		Result.SetString(ResolveCharacterName(*CharDef));
@@ -1522,7 +1526,7 @@ FStoryFlowVariant UStoryFlowComponent::GetCharacterVariable(const FString& Chara
 	}
 
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		FStoryFlowVariant Result;
 		Result.SetString(CharDef->Image);
@@ -1530,7 +1534,7 @@ FStoryFlowVariant UStoryFlowComponent::GetCharacterVariable(const FString& Chara
 	}
 
 	// Find custom variable
-	if (const FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
+	if (Variable)
 	{
 		return Variable->Value;
 	}
@@ -1549,9 +1553,13 @@ void UStoryFlowComponent::SetCharacterVariable(const FString& CharacterPath, con
 		return;
 	}
 
+	// The exact spelling first, then another case (FindHostField)
+	FStoryFlowVariable* Variable = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Variable);
+
 	// Handle built-in "Name" field (or cf_name — amendment A2a: the aliases hold on every
 	// lane, so a cf_ write from Blueprint lands exactly where the node lane's would)
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		CharDef->Name = Value.ToString();
 		CharDef->bNameIsLiteral = true;
@@ -1560,7 +1568,7 @@ void UStoryFlowComponent::SetCharacterVariable(const FString& CharacterPath, con
 	}
 
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		CharDef->Image = Value.ToString();
 		InvalidateVariableReads();
@@ -1568,7 +1576,7 @@ void UStoryFlowComponent::SetCharacterVariable(const FString& CharacterPath, con
 	}
 
 	// Find and set custom variable
-	if (FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
+	if (Variable)
 	{
 		Variable->Value = Value;
 		InvalidateVariableReads();
@@ -1783,7 +1791,7 @@ bool UStoryFlowComponent::GetCharacterBoolVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return false;
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		return Var->Value.GetBool();
 	}
@@ -1797,7 +1805,7 @@ void UStoryFlowComponent::SetCharacterBoolVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetBool(bValue);
@@ -1815,7 +1823,7 @@ int32 UStoryFlowComponent::GetCharacterIntVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return 0;
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		return Var->Value.GetInt();
 	}
@@ -1829,7 +1837,7 @@ void UStoryFlowComponent::SetCharacterIntVariable(UStoryFlowCharacterAsset* Char
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetInt(Value);
@@ -1847,7 +1855,7 @@ float UStoryFlowComponent::GetCharacterFloatVariable(UStoryFlowCharacterAsset* C
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return 0.0f;
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		return Var->Value.GetFloat();
 	}
@@ -1861,7 +1869,7 @@ void UStoryFlowComponent::SetCharacterFloatVariable(UStoryFlowCharacterAsset* Ch
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetFloat(Value);
@@ -1914,18 +1922,22 @@ FString UStoryFlowComponent::GetCharacterStringVariable(UStoryFlowCharacterAsset
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return TEXT("");
 
+	// The exact spelling first, then another case (FindHostField)
+	const FStoryFlowVariable* Var = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Var);
+
 	// Handle built-in "Name" field (stored as string table key; cf_name alias — amendment A2a)
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		return ResolveCharacterName(*CharDef);
 	}
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		return CharDef->Image;
 	}
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (Var)
 	{
 		return Var->Value.GetString();
 	}
@@ -1939,8 +1951,12 @@ void UStoryFlowComponent::SetCharacterStringVariable(UStoryFlowCharacterAsset* C
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
+	// The exact spelling first, then another case (FindHostField)
+	FStoryFlowVariable* Var = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Var);
+
 	// Handle built-in "Name" field (or cf_name — amendment A2a)
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		CharDef->Name = Value;
 		CharDef->bNameIsLiteral = true;
@@ -1948,14 +1964,14 @@ void UStoryFlowComponent::SetCharacterStringVariable(UStoryFlowCharacterAsset* C
 		return;
 	}
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		CharDef->Image = Value;
 		InvalidateVariableReads();
 		return;
 	}
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (Var)
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetString(Value);
@@ -1979,7 +1995,7 @@ void UStoryFlowComponent::SetCharacterEnumVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->FindVariable(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetEnum(Value);

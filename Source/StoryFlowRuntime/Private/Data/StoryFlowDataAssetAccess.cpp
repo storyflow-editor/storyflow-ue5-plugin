@@ -83,8 +83,11 @@ namespace
 	{
 		// The builtin rows are plain strings (cf_ aliases per amendment A1) and the surface never
 		// coerces, so they answer only the STRING accessor - same rule as the seed path's gate.
-		const bool bIsName = IsCharacterNameBuiltin(VariableName);
-		const bool bIsImage = IsCharacterImageBuiltin(VariableName);
+		// The exact spelling first, then another case (FindHostField).
+		const FStoryFlowVariable* Variable = nullptr;
+		const EStoryFlowCharacterField Field = CharDef.FindHostField(VariableName, Variable);
+		const bool bIsName = Field == EStoryFlowCharacterField::Name;
+		const bool bIsImage = Field == EStoryFlowCharacterField::Image;
 		if (bIsName || bIsImage)
 		{
 			if (ExpectedType != EStoryFlowVariableType::String)
@@ -95,7 +98,6 @@ namespace
 			return true;
 		}
 
-		const FStoryFlowVariable* Variable = CharDef.FindVariable(VariableName);
 		if (!Variable || Variable->bIsArray || !DataAssetAccessorTypeMatches(Variable->Type, ExpectedType))
 		{
 			return false;
@@ -107,8 +109,10 @@ namespace
 	bool TrySetCharacterScalarByName(FStoryFlowCharacterDef& CharDef, const FString& VariableName,
 		EStoryFlowVariableType ExpectedType, const FStoryFlowVariant& Value)
 	{
-		const bool bIsName = IsCharacterNameBuiltin(VariableName);
-		const bool bIsImage = IsCharacterImageBuiltin(VariableName);
+		FStoryFlowVariable* Variable = nullptr;
+		const EStoryFlowCharacterField Field = CharDef.FindHostField(VariableName, Variable);
+		const bool bIsName = Field == EStoryFlowCharacterField::Name;
+		const bool bIsImage = Field == EStoryFlowCharacterField::Image;
 		if (bIsName || bIsImage)
 		{
 			if (ExpectedType != EStoryFlowVariableType::String)
@@ -127,7 +131,6 @@ namespace
 			return true;
 		}
 
-		FStoryFlowVariable* Variable = CharDef.FindVariable(VariableName);
 		if (!Variable || Variable->bIsArray || !DataAssetAccessorTypeMatches(Variable->Type, ExpectedType))
 		{
 			return false;
@@ -139,18 +142,19 @@ namespace
 	bool TryGetCharacterVariantByName(const UStoryFlowSubsystem& Subsystem, const FStoryFlowCharacterDef& CharDef, const FString& VariableName,
 		const FString& LanguageCode, FStoryFlowVariant& OutValue)
 	{
-		if (IsCharacterNameBuiltin(VariableName))
+		const FStoryFlowVariable* Variable = nullptr;
+		const EStoryFlowCharacterField Field = CharDef.FindHostField(VariableName, Variable);
+		if (Field == EStoryFlowCharacterField::Name)
 		{
 			OutValue.SetString(CharDef.bNameIsLiteral ? CharDef.Name : ResolveName(Subsystem, CharDef.Name, LanguageCode));
 			return true;
 		}
-		if (IsCharacterImageBuiltin(VariableName))
+		if (Field == EStoryFlowCharacterField::Image)
 		{
 			OutValue.SetString(CharDef.Image);
 			return true;
 		}
 
-		const FStoryFlowVariable* Variable = CharDef.FindVariable(VariableName);
 		if (!Variable)
 		{
 			return false;

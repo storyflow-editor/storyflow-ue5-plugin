@@ -1293,6 +1293,15 @@ struct STORYFLOWRUNTIME_API FStoryFlowLanguage
 // Character System
 // ============================================================================
 
+/** What a lookup by name reached on a character (FStoryFlowCharacterDef::FindHostField) */
+enum class EStoryFlowCharacterField : uint8
+{
+	None,
+	Name,
+	Image,
+	Variable
+};
+
 /**
  * Character definition
  */
@@ -1328,6 +1337,22 @@ struct STORYFLOWRUNTIME_API FStoryFlowCharacterDef
 	/** The variable whose id is IdOrName, else the one named exactly IdOrName, as the editor matches. Null when neither is. */
 	FStoryFlowVariable* FindVariable(const FString& IdOrName);
 	const FStoryFlowVariable* FindVariable(const FString& IdOrName) const;
+
+	/**
+	 * FindVariable for the public Blueprint and C++ accessors that take a name, never the story graph: when
+	 * nothing matches exactly, the first variable whose name matches IdOrName ignoring case. Those lookups
+	 * ignored case before, and game code may rely on it.
+	 */
+	FStoryFlowVariable* FindHostVariable(const FString& IdOrName);
+	const FStoryFlowVariable* FindHostVariable(const FString& IdOrName) const;
+
+	/**
+	 * FindHostVariable for an accessor that also serves the Name and Image builtins: an exact spelling first,
+	 * the builtin and then a variable, and only then a name in another case, where a builtin wins over a
+	 * variable, as it did before. OutVariable is set when the answer is Variable.
+	 */
+	EStoryFlowCharacterField FindHostField(const FString& VariableName, FStoryFlowVariable*& OutVariable);
+	EStoryFlowCharacterField FindHostField(const FString& VariableName, const FStoryFlowVariable*& OutVariable) const;
 };
 
 // ============================================================================

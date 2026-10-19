@@ -6,6 +6,7 @@
 
 #include "Components/StoryFlowComponent.h"
 #include "Data/StoryFlowCharacterAsset.h"
+#include "Data/StoryFlowDataAssetAsset.h"
 #include "Data/StoryFlowHandles.h"
 #include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowSaveGame.h"
@@ -51,6 +52,20 @@ namespace StoryFlowCharacterVariableCaseTests
 			"var_nick":{"name":"name","type":"string","value":"nickname"},
 			"var_pic":{"name":"image","type":"string","value":"sketch"}}},
 		"chars\\villain.sfc":{"name":"Villain"}}})JSON");
+
+	/**
+	 * For the public lookups by name: the hero has Mood and Gold, and variables name and image beside its builtins;
+	 * the villain has Mood and mood, and no variable named name or image.
+	 */
+	const TCHAR* HostCaseCharactersJson = TEXT(R"JSON({"characters":{
+		"chars\\hero.sfc":{"name":"Hero","image":"hero_portrait","variables":{
+			"var_mood":{"name":"Mood","type":"string","value":"glad"},
+			"var_gold":{"name":"Gold","type":"integer","value":9},
+			"var_nick":{"name":"name","type":"string","value":"nickname"},
+			"var_pic":{"name":"image","type":"string","value":"sketch"}}},
+		"chars\\villain.sfc":{"name":"Villain","image":"villain_portrait","variables":{
+			"var_mood_up":{"name":"Mood","type":"string","value":"upper"},
+			"var_mood_low":{"name":"mood","type":"string","value":"lower"}}}}})JSON");
 
 	const TCHAR* SlotName = TEXT("StoryFlowCharacterVariableCaseSlotTest");
 
@@ -136,8 +151,8 @@ bool FStoryFlowCharacterVariableCaseLookupTest::RunTest(const FString& Parameter
 	TestEqual(TEXT("Mood reads Mood"), *W.Component->GetCharacterVariableById(HeroId, TEXT("Mood")).GetString(), TEXT("upper"));
 	TestEqual(TEXT("mood reads mood"), *W.Component->GetCharacterVariableById(HeroId, TEXT("mood")).GetString(), TEXT("lower"));
 	TestEqual(TEXT("mood's id reads mood"), *W.Component->GetCharacterVariableById(HeroId, TEXT("var_mood_low")).GetString(), TEXT("lower"));
-	AddExpectedError(TEXT("Variable 'MOOD' not found on character"), EAutomationExpectedErrorFlags::Contains, 1);
-	TestFalse(TEXT("MOOD names neither variable"), W.Component->GetCharacterVariableById(HeroId, TEXT("MOOD")).IsValid());
+	// MOOD matches neither name exactly, so the public lookup falls back to the first that matches it ignoring case
+	TestEqual(TEXT("MOOD falls back to the first of Mood and mood"), *W.Component->GetCharacterVariableById(HeroId, TEXT("MOOD")).GetString(), TEXT("upper"));
 	TestEqual(TEXT("the names come back as authored"), *FString::Join(W.Component->GetCharacterVariableNames(HeroKey), TEXT(",")), TEXT("Mood,mood,Tags,tags"));
 
 	FStoryFlowVariant Changed;
@@ -342,6 +357,126 @@ bool FStoryFlowCharacterBuiltinCaseTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("GetCharacterVariableById name reads the variable name"), *W.Component->GetCharacterVariableById(HeroId, TEXT("name")).GetString(), TEXT("new nickname"));
 	TestEqual(TEXT("GetCharacterVariableById Name reads the builtin Name"), *W.Component->GetCharacterVariableById(HeroId, TEXT("Name")).GetString(), TEXT("Hero"));
 	TestEqual(TEXT("GetCharacterVariableById cf_name reads the builtin Name"), *W.Component->GetCharacterVariableById(HeroId, TEXT("cf_name")).GetString(), TEXT("Hero"));
+
+	CleanUp();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowCharacterHostLookupCaseTest,
+	"StoryFlow.Characters.VariableCase.PublicLookupsPreferExactName",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowCharacterHostLookupCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowCharacterVariableCaseTests;
+
+	FScopedWorld W;
+	if (!TestTrue(TEXT("world initializes"), W.Init()))
+	{
+		return false;
+	}
+	UStoryFlowProjectAsset* Project = ImportFixture(*this, TwoCharacterIndex, HostCaseCharactersJson);
+	if (!Project)
+	{
+		return false;
+	}
+	FGCObjectScopeGuard ProjectGuard(Project);
+	W.Subsystem->SetProject(Project);
+	UStoryFlowCharacterAsset* Hero = Project->Characters.FindRef(HeroKey);
+	UStoryFlowCharacterAsset* Villain = Project->Characters.FindRef(VillainKey);
+	if (!TestNotNull(TEXT("the hero imports"), Hero) || !TestNotNull(TEXT("the villain imports"), Villain))
+	{
+		CleanUp();
+		return false;
+	}
+	// The Data Asset accessors reach a character through an asset that carries the character's id
+	UStoryFlowDataAssetAsset* HeroHandle = NewObject<UStoryFlowDataAssetAsset>(GetTransientPackage());
+	FGCObjectScopeGuard HeroHandleGuard(HeroHandle);
+	HeroHandle->AssetId = HeroId;
+	UStoryFlowDataAssetAsset* VillainHandle = NewObject<UStoryFlowDataAssetAsset>(GetTransientPackage());
+	FGCObjectScopeGuard VillainHandleGuard(VillainHandle);
+	VillainHandle->AssetId = VillainId;
+	const auto Read = [&W](const TCHAR* CharacterId, const TCHAR* Name) { return W.Component->GetCharacterVariableById(CharacterId, Name).GetString(); };
+	const auto ReadAsset = [&W](UStoryFlowDataAssetAsset* Handle, const TCHAR* Name)
+	{
+		bool bFound = false;
+		const FString Value = W.Component->GetDataAssetStringVariable(Handle, Name, bFound);
+		return bFound ? Value : FString(TEXT("<not found>"));
+	};
+
+	// A name in another case finds the one variable that has it, as these lookups did before names matched exactly
+	TestEqual(TEXT("mood finds Mood"), *Read(HeroId, TEXT("mood")), TEXT("glad"));
+	TestEqual(TEXT("the typed getter's MOOD finds Mood"), *W.Component->GetCharacterStringVariable(Hero, TEXT("MOOD")), TEXT("glad"));
+	TestEqual(TEXT("gold finds Gold"), W.Component->GetCharacterIntVariable(Hero, TEXT("gold")), 9);
+	TestEqual(TEXT("the Data Asset accessor's mood finds Mood"), *ReadAsset(HeroHandle, TEXT("mood")), TEXT("glad"));
+
+	// With Mood and mood both declared, each spelling finds its own variable
+	TestEqual(TEXT("Mood reads Mood"), *Read(VillainId, TEXT("Mood")), TEXT("upper"));
+	TestEqual(TEXT("mood reads mood"), *Read(VillainId, TEXT("mood")), TEXT("lower"));
+	TestEqual(TEXT("the typed getter's mood reads mood"), *W.Component->GetCharacterStringVariable(Villain, TEXT("mood")), TEXT("lower"));
+	TestEqual(TEXT("the Data Asset accessor's Mood reads Mood"), *ReadAsset(VillainHandle, TEXT("Mood")), TEXT("upper"));
+	TestEqual(TEXT("the Data Asset accessor's mood reads mood"), *ReadAsset(VillainHandle, TEXT("mood")), TEXT("lower"));
+
+	// Name and Image: an exact spelling first, so name reads the hero's own variable. With no exact match a builtin
+	// wins over a variable, so NAME reads the builtin Name, and so does name on the villain, which has no name
+	TestEqual(TEXT("NAME reads the builtin Name although the hero has a name"), *Read(HeroId, TEXT("NAME")), TEXT("Hero"));
+	TestEqual(TEXT("name reads the hero's own name"), *Read(HeroId, TEXT("name")), TEXT("nickname"));
+	TestEqual(TEXT("name reads the builtin Name where no variable has it"), *Read(VillainId, TEXT("name")), TEXT("Villain"));
+	TestEqual(TEXT("IMAGE reads the builtin Image although the hero has an image"), *Read(HeroId, TEXT("IMAGE")), TEXT("hero_portrait"));
+	TestEqual(TEXT("image reads the hero's own image"), *Read(HeroId, TEXT("image")), TEXT("sketch"));
+	TestEqual(TEXT("image reads the builtin Image where no variable has it"), *Read(VillainId, TEXT("image")), TEXT("villain_portrait"));
+	TestEqual(TEXT("the typed getter's NAME reads the builtin Name"), *W.Component->GetCharacterStringVariable(Hero, TEXT("NAME")), TEXT("Hero"));
+	TestEqual(TEXT("the typed getter's name reads the hero's own name"), *W.Component->GetCharacterStringVariable(Hero, TEXT("name")), TEXT("nickname"));
+	TestEqual(TEXT("the Data Asset accessor's NAME reads the builtin Name"), *ReadAsset(HeroHandle, TEXT("NAME")), TEXT("Hero"));
+	TestEqual(TEXT("the Data Asset accessor's name reads the hero's own name"), *ReadAsset(HeroHandle, TEXT("name")), TEXT("nickname"));
+	TestEqual(TEXT("the Data Asset accessor's name reads the builtin Name on the villain"), *ReadAsset(VillainHandle, TEXT("name")), TEXT("Villain"));
+	TestEqual(TEXT("the Data Asset accessor's IMAGE reads the builtin Image"), *ReadAsset(HeroHandle, TEXT("IMAGE")), TEXT("hero_portrait"));
+	TestEqual(TEXT("the Data Asset accessor's image reads the builtin Image on the villain"), *ReadAsset(VillainHandle, TEXT("image")), TEXT("villain_portrait"));
+
+	// The story graph still matches exactly: Get Character Variable finds neither mood nor NAME on the hero
+	{
+		UStoryFlowScriptAsset* Script = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
+		FGCObjectScopeGuard ScriptGuard(Script);
+		Script->StartNode = TEXT("0");
+		Script->Nodes.Add(TEXT("0"), MakeNode(TEXT("0"), EStoryFlowNodeType::Start, TEXT("start")));
+		Script->Nodes.Add(TEXT("GM"), MakeHeroGetter(TEXT("GM"), TEXT("mood"), TEXT("string")));
+		Script->Nodes.Add(TEXT("GN"), MakeHeroGetter(TEXT("GN"), TEXT("NAME"), TEXT("string")));
+		Script->BuildConnectionIndices();
+		FStoryFlowExecutionContext Context;
+		Context.CurrentScript = Script;
+		Context.ExternalCharacters = &W.Subsystem->GetRuntimeCharacters();
+		Context.CharacterIdToPath = &W.Subsystem->GetCharacterIdToPath();
+		FStoryFlowEvaluator Evaluator(&Context);
+		AddExpectedError(TEXT("Variable 'mood' not found on character"), EAutomationExpectedErrorFlags::Contains, 1);
+		AddExpectedError(TEXT("Variable 'NAME' not found on character"), EAutomationExpectedErrorFlags::Contains, 1);
+		TestEqual(TEXT("Get Character Variable mood does not find Mood"), *Evaluator.EvaluateStringFromNode(Context.GetNode(TEXT("GM")), TEXT(""), TEXT("")), TEXT(""));
+		TestEqual(TEXT("Get Character Variable NAME does not find the builtin Name"), *Evaluator.EvaluateStringFromNode(Context.GetNode(TEXT("GN")), TEXT(""), TEXT("")), TEXT(""));
+	}
+
+	// Writes take the same rule
+	FStoryFlowVariant Sad;
+	Sad.SetString(TEXT("sad"));
+	W.Component->SetCharacterVariableById(HeroId, TEXT("mood"), Sad);
+	TestEqual(TEXT("a write to mood lands on Mood"), *Read(HeroId, TEXT("Mood")), TEXT("sad"));
+	W.Component->SetCharacterIntVariable(Hero, TEXT("GOLD"), 5);
+	TestEqual(TEXT("a write to GOLD lands on Gold"), W.Component->GetCharacterIntVariable(Hero, TEXT("Gold")), 5);
+	TestTrue(TEXT("a Data Asset write to MOOD lands"), W.Component->SetDataAssetStringVariable(HeroHandle, TEXT("MOOD"), TEXT("calm")));
+	TestEqual(TEXT("on Mood"), *Read(HeroId, TEXT("Mood")), TEXT("calm"));
+	FStoryFlowVariant Sleepy;
+	Sleepy.SetString(TEXT("sleepy"));
+	W.Component->SetCharacterVariableById(VillainId, TEXT("mood"), Sleepy);
+	TestEqual(TEXT("a write to mood lands on mood"), *Read(VillainId, TEXT("mood")), TEXT("sleepy"));
+	TestEqual(TEXT("and leaves Mood alone"), *Read(VillainId, TEXT("Mood")), TEXT("upper"));
+	W.Component->SetCharacterStringVariable(Villain, TEXT("Mood"), TEXT("awake"));
+	TestEqual(TEXT("a write to Mood lands on Mood"), *Read(VillainId, TEXT("Mood")), TEXT("awake"));
+	TestEqual(TEXT("and leaves mood alone"), *Read(VillainId, TEXT("mood")), TEXT("sleepy"));
+	W.Component->SetCharacterStringVariable(Villain, TEXT("name"), TEXT("Dark Lord"));
+	TestEqual(TEXT("a write to name lands on the builtin Name where no variable has it"), *Read(VillainId, TEXT("Name")), TEXT("Dark Lord"));
+	FStoryFlowVariant Knight;
+	Knight.SetString(TEXT("Sir Hero"));
+	W.Component->SetCharacterVariableById(HeroId, TEXT("NAME"), Knight);
+	TestEqual(TEXT("a write to NAME lands on the builtin Name"), *Read(HeroId, TEXT("Name")), TEXT("Sir Hero"));
+	TestEqual(TEXT("and leaves the hero's own name alone"), *Read(HeroId, TEXT("name")), TEXT("nickname"));
 
 	CleanUp();
 	return true;
