@@ -15,8 +15,12 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
+#include "Logging/MessageLog.h"
 #include "Subsystems/StoryFlowSubsystem.h"
+#include "UI/StoryFlowDialogueWidget.h"
 #include "UObject/Package.h"
+#include "UObject/Script.h"
+#include "UObject/UnrealType.h"
 
 #include "StoryFlowWidgetSpy.h"
 
@@ -244,6 +248,101 @@ bool FStoryFlowDialogueWidgetUserOwnedTest::RunTest(const FString& Parameters)
 	W.Component->StartDialogueWithScript(TEXT("widgettest"));
 
 	TestEqual(TEXT("a widget released at dialogue end stops receiving updates too"), Second->DialogueUpdatedCount, SecondUpdatesAtDialogueEnd);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowExampleDialogueWidgetOutlivesPlayerTest,
+	"StoryFlow.DialogueWidget.ExampleWidgetEndsAfterItsPlayerIsGone",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowExampleDialogueWidgetOutlivesPlayerTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWidgetTestHelpers;
+
+	// The shipped example takes the player's input in Event Construct and hands it back in
+	// RestoreInput, which On Dialogue Ended and Destruct both run. Stopping Play in Editor
+	// mid-line destroys the player controller before the widget, so RestoreInput must skip
+	// the hand-back rather than call Set Input Mode Game Only and Set Show Mouse Cursor on a
+	// controller that is gone.
+	UClass* WidgetClass = LoadClass<UStoryFlowDialogueWidget>(nullptr, TEXT("/StoryFlowPlugin/Examples/WBP_Dialogue.WBP_Dialogue_C"));
+	if (!TestNotNull(TEXT("the example dialogue widget loads"), WidgetClass)) { return false; }
+	const FBoolProperty* OwnsInput = FindFProperty<FBoolProperty>(WidgetClass, TEXT("bOwnsInput"));
+	if (!TestNotNull(TEXT("the example widget records its input claim"), OwnsInput)) { return false; }
+
+	FScopedWorld W;
+	if (!TestTrue(TEXT("fixture initialized"), W.Init())) { return false; }
+	InstallScript(W.Subsystem);
+	W.Component->DialogueWidgetClass = WidgetClass;
+	// The example only takes the input when the component places it, and placing it asks for a
+	// game viewport this fixture never has: that complaint is expected once, and the widget is
+	// then built by hand, which is what runs its Event Construct. The Slate widget is held for
+	// the rest of the test, because dropping the only reference to it runs Event Destruct.
+	AddExpectedMessage(TEXT("No game viewport was found"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	W.Component->StartDialogueWithScript(TEXT("widgettest"));
+
+	UStoryFlowDialogueWidget* Widget = W.Component->GetDialogueWidget();
+	if (!TestNotNull(TEXT("starting a dialogue creates the example widget"), Widget)) { return false; }
+	const TSharedRef<SWidget> Built = Widget->TakeWidget();
+	TestTrue(TEXT("constructing the widget takes the player's input"), OwnsInput->GetPropertyValue_InContainer(Widget));
+
+	// --- the controller goes first, as it does when Play in Editor stops ---
+	W.World->DestroyActor(W.PlayerController);
+	if (!TestNull(TEXT("the widget has outlived its player"), Widget->GetOwningPlayer())) { return false; }
+
+	int32 ScriptErrors = 0;
+	const FDelegateHandle Listener = FBlueprintCoreDelegates::OnScriptException.AddLambda(
+		[&ScriptErrors](const UObject*, const FFrame&, const FBlueprintExceptionInfo& Info)
+		{
+			// Breakpoints and tracepoints belong to the debugger and are not failures.
+			if (Info.GetType() >= EBlueprintExceptionType::AccessViolation) { ++ScriptErrors; }
+		});
+	FMessageLog PieLog(TEXT("PIE"));
+	const int32 PieErrorsBefore = PieLog.NumMessages(EMessageSeverity::Error);
+
+	W.Component->StopDialogue();
+
+	FBlueprintCoreDelegates::OnScriptException.Remove(Listener);
+	TestEqual(TEXT("ending the dialogue raises no Blueprint runtime error"), ScriptErrors, 0);
+	TestEqual(TEXT("ending the dialogue reports no input mode error"), PieLog.NumMessages(EMessageSeverity::Error) - PieErrorsBefore, 0);
+	TestFalse(TEXT("the widget still gives its input claim up"), OwnsInput->GetPropertyValue_InContainer(Widget));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowExampleDialogueWidgetHandsInputBackTest,
+	"StoryFlow.DialogueWidget.ExampleWidgetHandsInputBackToItsPlayer",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowExampleDialogueWidgetHandsInputBackTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWidgetTestHelpers;
+
+	// The other half of the test above: while the player is still there, the check that lets
+	// RestoreInput skip a missing controller must not stop it handing the input back.
+	UClass* WidgetClass = LoadClass<UStoryFlowDialogueWidget>(nullptr, TEXT("/StoryFlowPlugin/Examples/WBP_Dialogue.WBP_Dialogue_C"));
+	if (!TestNotNull(TEXT("the example dialogue widget loads"), WidgetClass)) { return false; }
+	const FBoolProperty* OwnsInput = FindFProperty<FBoolProperty>(WidgetClass, TEXT("bOwnsInput"));
+	if (!TestNotNull(TEXT("the example widget records its input claim"), OwnsInput)) { return false; }
+
+	FScopedWorld W;
+	if (!TestTrue(TEXT("fixture initialized"), W.Init())) { return false; }
+	InstallScript(W.Subsystem);
+	W.Component->DialogueWidgetClass = WidgetClass;
+	AddExpectedMessage(TEXT("No game viewport was found"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	W.PlayerController->bShowMouseCursor = false;
+	W.Component->StartDialogueWithScript(TEXT("widgettest"));
+
+	UStoryFlowDialogueWidget* Widget = W.Component->GetDialogueWidget();
+	if (!TestNotNull(TEXT("starting a dialogue creates the example widget"), Widget)) { return false; }
+	const TSharedRef<SWidget> Built = Widget->TakeWidget();
+	TestTrue(TEXT("constructing the widget takes the player's input"), OwnsInput->GetPropertyValue_InContainer(Widget));
+	TestTrue(TEXT("the widget shows the cursor while it holds the input"), W.PlayerController->bShowMouseCursor);
+
+	W.Component->StopDialogue();
+
+	TestFalse(TEXT("ending the dialogue gives the input claim up"), OwnsInput->GetPropertyValue_InContainer(Widget));
+	TestFalse(TEXT("ending the dialogue puts the player's cursor back as it was"), W.PlayerController->bShowMouseCursor);
 
 	return true;
 }
