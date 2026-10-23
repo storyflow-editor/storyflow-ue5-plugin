@@ -2267,7 +2267,7 @@ bool FStoryFlowDataAssetV2GoldenTest::RunTest(const FString& Parameters)
 	bool bWritten = FFileHelper::SaveStringToFile(TEXT(R"JSON({"version":"1.0.0","apiVersion":"1","startupScript":"main"})JSON"),
 		*FPaths::Combine(BuildDir, TEXT("project.json")));
 	TMap<FString, TSharedPtr<FJsonObject>> Inputs;
-	for (const FString FileName : {FString(TEXT("data-assets.json")), FString(TEXT("localization.json")), FString(TEXT("localization-resolution.json"))})
+	for (const FString& FileName : {FString(TEXT("data-assets.json")), FString(TEXT("localization.json")), FString(TEXT("localization-resolution.json"))})
 	{
 		FString Body;
 		TSharedPtr<FJsonObject> Json;
@@ -2296,7 +2296,7 @@ bool FStoryFlowDataAssetV2GoldenTest::RunTest(const FString& Parameters)
 	TSet<FString> LocalizedCases;
 	TSet<FString> LiteralCases;
 	int32 Reads = 0;
-	for (const FString Language : {FString(TEXT("fr")), FString(TEXT("es")), FString(TEXT("fr"))})
+	for (const FString& Language : {FString(TEXT("fr")), FString(TEXT("es")), FString(TEXT("fr"))})
 	{
 		TestTrue(TEXT("language change is accepted"), W.Subsystem->SetLanguage(Language));
 		for (const TSharedPtr<FJsonValue>& CaseValue : *Cases)

@@ -1064,7 +1064,7 @@ bool FStoryFlowDataAssetOverrideLocalizationTest::RunTest(const FString& Paramet
 	FStoryFlowVariant Value;
 	StoryFlowDataAssets::TryRead(Store, Project, TEXT("fr"), TEXT("base"), TEXT("title"), Value);
 	TestEqual(TEXT("declaration keys retain their existing translations"), Value.GetString(), FString(TEXT("Titre de base")));
-	for (const FString Asset : {FString(TEXT("child")), FString(TEXT("leaf"))})
+	for (const FString& Asset : {FString(TEXT("child")), FString(TEXT("leaf"))})
 	{
 		StoryFlowDataAssets::TryRead(Store, Project, TEXT("fr"), Asset, TEXT("title"), Value);
 		TestEqual(TEXT("nearest authored scalar override translates for its descendants"), Value.GetString(), FString(TEXT("Titre enfant")));
@@ -1107,7 +1107,7 @@ bool FStoryFlowDataAssetLocalizationOptOutTest::RunTest(const FString& Parameter
 	StoryFlowDataAssets::FOverlay Overlay;
 	const StoryFlowDataAssets::FStoreRef Store{&Seed, &Overlay};
 	FStoryFlowVariant Value;
-	for (const FString Asset : {FString(TEXT("base")), FString(TEXT("leaf"))})
+	for (const FString& Asset : {FString(TEXT("base")), FString(TEXT("leaf"))})
 	{
 		const FString Prefix = Asset == TEXT("base") ? TEXT("") : TEXT("data.child.");
 		StoryFlowDataAssets::TryRead(Store, Reloaded, TEXT("fr"), Asset, TEXT("title"), Value);
@@ -1149,7 +1149,7 @@ bool FStoryFlowDataAssetLocalizationCompatibilityTest::RunTest(const FString& Pa
 	const StoryFlowDataAssets::FStoreRef Store{&Seed, &Overlay};
 	FStoryFlowVariant Value;
 	UStoryFlowProjectAsset* Project = nullptr;
-	for (const FString Version : {FString(TEXT("")), FString(TEXT("\"localizationVersion\":1,")),
+	for (const FString& Version : {FString(TEXT("")), FString(TEXT("\"localizationVersion\":1,")),
 		FString(TEXT("\"localizationVersion\":2,")), FString(TEXT("\"localizationVersion\":2,")),
 		FString(TEXT("\"localizationVersion\":\"2\",")), FString(TEXT("\"localizationVersion\":3,")),
 		FString(TEXT("\"localizationVersion\":2.5,")), FString(TEXT("\"localizationVersion\":null,")), FString(TEXT(""))})
@@ -1163,7 +1163,7 @@ bool FStoryFlowDataAssetLocalizationCompatibilityTest::RunTest(const FString& Pa
 	}
 	Project = ImportSeedJson(OverrideLocalizationJson(TEXT("\"localizationVersion\":2,")), Seed);
 	if (!TestNotNull(TEXT("v2 session seed imports"), Project)) { CleanUp(); return false; }
-	for (const FString Variable : {FString(TEXT("title")), FString(TEXT("tags")), FString(TEXT("labels"))})
+	for (const FString& Variable : {FString(TEXT("title")), FString(TEXT("tags")), FString(TEXT("labels"))})
 	{
 		const FStoryFlowVariant Authored = StoryFlowDataAssets::Resolve(Seed, Overlay, TEXT("child"), Variable);
 		TestTrue(TEXT("writing an authored-key-looking value succeeds"), StoryFlowDataAssets::TrySet(Seed, Overlay, TEXT("child"), Variable, Authored));
