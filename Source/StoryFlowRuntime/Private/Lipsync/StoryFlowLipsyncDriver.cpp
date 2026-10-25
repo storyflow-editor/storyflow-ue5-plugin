@@ -202,10 +202,24 @@ void FStoryFlowLipsyncDriver::AdvanceSilent(float DeltaSeconds)
 
 void FStoryFlowLipsyncDriver::ResetPose()
 {
+	SnapToRest();
+	ResetLevel(); IdlePose = TEXT("rest"); IdleHold = 0.f;
+}
+
+bool FStoryFlowLipsyncDriver::IsAtRest() const
+{
+	for (const auto& Weight : CurrentWeights)
+		if (FMath::Abs(Weight.Value) >= ZERO_ANIMWEIGHT_THRESH) return false;
+	for (const auto& Weight : MotionWeights)
+		if (FMath::Abs(Weight.Value) >= ZERO_ANIMWEIGHT_THRESH) return false;
+	return true;
+}
+
+void FStoryFlowLipsyncDriver::SnapToRest()
+{
 	ClearTarget();
 	for (auto& Weight : CurrentWeights) Weight.Value = 0.f;
 	for (auto& Weight : MotionWeights) Weight.Value = 0.f;
-	ResetLevel(); IdlePose = TEXT("rest"); IdleHold = 0.f;
 }
 
 void FStoryFlowLipsyncDriver::ResetLevel()

@@ -290,6 +290,13 @@ private:
 	TObjectPtr<UStoryFlowRestoredListener> RestoredListener;
 	bool bReleasedByRestore = false;
 
+	/**
+	 * A silent face has closed and written its rest pose, and nothing has moved since. Its ticks then neither
+	 * ease nor write, so another animation posing the same morphs keeps its pose instead of being zeroed every
+	 * frame. Cleared by any drive that is not Silent, and by Activate.
+	 */
+	bool bRestWritten = false;
+
 	/** Latched inside SpeakerIsMine, which is const because asking who is speaking changes nothing. */
 	mutable bool bWarnedUnknownCharacter = false;
 	TArray<float> AnalysisFrequencies;

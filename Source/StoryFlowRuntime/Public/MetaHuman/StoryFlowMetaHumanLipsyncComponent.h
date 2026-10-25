@@ -12,6 +12,7 @@ class UAnimSequence;
 class USoundWave;
 class UStoryFlowMetaHumanLipsyncLibrary;
 class UStoryFlowProjectAsset;
+class UStoryFlowMetaHumanAnimInstance;
 
 /** Add to an assembled MetaHuman. SourceActor/CharacterId are inherited from StoryFlow. */
 UCLASS(ClassGroup=(StoryFlow), meta=(BlueprintSpawnableComponent, DisplayName="StoryFlow MetaHuman Lipsync"))
@@ -67,4 +68,7 @@ private:
 	UPROPERTY(Transient, DuplicateTransient) TObjectPtr<USoundSubmix> OwnedAnalysisSubmix;
 	bool bOwnAnalysisSubmix = false;
 	bool bWarnedFace = false;
+	/** The pose and anim instance of the last rig write, so an unchanged pose is not mapped and copied again. */
+	TMap<FName, float> LastRigWeights;
+	TWeakObjectPtr<UStoryFlowMetaHumanAnimInstance> LastRigTarget;
 };
