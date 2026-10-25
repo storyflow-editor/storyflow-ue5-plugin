@@ -34,6 +34,7 @@ namespace StoryFlowLipsyncIdleAccess
 	struct bAnalysisAvailable { using Type = bool UStoryFlowLipsyncComponent::*; friend Type Get(bAnalysisAvailable); }; template struct Grant<bAnalysisAvailable, &UStoryFlowLipsyncComponent::bAnalysisAvailable>;
 	struct HandleDialogueUpdated { using Type = void (UStoryFlowLipsyncComponent::*)(const FStoryFlowDialogueState&); friend Type Get(HandleDialogueUpdated); }; template struct Grant<HandleDialogueUpdated, &UStoryFlowLipsyncComponent::HandleDialogueUpdated>;
 	struct HandleDialogueEnded { using Type = void (UStoryFlowLipsyncComponent::*)(); friend Type Get(HandleDialogueEnded); }; template struct Grant<HandleDialogueEnded, &UStoryFlowLipsyncComponent::HandleDialogueEnded>;
+	struct ZeroOwnedMorphs { using Type = void (UStoryFlowMetaHumanLipsyncComponent::*)(); friend Type Get(ZeroOwnedMorphs); }; template struct Grant<ZeroOwnedMorphs, &UStoryFlowMetaHumanLipsyncComponent::ZeroOwnedMorphs>;
 }
 
 namespace StoryFlowLipsyncIdleFixture
@@ -145,9 +146,13 @@ namespace StoryFlowLipsyncIdleFixture
  *
  * Driven through TickComponent with a 60 Hz real delta, so the one-second rebind, discovery and face
  * reconcile polls are included at their real cadence.
+ *
+ * STRESS-FILTERED, and outside the StoryFlow.Lipsync prefix, so it costs ordinary runs nothing: neither
+ * RunTests StoryFlow nor RunTests StoryFlow.Lipsync picks it up. Run it on request with
+ * -ExecCmds="Automation SetFilter Stress; RunTests StoryFlow.Benchmark".
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLipsyncIdleBenchmark,
-	"StoryFlow.Lipsync.Benchmark.IdleFaceTick", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+	"StoryFlow.Benchmark.LipsyncIdleFaceTick", EAutomationTestFlags::EditorContext | EAutomationTestFlags::StressFilter)
 bool FStoryFlowLipsyncIdleBenchmark::RunTest(const FString& Parameters)
 {
 	using namespace StoryFlowLipsyncIdleFixture;
@@ -279,20 +284,25 @@ bool FStoryFlowLipsyncIdleLineWakes::RunTest(const FString& Parameters)
 	TestTrue(TEXT("fixture: an untouched face is closed"), MaxOwnedMorph(Mesh) == 0.0f);
 	TestTrue(TEXT("fixture: an untouched face is at rest"), Field<Driver>(Lipsync)->IsAtRest());
 
-	Call<HandleDialogueUpdated>(Lipsync, TextLine(TEXT("first")));
-	TickFace(Lipsync);
-	const float FirstTick = MaxOwnedMorph(Mesh);
-	AddInfo(FString::Printf(TEXT("largest owned morph on the first tick of a line after idle=%.4f"), FirstTick));
-	TestTrue(TEXT("a line after idle moves the mouth on its first tick"), FirstTick > 0.0f);
+	// The first-tick check is a WRITE check, not a movement one: the idle mouth may open on a rest gap, and a
+	// face that writes rest has still woken. A planted foreign value only goes if the line wrote this tick.
+	auto WakesOnFirstTick = [&](const TCHAR* NodeId, const TCHAR* What) {
+		Mesh->SetMorphTarget(TEXT("jawOpen"), 0.6f);
+		Call<HandleDialogueUpdated>(Lipsync, TextLine(NodeId));
+		TickFace(Lipsync);
+		AddInfo(FString::Printf(TEXT("%s: jawOpen after the first tick=%.4f"), What, Mesh->GetMorphTarget(TEXT("jawOpen"))));
+		TestTrue(*FString::Printf(TEXT("%s writes the face on its first tick"), What), Mesh->GetMorphTarget(TEXT("jawOpen")) != 0.6f);
+		float Peak = MaxOwnedMorph(Mesh);
+		for (int32 Frame = 0; Frame < 60; ++Frame) { TickFace(Lipsync); Peak = FMath::Max(Peak, MaxOwnedMorph(Mesh)); }
+		TestTrue(*FString::Printf(TEXT("%s then moves the mouth"), What), Peak > 0.05f);
+	};
+	WakesOnFirstTick(TEXT("first"), TEXT("a line after idle"));
 
 	// And again after a second idle spell, which this time began from a real line closing.
 	Call<HandleDialogueEnded>(Lipsync);
 	TickFrames(Lipsync, 120);
 	TestTrue(TEXT("the first line closes"), MaxOwnedMorph(Mesh) == 0.0f);
-	Call<HandleDialogueUpdated>(Lipsync, TextLine(TEXT("second")));
-	TickFace(Lipsync);
-	AddInfo(FString::Printf(TEXT("first tick of the second line=%.4f"), MaxOwnedMorph(Mesh)));
-	TestTrue(TEXT("a second line after idle moves on its first tick"), MaxOwnedMorph(Mesh) > 0.0f);
+	WakesOnFirstTick(TEXT("second"), TEXT("a second line after idle"));
 	return true;
 }
 
@@ -360,6 +370,56 @@ bool FStoryFlowLipsyncIdleActivation::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("first tick of a line after Activate: largest owned=%.4f"), MaxOwnedMorph(Mesh)));
 	TestTrue(TEXT("a line after Activate writes on its first tick"), Mesh->GetMorphTarget(TEXT("jawOpen")) != 0.4f);
 	TestTrue(TEXT("a line after Activate moves the mouth"), MaxOwnedMorph(Mesh) > 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLipsyncIdleActivateFromRest,
+	"StoryFlow.Lipsync.Idle.ActivateFromRestWritesRestOnce", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowLipsyncIdleActivateFromRest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLipsyncIdleFixture;
+
+	// Deactivated from REST, not mid-line: the face has already written rest and stopped, so only Activate's
+	// own wake can make it write again.
+	StoryFlowTestWorld::FScopedWorld W;
+	if (!W.Init()) return false;
+	USkeletalMeshComponent* Mesh = nullptr;
+	auto* Lipsync = SpawnSidekickLipsync(W, Mesh);
+	TickFrames(Lipsync, 120);
+	Lipsync->SetActive(false);
+	Mesh->SetMorphTarget(TEXT("jawOpen"), 0.5f);
+	Lipsync->SetActive(true);
+	TickFace(Lipsync);
+	AddInfo(FString::Printf(TEXT("jawOpen after Activate from rest and one tick=%.4f"), Mesh->GetMorphTarget(TEXT("jawOpen"))));
+	TestTrue(TEXT("a face activated from rest writes its rest pose on the first tick"), Mesh->GetMorphTarget(TEXT("jawOpen")) == 0.0f);
+	Mesh->SetMorphTarget(TEXT("jawOpen"), 0.4f);
+	TickFrames(Lipsync, 90);
+	TestEqual(TEXT("once, and then no more"), Mesh->GetMorphTarget(TEXT("jawOpen")), 0.4f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLipsyncSnapKeepsRawPeak,
+	"StoryFlow.Lipsync.Idle.SnapToRestKeepsRawPeak", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowLipsyncSnapKeepsRawPeak::RunTest(const FString& Parameters)
+{
+	// GetRawPeak is read AFTER a loud line to calibrate AnalysisFullScale, by which time the face has settled.
+	FStoryFlowLipsyncDriver Driver(StoryFlowVisemeTable::Default());
+	TArray<float> Loud;
+	Loud.Init(5.0f, 24);
+	for (int32 Frame = 0; Frame < 30; ++Frame) Driver.AdvanceFromMagnitudes(Loud, 1.0f / 60.0f);
+	const float Peak = Driver.RawPeak();
+	TestTrue(TEXT("fixture: the loud line opens the mouth and records a peak"), Peak > 0.0f && !Driver.IsAtRest());
+	int32 Frames = 0;
+	while (!Driver.IsAtRest() && Frames < 6000) { Driver.AdvanceSilent(1.0f / 60.0f); ++Frames; }
+	TestTrue(TEXT("silence reaches rest"), Driver.IsAtRest());
+	Driver.SnapToRest();
+	AddInfo(FString::Printf(TEXT("rest after %d silent frames; raw peak %.4f before, %.4f after the snap"), Frames, Peak, Driver.RawPeak()));
+	TestEqual(TEXT("the snap keeps the raw peak"), Driver.RawPeak(), Peak);
+	bool bExact = true;
+	for (const auto& Weight : Driver.Current()) bExact &= Weight.Value == 0.0f;
+	TestTrue(TEXT("the snap lands exactly on zero"), bExact);
+	Driver.ResetPose();
+	TestEqual(TEXT("ResetPose, by contrast, still forgets it"), Driver.RawPeak(), 0.0f);
 	return true;
 }
 
@@ -444,6 +504,10 @@ bool FStoryFlowMetaHumanIdleStopsWriting::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a closed MetaHuman face ends EXACTLY closed"), Largest == 0.0f);
 
 	// Only this component writes RigControls, so a value planted here survives exactly as long as it stops writing.
+	// The rest write is redone first because it also forgets the unchanged-pose cache. Otherwise a next line
+	// opening on an idle rest gap would match the cached rest pose and rightly skip its write, and the planted
+	// value would survive for a reason this test is not about.
+	Call<ZeroOwnedMorphs>(Lipsync);
 	Anim->RigControls.Add(Jaw, 0.5f);
 	TickFrames(Lipsync, 150);
 	TestEqual(TEXT("an idle MetaHuman face no longer remaps or copies its controls"), Anim->RigControls.FindRef(Jaw), 0.5f);
