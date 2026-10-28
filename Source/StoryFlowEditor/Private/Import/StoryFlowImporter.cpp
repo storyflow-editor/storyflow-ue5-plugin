@@ -25,6 +25,8 @@
 #include "Factories/TextureFactory.h"
 #include "Engine/Texture2D.h"
 #include "Sound/SoundWave.h"
+#include "EditorFramework/AssetImportData.h"
+#include "EditorReimportHandler.h"
 #include "EditorAssetLibrary.h"
 #include "Editor.h"
 #include "HAL/FileManager.h"
@@ -173,6 +175,34 @@ namespace
 	{
 		FString Filename;
 		return TryGetPackageFilename(Package, Filename) && FPaths::FileExists(Filename);
+	}
+
+	/** Hand back a texture or sound imported by an earlier sync, re-importing it
+	    in place first when SourcePath no longer holds the bytes it was imported
+	    from: the writer edited it in StoryFlow Editor. Updating the same object
+	    keeps every reference to it valid and keeps its settings. An unchanged
+	    file is left alone, so a sync stays cheap. */
+	UObject* ReimportIfChanged(UObject* Existing, UAssetImportData* ImportData, const FString& SourcePath)
+	{
+		const FMD5Hash SourceHash = FMD5Hash::HashFile(*SourcePath);
+		if (ImportData && SourceHash.IsValid())
+		{
+			for (const FAssetImportInfo::FSourceFile& File : ImportData->GetSourceData().SourceFiles)
+			{
+				if (File.FileHash == SourceHash)
+				{
+					return Existing;
+				}
+			}
+		}
+
+		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: %s changed since it was imported, re-importing %s"), *SourcePath, *Existing->GetPathName());
+		if (!FReimportManager::Instance()->Reimport(Existing, /*bAskForNewFileIfMissing*/ false, /*bShowNotification*/ false,
+			SourcePath, /*SpecifiedReimportHandler*/ nullptr, INDEX_NONE, /*bForceNewFile*/ false, /*bAutomated*/ true))
+		{
+			UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: Couldn't re-import %s from %s, keeping the previous version"), *Existing->GetPathName(), *SourcePath);
+		}
+		return Existing;
 	}
 
 }
@@ -2190,8 +2220,8 @@ UTexture2D* UStoryFlowImporter::ImportImageAsset(const FString& SourcePath, cons
 	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
 	{
 		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Image asset already exists at %s, loading existing"), *PackagePath);
-		UObject* ExistingAsset = UEditorAssetLibrary::LoadAsset(PackagePath);
-		return Cast<UTexture2D>(ExistingAsset);
+		UTexture2D* Existing = Cast<UTexture2D>(UEditorAssetLibrary::LoadAsset(PackagePath));
+		return Existing ? Cast<UTexture2D>(ReimportIfChanged(Existing, Existing->AssetImportData, SourcePath)) : nullptr;
 	}
 
 	// Get asset tools
@@ -2277,12 +2307,15 @@ USoundWave* UStoryFlowImporter::ImportAudioAsset(const FString& SourcePath, cons
 	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
 	{
 		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Audio asset already exists at %s, loading existing"), *PackagePath);
+		// Compared against what would be imported: an MP3 is imported through the WAV
+		// it converts to, so that is the file the sound wave records.
+		USoundWave* Existing = Cast<USoundWave>(UEditorAssetLibrary::LoadAsset(PackagePath));
+		USoundWave* Result = Existing ? Cast<USoundWave>(ReimportIfChanged(Existing, Existing->AssetImportData, ImportPath)) : nullptr;
 		if (bNeedsCleanup)
 		{
 			IFileManager::Get().Delete(*TempWavPath);
 		}
-		UObject* ExistingAsset = UEditorAssetLibrary::LoadAsset(PackagePath);
-		return Cast<USoundWave>(ExistingAsset);
+		return Result;
 	}
 
 	// Get asset tools
