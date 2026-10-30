@@ -141,6 +141,10 @@ namespace StoryFlowLoopTests
 			} },
 		{ TEXT("Switch on Enum with nothing on its value pin"), TEXT("switchOnEnumValue"), TEXT(R"("enumValues":["x"])"), nullptr },
 		{ TEXT("Run Script whose output is unconnected"), TEXT("runScript"), TEXT(R"("script":"empty.json")"), nullptr },
+		// A node set up wrong runs nothing, so it ends the body as an unconnected one does.
+		{ TEXT("Run Script with no script"), TEXT("runScript"), TEXT(""), nullptr },
+		{ TEXT("Run Flow with no flow"), TEXT("runFlow"), TEXT(""), nullptr },
+		{ TEXT("Random Branch with no options"), TEXT("randomBranch"), TEXT(R"("options":[])"), nullptr },
 		{ TEXT("Block Rollback"), TEXT("blockRollback"), TEXT(""), nullptr },
 		{ TEXT("Run Flow into an Entry Flow with nothing after it"), TEXT("runFlow"), TEXT(R"("flowId":"side")"), nullptr },
 		{ TEXT("Branch whose taken output is unconnected"), TEXT("branch"), TEXT(R"("value":true)"), nullptr },
@@ -379,7 +383,7 @@ namespace StoryFlowLoopTests
 
 	/**
 	 * halting: For Each [1, 2, 3] -> Branch(Stop): false -> Set Bool(Stop = true),
-	 * true -> Set Int(Seen = element) -> Run Script with no script selected, where the walk stops.
+	 * true -> Set Int(Seen = element) -> a line, where the walk stops.
 	 * The second element leaves the loop mid-way.
 	 */
 	FScript Halting()
@@ -390,7 +394,7 @@ namespace StoryFlowLoopTests
 			.Node(TEXT("gate"), TEXT("branch"))
 			.Node(TEXT("arm"), TEXT("setBool"), TEXT(R"("variable":"var_Stop","value":true)"))
 			.Node(TEXT("seen"), TEXT("setInt"), TEXT(R"("variable":"var_Seen","isGlobal":true)"))
-			.Node(TEXT("halt"), TEXT("runScript"))
+			.Line(TEXT("halt"))
 			.Edge(TEXT("0"), TEXT(""), TEXT("loop"))
 			.Edge(TEXT("loop"), TEXT("loopBody"), TEXT("gate"))
 			.Edge(TEXT("gate"), TEXT("false"), TEXT("arm"))
@@ -778,7 +782,7 @@ bool FStoryFlowLoopReplacedPositionTest::RunTest(const FString& Parameters)
 	F.Script(TEXT("halts"), Story(TEXT("halting"), true));
 	F.Script(TEXT("halting"), Halting());
 	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
-	// Every run of halting stops on its Run Script with no script selected.
+	// Every run of halting stops on the line in its loop body.
 
 	for (const bool bRollback : { false, true })
 	{

@@ -968,6 +968,8 @@ protected:
 	void HandleForEachLoop(FStoryFlowNode* Node);
 	void HandleForEachMap(FStoryFlowNode* Node);
 	void ContinueForEachLoop(const FString& NodeId);
+	/** A node set up wrong runs nothing after it, so inside a ForEach body it ends the iteration as an unconnected one does. */
+	void EndLoopBody();
 
 	// Enum Handlers
 	void HandleSwitchOnEnum(FStoryFlowNode* Node);

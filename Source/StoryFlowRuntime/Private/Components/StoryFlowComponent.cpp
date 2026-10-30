@@ -2880,8 +2880,9 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 	FString ScriptPath = Node->Data.Script;
 	if (ScriptPath.IsEmpty())
 	{
-		// The editor only warns here: the walk stops and no error is raised
+		// The editor only warns here, raising no error: the walk stops, or ends a ForEach body's iteration
 		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: RunScript node has no script selected"));
+		EndLoopBody();
 		return;
 	}
 
@@ -3047,8 +3048,9 @@ void UStoryFlowComponent::HandleRunFlow(FStoryFlowNode* Node)
 	FString FlowId = Node->Data.FlowId;
 	if (FlowId.IsEmpty())
 	{
-		// The editor only warns here: the walk stops and no error is raised
+		// The editor only warns here, raising no error: the walk stops, or ends a ForEach body's iteration
 		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: RunFlow node has no flow selected"));
+		EndLoopBody();
 		return;
 	}
 
@@ -4377,6 +4379,7 @@ void UStoryFlowComponent::HandleRandomBranch(FStoryFlowNode* Node)
 	if (Options.Num() == 0)
 	{
 		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: randomBranch '%s' has no options defined"), *Node->Id);
+		EndLoopBody();
 		return;
 	}
 
@@ -5225,6 +5228,14 @@ void UStoryFlowComponent::ReportError(const FString& ErrorMessage)
 {
 	UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow Error: %s"), *ErrorMessage);
 	OnError.Broadcast(ErrorMessage);
+}
+
+void UStoryFlowComponent::EndLoopBody()
+{
+	if (ExecutionContext.LoopStack.Num() > 0 && ExecutionContext.LoopStack.Last().Type == EStoryFlowLoopType::ForEach)
+	{
+		ContinueForEachLoop(ExecutionContext.LoopStack.Last().NodeId);
+	}
 }
 
 void UStoryFlowComponent::ContinueForEachLoop(const FString& NodeId)
