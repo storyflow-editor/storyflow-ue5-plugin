@@ -132,6 +132,7 @@ namespace StoryFlowLoopTests
 		{ TEXT("Random Branch whose selected output is unconnected"), TEXT("randomBranch"), TEXT(R"("options":[{"id":"only","weight":1}])"), nullptr },
 		{ TEXT("Random Branch with every weight at zero"), TEXT("randomBranch"), TEXT(R"("options":[{"id":"only","weight":1}])"),
 			[](FScript& Script, const FString& Id) { Script.Edge(TEXT("zero"), TEXT("integer-"), Id, TEXT("integer-only")); } },
+		{ TEXT("Random Branch with every weight below zero"), TEXT("randomBranch"), TEXT(R"("options":[{"id":"only","weight":-1}])"), nullptr },
 		{ TEXT("Switch On Enum with no output for the value"), TEXT("switchOnEnum"), TEXT(R"("variable":"var_Mode","enumValues":["x"])"), nullptr },
 		{ TEXT("Switch on Enum with a value pin and no output for the value"), TEXT("switchOnEnumValue"), TEXT(R"("enumValues":["x"])"),
 			[](FScript& Script, const FString& Id)
@@ -996,6 +997,66 @@ bool FStoryFlowLoopLongTest::RunTest(const FString& Parameters)
 				FString::Printf(TEXT("%s logged=%d last=%d done=%d errors=%d"), *F.Line(), Log.Num(), Log.Num() ? Log.Last() : 0, F.Global(TEXT("Done")), F.Errors->Tags.Num()),
 				FString(TEXT("A logged=700 last=700 done=1 errors=0")));
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowRandomBranchNoWeightTest,
+	"StoryFlow.Walk.RandomBranchWithNoWeightTakesFirstOptionAndOneDraw",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowRandomBranchNoWeightTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// Line A, rollback on so the draws come from the story's own seeded sequence:
+	//   control -> Set Int(Seen = Random) -> Set Int(Last = Random) -> B
+	//   zero, below -> Random Branch whose weights are all 0 or below 0: first -> Set Int(Last = Random) -> B,
+	//   second -> Set Int(Done = 1) -> B
+	// Back restores A with the sequence where it was, so a branch that spends one draw, as the editor's
+	// does, leaves its Set Int the control's second draw.
+	const TCHAR* const Draw = TEXT(R"("value1":0,"value2":1000000000)");
+	FFixture F;
+	FScript Script;
+	Script.Line(TEXT("A"), { TEXT("control"), TEXT("zero"), TEXT("below") }).Line(TEXT("B"))
+		.Node(TEXT("seen"), TEXT("setInt"), TEXT(R"("variable":"var_Seen","isGlobal":true)"))
+		.Node(TEXT("last"), TEXT("setInt"), TEXT(R"("variable":"var_Last","isGlobal":true)"))
+		.Node(TEXT("seenDraw"), TEXT("random"), Draw).Node(TEXT("lastDraw"), TEXT("random"), Draw)
+		.Edge(TEXT("0"), TEXT(""), TEXT("A")).Edge(TEXT("A"), TEXT("control"), TEXT("seen"))
+		.Edge(TEXT("seen"), TEXT("1"), TEXT("last")).Edge(TEXT("last"), TEXT("1"), TEXT("B"))
+		.Edge(TEXT("seenDraw"), TEXT("integer-"), TEXT("seen"), TEXT("integer-2")).Edge(TEXT("lastDraw"), TEXT("integer-"), TEXT("last"), TEXT("integer-2"))
+		.Variable(TEXT("Zero"), TEXT("integer"), TEXT("0"));
+	Script.Node(TEXT("zeroWeight"), TEXT("getInt"), TEXT(R"("variable":"var_Zero")"));
+	for (const TCHAR* Option : { TEXT("zero"), TEXT("below") })
+	{
+		const FString Id = Option;
+		const bool bZero = Id == TEXT("zero");
+		Script.Node(Id, TEXT("randomBranch"), bZero
+				? TEXT(R"("options":[{"id":"first","weight":1},{"id":"second","weight":0}])")
+				: TEXT(R"("options":[{"id":"first","weight":-1},{"id":"second","weight":-3}])"))
+			.Node(Id + TEXT("Last"), TEXT("setInt"), TEXT(R"("variable":"var_Last","isGlobal":true)"))
+			.Node(Id + TEXT("Draw"), TEXT("random"), Draw)
+			.Node(Id + TEXT("Done"), TEXT("setInt"), DoneOne)
+			.Edge(TEXT("A"), Id, Id)
+			.Edge(Id, TEXT("first"), Id + TEXT("Last")).Edge(Id + TEXT("Last"), TEXT("1"), TEXT("B"))
+			.Edge(Id + TEXT("Draw"), TEXT("integer-"), Id + TEXT("Last"), TEXT("integer-2"))
+			.Edge(Id, TEXT("second"), Id + TEXT("Done")).Edge(Id + TEXT("Done"), TEXT("1"), TEXT("B"));
+		if (bZero) { Script.Edge(TEXT("zeroWeight"), TEXT("integer-"), Id, TEXT("integer-first")); }
+	}
+	F.Script(TEXT("draws"), Script);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	F.Start(TEXT("draws"), true);
+	F.W.Component->SelectOption(TEXT("control"));
+	const int32 First = F.Global(TEXT("Seen"));
+	const int32 Second = F.Global(TEXT("Last"));
+	TestNotEqual(TEXT("the control's two draws differ"), First, Second);
+	for (const TCHAR* Option : { TEXT("zero"), TEXT("below") })
+	{
+		const FString Label = FString(Option) + TEXT(": ");
+		TestTrue(Label + TEXT("Back succeeds"), F.W.Component->GoBack().bOk);
+		F.W.Component->SelectOption(Option);
+		TestEqual(Label + TEXT("the first option is taken and the story carries on"), F.State(), FString(TEXT("B log=[] done=0 errors=0")));
+		TestEqual(Label + TEXT("the branch spends one draw"), F.Global(TEXT("Last")), Second);
 	}
 	return true;
 }

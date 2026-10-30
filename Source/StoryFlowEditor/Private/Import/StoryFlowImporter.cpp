@@ -1478,7 +1478,8 @@ FStoryFlowNodeData UStoryFlowImporter::ParseNodeData(const TSharedPtr<FJsonObjec
 				}
 				if (OptionObject->HasField(TEXT("weight")))
 				{
-					Option.Weight = FMath::Max(1, static_cast<int32>(OptionObject->GetNumberField(TEXT("weight"))));
+					// 0 is a weight the editor lets an option have; it is never picked while another weighs more
+					Option.Weight = FMath::Max(0, static_cast<int32>(OptionObject->GetNumberField(TEXT("weight"))));
 				}
 				Data.RandomBranchOptions.Add(Option);
 			}

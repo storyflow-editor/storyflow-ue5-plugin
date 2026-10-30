@@ -4395,9 +4395,11 @@ void UStoryFlowComponent::HandleRandomBranch(FStoryFlowNode* Node)
 		TotalWeight += W;
 	}
 
-	// If all weights are zero, fall back to first option
+	// If all weights are zero, fall back to first option. The editor still draws once here, so the
+	// story's seeded sequence stays in step with it
 	if (TotalWeight <= 0)
 	{
+		ExecutionContext.RandomInt(0, 0);
 		const FStoryFlowWeightedOption& FirstOption = Options[0];
 		FString SourceHandle = StoryFlowHandles::Source(Node->Id, FirstOption.Id);
 		const FStoryFlowConnection* Edge = ExecutionContext.FindEdgeBySourceHandle(SourceHandle);
