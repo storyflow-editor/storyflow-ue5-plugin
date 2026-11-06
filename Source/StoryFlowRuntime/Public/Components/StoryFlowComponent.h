@@ -970,6 +970,8 @@ protected:
 	void ContinueForEachLoop(const FString& NodeId);
 	/** A node set up wrong runs nothing after it, so inside a ForEach body it ends the iteration as an unconnected one does. */
 	void EndLoopBody();
+	/** Ends each called script a walk left the story in without showing a line, down to WalkDepth calls */
+	void EndCalledScriptsLeftWithoutALine(int32 WalkDepth);
 
 	// Enum Handlers
 	void HandleSwitchOnEnum(FStoryFlowNode* Node);

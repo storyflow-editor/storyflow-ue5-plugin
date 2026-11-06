@@ -1409,6 +1409,59 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkCalledScriptRunsOutTest,
+	"StoryFlow.Walk.CalledScriptThatRunsOutEndsThere",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkCalledScriptRunsOutTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// sub: Set Int with nothing connected after it. It runs out of connections before it shows a line, so it ends
+	// there, as if nothing were connected after its Run Script.
+	// calls:  line A, Go -> Run Script(sub), Next -> line B. Line A comes back and takes input.
+	// looped: line A, Go -> For Each [1, 2] -> Loop Body -> Run Script(sub), Completed -> line Done. The loop moves on.
+	FFixture F;
+	FScript Sub;
+	Sub.Variable(TEXT("N"), TEXT("integer"), TEXT("0")).Node(TEXT("tick"), TEXT("setInt"), TEXT(R"("variable":"var_N","value":1)")).Edge(TEXT("0"), TEXT(""), TEXT("tick"));
+	FScript Calls;
+	Calls.Line(TEXT("A"), { TEXT("go"), TEXT("next") }).Line(TEXT("B")).Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"sub.json")"))
+		.Edge(TEXT("0"), TEXT(""), TEXT("A")).Edge(TEXT("A"), TEXT("go"), TEXT("call")).Edge(TEXT("A"), TEXT("next"), TEXT("B"));
+	FScript Looped;
+	Looped.Variable(TEXT("Numbers"), TEXT("integer"), TEXT("[1,2]"), IsArray).Line(TEXT("A"), { TEXT("go") }).Line(TEXT("Done")).ForEach(TEXT("loop"), TEXT("Numbers"))
+		.Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"sub.json")"))
+		.Edge(TEXT("0"), TEXT(""), TEXT("A")).Edge(TEXT("A"), TEXT("go"), TEXT("loop")).Edge(TEXT("loop"), TEXT("loopBody"), TEXT("call"))
+		.Edge(TEXT("loop"), TEXT("completed"), TEXT("Done"));
+	F.Script(TEXT("sub"), Sub);
+	F.Script(TEXT("calls"), Calls);
+	F.Script(TEXT("looped"), Looped);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+	UStoryFlowTagAccumulator* Ended = NewObject<UStoryFlowTagAccumulator>(F.W.Component);
+	F.W.Component->OnScriptEnded.AddDynamic(Ended, &UStoryFlowTagAccumulator::OnTag);
+
+	for (const bool bRollback : { false, true })
+	{
+		const FString Mode = bRollback ? TEXT("rollback on: ") : TEXT("rollback off: ");
+		F.Start(TEXT("calls"), bRollback);
+		Ended->Tags.Reset();
+		F.W.Component->SelectOption(TEXT("go"));
+		TestEqual(Mode + TEXT("sub ran"), F.Calls(TEXT("sub")), 1);
+		TestEqual(Mode + TEXT("sub ended where it ran out"), FString::Join(Ended->Tags, TEXT(",")), FString(TEXT("sub")));
+		TestEqual(Mode + TEXT("line A is shown again"), F.Line(), FString(TEXT("A")));
+		F.W.Component->SelectOption(TEXT("next"));
+		TestEqual(Mode + TEXT("line A's other option still works"), F.Line(), FString(TEXT("B")));
+		TestEqual(Mode + TEXT("no error"), F.Errors->Tags.Num(), 0);
+
+		F.Start(TEXT("looped"), bRollback);
+		Ended->Tags.Reset();
+		F.W.Component->SelectOption(TEXT("go"));
+		TestEqual(Mode + TEXT("the loop called sub once per element"), F.Calls(TEXT("sub")), 2);
+		TestEqual(Mode + TEXT("each call ended where sub ran out"), FString::Join(Ended->Tags, TEXT(",")), FString(TEXT("sub,sub")));
+		TestEqual(Mode + TEXT("the loop moved on to Completed"), F.Line(), FString(TEXT("Done")));
+		TestEqual(Mode + TEXT("no error in the loop"), F.Errors->Tags.Num(), 0);
+	}
+	return true;
+}
+
 // ============================================================================
 // Run Flow loops and the flow depth limit
 // ============================================================================

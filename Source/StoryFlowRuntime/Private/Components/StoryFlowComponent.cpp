@@ -199,6 +199,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	{
 		UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Start node found, type='%s', processing..."), *StartNode->TypeString);
 		ProcessNode(StartNode);
+		EndCalledScriptsLeftWithoutALine(0);
 	}
 	else
 	{
@@ -304,7 +305,9 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 	const FString OptionHandle = StoryFlowHandles::Source(ExecutionContext.CurrentDialogueState.NodeId, OptionId);
 	if (ExecutionContext.LoopStack.Num() == 0 || ExecutionContext.FindEdgeBySourceHandle(OptionHandle))
 	{
+		const int32 WalkDepth = ExecutionContext.CallStack.Num();
 		ProcessNextNode(OptionHandle);
+		EndCalledScriptsLeftWithoutALine(WalkDepth);
 	}
 
 	// If no edge was found (dead end) and we're still executing but not waiting for input,
@@ -386,7 +389,9 @@ void UStoryFlowComponent::AdvanceDialogue()
 	}
 
 	const FString DialogueNodeId = CurrentNode->Id;
+	const int32 WalkDepth = ExecutionContext.CallStack.Num();
 	ProcessNextNode(HeaderHandle);
+	EndCalledScriptsLeftWithoutALine(WalkDepth);
 
 	// A walk that runs out of edges without reaching a line leaves this one on screen, and it has to
 	// keep taking input the way it does after SelectOption
@@ -5249,6 +5254,28 @@ void UStoryFlowComponent::ReportError(const FString& ErrorMessage)
 	ReportedErrors++;
 	UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow Error: %s"), *ErrorMessage);
 	OnError.Broadcast(ErrorMessage);
+}
+
+void UStoryFlowComponent::EndCalledScriptsLeftWithoutALine(const int32 WalkDepth)
+{
+	// A walk that ran out of connections inside a called script, before that script showed a line, left the story in
+	// that script while the line on screen is the caller's. Each such script ends where it stopped, as if nothing were
+	// connected after its Run Script: no outputs come back and the Run Script's output is not followed. Back in the
+	// caller a ForEach around the call moves on, and otherwise the walk ends there too.
+	while (ExecutionContext.bIsExecuting && !ExecutionContext.bIsWaitingForInput && ExecutionContext.CallStack.Num() > WalkDepth)
+	{
+		const FString EndedScriptPath = ExecutionContext.CurrentScript.IsValid() ? ExecutionContext.CurrentScript->ScriptPath : TEXT("");
+		SF_TRACE(ExecutionContext, "SCRIPT RETURN \"%s\"", *EndedScriptPath);
+		ExecutionContext.LoopStack.Empty();
+		ExecutionContext.PopScript();
+		const uint64 EndingSession = SessionGeneration;
+		OnScriptEnded.Broadcast(EndedScriptPath);
+		if (SessionGeneration != EndingSession)
+		{
+			return;
+		}
+		EndLoopBody();
+	}
 }
 
 void UStoryFlowComponent::EndLoopBody()
