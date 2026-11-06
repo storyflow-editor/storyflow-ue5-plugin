@@ -55,6 +55,16 @@ void FStoryFlowSyncManager::HandleMessage(const FString& Type, TSharedPtr<FJsonO
 	{
 		HandleProjectUpdated(Payload);
 	}
+	else if (Type == TEXT("sync-failed"))
+	{
+		// A sync StoryFlow Editor could not run: its export failed or its files could not be saved
+		FString Reason;
+		if (Payload.IsValid())
+		{
+			Payload->TryGetStringField(TEXT("message"), Reason);
+		}
+		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Sync failed in StoryFlow Editor: %s"), *Reason);
+	}
 }
 
 void FStoryFlowSyncManager::HandleProjectUpdated(const TSharedPtr<FJsonObject>& Payload)
