@@ -1355,7 +1355,7 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	AddExpectedError(TEXT("StoryFlow Error: Script not found"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Script's Start node is not connected"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Start node is not connected"), EAutomationExpectedErrorFlags::Contains, 0);
-	AddExpectedError(TEXT("StoryFlow Error: Script is missing a Start node"), EAutomationExpectedErrorFlags::Contains, 0);
+	AddExpectedError(TEXT("StoryFlow Error: Script's Start node connects to missing node"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Start node connects to missing node"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Flow "), EAutomationExpectedErrorFlags::Contains, 0);
 	const auto Reported = [&F](const TCHAR* Option)
@@ -1369,7 +1369,7 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Run Flow with no flow selected reports no error"), Reported(TEXT("noflow")), FString(TEXT("[]")));
 	TestEqual(TEXT("Run Script naming a script the project lacks reports it"), Reported(TEXT("missing")), FString(TEXT("[Script not found: nowhere]")));
 	TestEqual(TEXT("Run Script into a script whose Start is unconnected reports it"), Reported(TEXT("adrift")), FString(TEXT("[Script's Start node is not connected]")));
-	TestEqual(TEXT("Run Script into a script whose Start leads to a missing node reports it"), Reported(TEXT("astray")), FString(TEXT("[Script is missing a Start node]")));
+	TestEqual(TEXT("Run Script into a script whose Start leads to a missing node reports it"), Reported(TEXT("astray")), FString(TEXT("[Script's Start node connects to missing node]")));
 	TestEqual(TEXT("Run Flow into a flow with no Entry Flow node names the flow"), Reported(TEXT("noentry")), FString(TEXT("[Flow \"Lost Road\" not found]")));
 	TestEqual(TEXT("Run Flow into a flow the script does not declare names its id"), Reported(TEXT("unknown")), FString(TEXT("[Flow \"ghost\" not found]")));
 	F.Start(TEXT("astray"), false);

@@ -3022,7 +3022,7 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 		else if (StartNode && StartNode->Type == EStoryFlowNodeType::Start && !ExecutionContext.GetNode(StartEdge->Target))
 		{
 			// The editor's wording for a called script whose Start edge leads to a node it does not have
-			ReportError(TEXT("Script is missing a Start node"));
+			ReportError(TEXT("Script's Start node connects to missing node"));
 		}
 		else if (StartNode)
 		{
