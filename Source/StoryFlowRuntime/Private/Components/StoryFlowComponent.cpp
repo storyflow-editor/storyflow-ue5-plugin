@@ -139,6 +139,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 		Subsystem->RegisterRollback(Rollback);
 	}
 	if (SessionGeneration != StartingSession) return;
+	const int32 ErrorsBefore = ReportedErrors;
 	{
 	FStoryFlowRollbackExecutionScope Execution(Rollback);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: ExecutionContext initialized, CurrentNodeId='%s'"), *ExecutionContext.CurrentNodeId);
@@ -208,6 +209,14 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow:   - id='%s' type='%s'"), *NodePair.Key, *NodePair.Value.TypeString);
 		}
 	}
+	}
+	// The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends rather than
+	// staying active, where it would refuse every save load until the game stopped it.
+	if (ReportedErrors != ErrorsBefore && SessionGeneration == StartingSession && ExecutionContext.bIsExecuting
+		&& !ExecutionContext.bIsWaitingForInput && ExecutionContext.CurrentDialogueState.NodeId.IsEmpty())
+	{
+		StopDialogue();
+		return;
 	}
 	if (SessionGeneration == StartingSession)
 	{
@@ -2886,6 +2895,25 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 		return;
 	}
 
+	// A called script whose Start leads nowhere is refused before it becomes the current script, as a missing one is,
+	// so the walk ends in this script and the line it started from is shown again
+	if (const UStoryFlowScriptAsset* Target = ExecutionContext.FindScript(ScriptPath))
+	{
+		const FStoryFlowNode* TargetStart = Target->Nodes.Find(TEXT("0"));
+		const FStoryFlowConnection* StartEdge = TargetStart ? Target->FindEdgeBySourceHandle(StoryFlowHandles::Source(TargetStart->Id)) : nullptr;
+		if (TargetStart && TargetStart->Type == EStoryFlowNodeType::Start && !StartEdge)
+		{
+			ReportError(TEXT("Script's Start node is not connected"));
+			return;
+		}
+		if (TargetStart && TargetStart->Type == EStoryFlowNodeType::Start && !Target->HasNode(StartEdge->Target))
+		{
+			// The editor's wording for a called script whose Start edge leads to a node it does not have
+			ReportError(TEXT("Script's Start node connects to missing node"));
+			return;
+		}
+	}
+
 	// Evaluate parameter values BEFORE pushing (while still in calling script context)
 	// NOTE: ParamValues is keyed by variable NAME (not Id), because the scriptInterface
 	// stores editor UUIDs as IDs, but the exported JSON variable map uses hash-based IDs.
@@ -3014,17 +3042,7 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 
 		// Start from node 0 in new script
 		FStoryFlowNode* StartNode = ExecutionContext.GetNode(TEXT("0"));
-		const FStoryFlowConnection* StartEdge = StartNode ? ExecutionContext.FindEdgeBySourceHandle(StoryFlowHandles::Source(StartNode->Id)) : nullptr;
-		if (StartNode && StartNode->Type == EStoryFlowNodeType::Start && !StartEdge)
-		{
-			ReportError(TEXT("Script's Start node is not connected"));
-		}
-		else if (StartNode && StartNode->Type == EStoryFlowNodeType::Start && !ExecutionContext.GetNode(StartEdge->Target))
-		{
-			// The editor's wording for a called script whose Start edge leads to a node it does not have
-			ReportError(TEXT("Script's Start node connects to missing node"));
-		}
-		else if (StartNode)
+		if (StartNode)
 		{
 			ProcessNode(StartNode);
 		}
@@ -5228,6 +5246,7 @@ void UStoryFlowComponent::NotifyVariableChanged(const FStoryFlowVariable& Variab
 
 void UStoryFlowComponent::ReportError(const FString& ErrorMessage)
 {
+	ReportedErrors++;
 	UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow Error: %s"), *ErrorMessage);
 	OnError.Broadcast(ErrorMessage);
 }

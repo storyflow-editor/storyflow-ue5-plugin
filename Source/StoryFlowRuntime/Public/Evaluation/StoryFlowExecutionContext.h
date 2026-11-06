@@ -549,6 +549,9 @@ public:
 
 	// === Script Navigation ===
 
+	/** The project's script at this path, the one PushScript would switch to, or null */
+	UStoryFlowScriptAsset* FindScript(const FString& ScriptPath) const;
+
 	/** Push current state to call stack and switch to new script */
 	bool PushScript(const FString& ScriptPath, const FString& ReturnNodeId);
 

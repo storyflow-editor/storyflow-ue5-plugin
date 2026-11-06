@@ -1124,6 +1124,8 @@ private:
 	uint64 RestoredDeliveryEntry = 0;
 	uint64 AudioGeneration = 0;
 	uint64 SessionGeneration = 0;
+	/** Errors reported so far, so a walk can tell whether it stopped on one */
+	int32 ReportedErrors = 0;
 	float CurrentAudioPosition = 0.0f;
 	void PlayDialogueAudioNative(USoundBase* Sound, bool bLoop, float Position, float Volume, bool bNativeOnly);
 	FString ResolveCharacterName(const FStoryFlowCharacterDef& Character) const;

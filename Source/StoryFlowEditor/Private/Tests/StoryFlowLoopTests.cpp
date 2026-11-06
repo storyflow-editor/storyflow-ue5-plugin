@@ -1330,10 +1330,12 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	//   astray:  Run Script(astray), a script whose Start is connected to a node it does not have
 	//   noentry: Run Flow(Lost Road), a flow the script declares with no Entry Flow node
 	//   unknown: Run Flow(ghost), a flow the script does not declare
-	// adrift and astray are also started on their own.
+	//   next:    line B
+	// adrift and astray are also started on their own, and so is lost: Start -> Run Script(nowhere) -> line Unreached.
 	FFixture F;
 	FScript Calls;
-	Calls.Line(TEXT("A"), { TEXT("nopath"), TEXT("noflow"), TEXT("missing"), TEXT("adrift"), TEXT("astray"), TEXT("noentry"), TEXT("unknown") }).Edge(TEXT("0"), TEXT(""), TEXT("A"))
+	Calls.Line(TEXT("A"), { TEXT("nopath"), TEXT("noflow"), TEXT("missing"), TEXT("adrift"), TEXT("astray"), TEXT("noentry"), TEXT("unknown"), TEXT("next") }).Edge(TEXT("0"), TEXT(""), TEXT("A"))
+		.Line(TEXT("B")).Edge(TEXT("A"), TEXT("next"), TEXT("B"))
 		.Node(TEXT("astray"), TEXT("runScript"), TEXT(R"("script":"astray.json")")).Edge(TEXT("A"), TEXT("astray"), TEXT("astray"))
 		.Node(TEXT("noentry"), TEXT("runFlow"), TEXT(R"("flowId":"lost")")).Edge(TEXT("A"), TEXT("noentry"), TEXT("noentry"))
 		.Node(TEXT("unknown"), TEXT("runFlow"), TEXT(R"("flowId":"ghost")")).Edge(TEXT("A"), TEXT("unknown"), TEXT("unknown"))
@@ -1346,7 +1348,11 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	Adrift.Line(TEXT("Unreached"));
 	FScript Astray;
 	Astray.Edge(TEXT("0"), TEXT(""), TEXT("ghost"));
+	FScript Lost;
+	Lost.Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"nowhere.json")")).Edge(TEXT("0"), TEXT(""), TEXT("call"))
+		.Line(TEXT("Unreached")).Edge(TEXT("call"), TEXT("output"), TEXT("Unreached"));
 	F.Script(TEXT("astray"), Astray);
+	F.Script(TEXT("lost"), Lost);
 	F.Script(TEXT("calls"), Calls);
 	F.Script(TEXT("adrift"), Adrift);
 	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
@@ -1372,10 +1378,34 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Run Script into a script whose Start leads to a missing node reports it"), Reported(TEXT("astray")), FString(TEXT("[Script's Start node connects to missing node]")));
 	TestEqual(TEXT("Run Flow into a flow with no Entry Flow node names the flow"), Reported(TEXT("noentry")), FString(TEXT("[Flow \"Lost Road\" not found]")));
 	TestEqual(TEXT("Run Flow into a flow the script does not declare names its id"), Reported(TEXT("unknown")), FString(TEXT("[Flow \"ghost\" not found]")));
+
+	// The call is refused before the called script becomes current, so line A comes back and takes input, the
+	// refused script never starts and A's other options still work
+	for (const TCHAR* Option : { TEXT("adrift"), TEXT("astray") })
+	{
+		Reported(Option);
+		TestEqual(FString::Printf(TEXT("after Run Script into %s, line A is shown again"), Option), F.Line(), FString(TEXT("A")));
+		TestEqual(FString::Printf(TEXT("Run Script into %s never starts it"), Option), F.Calls(Option), 0);
+		F.W.Component->SelectOption(TEXT("next"));
+		TestEqual(FString::Printf(TEXT("after Run Script into %s, line A's other options still work"), Option), F.Line(), FString(TEXT("B")));
+	}
+
+	// The first walk stops on an error before any line is shown. The dialogue ends instead of staying active, where
+	// it would refuse every save load until the game stopped it.
+	const auto Ended = [this, &F](const FString& What)
+	{
+		TestFalse(What + TEXT(" ends the dialogue"), F.W.Component->IsDialogueActive());
+		TestFalse(What + TEXT(", leaving no dialogue active"), F.W.Subsystem->IsDialogueActive());
+	};
 	F.Start(TEXT("astray"), false);
 	TestEqual(TEXT("starting a script whose Start leads to a missing node reports it"), FString::Printf(TEXT("[%s]"), *FString::Join(F.Errors->Tags, TEXT("|"))), FString(TEXT("[Start node connects to missing node]")));
+	Ended(TEXT("starting a script whose Start leads to a missing node"));
 	F.Start(TEXT("adrift"), false);
 	TestEqual(TEXT("starting a script whose Start is unconnected reports it"), FString::Printf(TEXT("[%s]"), *FString::Join(F.Errors->Tags, TEXT("|"))), FString(TEXT("[Start node is not connected]")));
+	Ended(TEXT("starting a script whose Start is unconnected"));
+	F.Start(TEXT("lost"), false);
+	TestEqual(TEXT("starting a script that stops on an error before its first line reports it"), FString::Printf(TEXT("[%s]"), *FString::Join(F.Errors->Tags, TEXT("|"))), FString(TEXT("[Script not found: nowhere]")));
+	Ended(TEXT("starting a script that stops on an error before its first line"));
 	return true;
 }
 

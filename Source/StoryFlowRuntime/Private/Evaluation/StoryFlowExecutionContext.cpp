@@ -505,6 +505,12 @@ int32 FStoryFlowExecutionContext::GetMaxScriptDepth() const
 	return Limit >= 1 && Limit <= 100 ? Limit : STORYFLOW_MAX_SCRIPT_DEPTH;
 }
 
+UStoryFlowScriptAsset* FStoryFlowExecutionContext::FindScript(const FString& ScriptPath) const
+{
+	UStoryFlowProjectAsset* Proj = DataAssetStore.SharedState ? DataAssetStore.SharedState->Project.Get() : Project.Get();
+	return Proj ? Proj->GetScriptByPath(ScriptPath) : nullptr;
+}
+
 bool FStoryFlowExecutionContext::PushScript(const FString& ScriptPath, const FString& ReturnNodeId)
 {
 	if (IsAtMaxScriptDepth())
