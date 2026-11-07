@@ -637,7 +637,7 @@ bool FStoryFlowLoopLineInsideBodyTest::RunTest(const FString& Parameters)
 {
 	using namespace StoryFlowLoopTests;
 	// inside: For Each [1, 2] -> Loop Body -> line Item, Completed -> line After. Item.take -> Add To Array(Log, element).
-	// The editor refuses a line inside a For Each body. This plugin has always played one, so an option
+	// Every runtime plays a line inside a For Each body, the StoryFlow Editor's too, so an option
 	// with nothing connected has to keep doing what SelectOption promises: stay on the line. Only a
 	// node's own output finishes the iteration.
 	FFixture F;
@@ -666,6 +666,18 @@ bool FStoryFlowLoopLineInsideBodyTest::RunTest(const FString& Parameters)
 		F.W.Component->SelectOption(TEXT("take"));
 		TestEqual(Run + TEXT("the loop reaches Completed after its last element"), F.State(), FString(TEXT("After log=[1,2] done=0 errors=0")));
 	}
+
+	// Back from the line for the second element returns to the line for the first, and the loop then runs on to
+	// Completed once.
+	F.Start(TEXT("inside"), true);
+	F.W.Component->SelectOption(TEXT("take"));
+	TestEqual(TEXT("rollback: the line for the second element"), F.State(), FString(TEXT("Item log=[1] done=0 errors=0")));
+	TestTrue(TEXT("rollback: Back to the line for the first element"), F.W.Component->GoBack().bOk);
+	TestEqual(TEXT("rollback: Back restores the first element"), F.State(), FString(TEXT("Item log=[] done=0 errors=0")));
+	F.W.Component->SelectOption(TEXT("take"));
+	TestEqual(TEXT("rollback: the loop goes on from the first element"), F.State(), FString(TEXT("Item log=[1] done=0 errors=0")));
+	F.W.Component->SelectOption(TEXT("take"));
+	TestEqual(TEXT("rollback: and reaches Completed once"), F.State(), FString(TEXT("After log=[1,2] done=0 errors=0")));
 	return true;
 }
 
