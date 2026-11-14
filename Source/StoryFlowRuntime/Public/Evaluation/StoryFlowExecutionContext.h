@@ -104,6 +104,17 @@ struct FNodeRuntimeState
 	/** Detached map mutation output, retained until this execution context is reset. */
 	FStoryFlowVariable MapExecutionOutput;
 	bool bHasMapExecutionOutput = false;
+
+	/**
+	 * A Dialogue node's Image, Audio and Character as its line showed them: the wired pin's value, else the
+	 * picked one (the HTML runtime's _cachedImage/_cachedAudio/_cachedCharacter). Evaluated when the line is
+	 * entered through an edge and reused when it is shown again, and what the node's own outputs return.
+	 * The character is the record key it resolved to. Kept apart from CachedOutput, which every walk clears.
+	 */
+	FString DialogueImage;
+	FString DialogueAudio;
+	FString DialogueCharacter;
+	bool bHasDialogueInputs = false;
 };
 
 /** Runtime state parked with each script activation, including recursive calls. */

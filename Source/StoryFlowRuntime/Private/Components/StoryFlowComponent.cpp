@@ -2793,17 +2793,19 @@ void UStoryFlowComponent::HandleDialogue(FStoryFlowNode* Node)
 	ExecutionContext.FlowCallStack.Reset();
 
 	// Build dialogue state
-	ExecutionContext.CurrentDialogueState = BuildDialogueState(Node);
+	ExecutionContext.CurrentDialogueState = BuildDialogueState(Node, bIsFreshEntry);
 	ExecutionContext.bIsWaitingForInput = true;
 
-	// Trace logging for dialogue media
-	if (!Node->Data.Image.IsEmpty())
+	// Trace logging for dialogue media: what the line shows, wired or picked
+	FString ShownImage, ShownAudio, ShownCharacter;
+	ResolveDialogueInputs(Node, false, ShownImage, ShownAudio, ShownCharacter);
+	if (!ShownImage.IsEmpty())
 	{
-		SF_TRACE(ExecutionContext, "IMAGE \"%s\"", *Node->Data.Image);
+		SF_TRACE(ExecutionContext, "IMAGE \"%s\"", *ShownImage);
 	}
-	if (!Node->Data.Audio.IsEmpty())
+	if (!ShownAudio.IsEmpty())
 	{
-		SF_TRACE(ExecutionContext, "AUDIO \"%s\"", *Node->Data.Audio);
+		SF_TRACE(ExecutionContext, "AUDIO \"%s\"", *ShownAudio);
 	}
 	if (ExecutionContext.CurrentDialogueState.Character.Image)
 	{
@@ -5068,19 +5070,59 @@ TArray<FStoryFlowVariant> UStoryFlowComponent::EvaluateTypedArrayInput(FStoryFlo
 // Helper Functions
 // ============================================================================
 
-FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* DialogueNode)
+void UStoryFlowComponent::ResolveDialogueInputs(FStoryFlowNode* DialogueNode, bool bFreshEntry, FString& OutImage, FString& OutAudio, FString& OutCharacter)
+{
+	// The HTML runtime evaluates a line's pins when it is entered through an edge and shows the kept values when
+	// the same line is shown again (after an option, a Set node or a variable change), so a wire whose source
+	// changed meanwhile does not change the speaker, image or voice of the line on screen
+	if (!bFreshEntry)
+	{
+		if (const FNodeRuntimeState* Kept = ExecutionContext.NodeRuntimeStates.Find(DialogueNode->Id))
+		{
+			if (Kept->bHasDialogueInputs)
+			{
+				OutImage = Kept->DialogueImage;
+				OutAudio = Kept->DialogueAudio;
+				OutCharacter = Kept->DialogueCharacter;
+				return;
+			}
+		}
+	}
+	if (Evaluator)
+	{
+		Evaluator->EvaluateDialogueInputs(DialogueNode, OutImage, OutAudio, OutCharacter);
+	}
+	else
+	{
+		OutImage = DialogueNode->Data.Image;
+		OutAudio = DialogueNode->Data.Audio;
+		OutCharacter = ExecutionContext.ResolveCharacterRef(DialogueNode->Data.CharacterRefId, DialogueNode->Data.Character);
+	}
+	// Stored only after evaluating: an evaluation may add node states, which would move this one
+	FNodeRuntimeState& Kept = ExecutionContext.GetNodeState(DialogueNode->Id);
+	Kept.DialogueImage = OutImage;
+	Kept.DialogueAudio = OutAudio;
+	Kept.DialogueCharacter = OutCharacter;
+	Kept.bHasDialogueInputs = true;
+}
+
+FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* DialogueNode, bool bFreshEntry)
 {
 	FStoryFlowDialogueState State;
 	State.bIsValid = true;
 	State.NodeId = DialogueNode->Id;
+
+	// The Image, Audio and Character pins: the wired value, else the one picked in the node
+	FString DialogueImage, DialogueAudio, SpeakerRef;
+	ResolveDialogueInputs(DialogueNode, bFreshEntry, DialogueImage, DialogueAudio, SpeakerRef);
 
 	// IMPORTANT: Resolve character FIRST so {Character.Name} interpolation works
 	// The character must be set in CurrentDialogueState BEFORE interpolating text
 	//
 	// Id-first speaker resolution (P4 contract §4): the additive characterRefId wins when it
 	// resolves, the untouched character path field is the contract §3 fall-back. Pre-P4
-	// content carries no id and flows through the path verbatim, exactly as before.
-	const FString SpeakerRef = ExecutionContext.ResolveCharacterRef(DialogueNode->Data.CharacterRefId, DialogueNode->Data.Character);
+	// content carries no id and flows through the path verbatim, exactly as before. A wired
+	// Character pin overrides both (EvaluateDialogueInputs).
 
 	// Remembered for GetCurrentSpeakerPath: the lipsync component (and any game code that cares WHICH
 	// character is talking rather than what they are called) matches on this, because the display name in
@@ -5131,17 +5173,33 @@ FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* 
 	// Presentation tags pass through untouched (raw authored strings, in array order)
 	State.Tags = DialogueNode->Data.Tags;
 
-	// Resolve image asset with persistence logic
-	if (!DialogueNode->Data.Image.IsEmpty())
+	// A wired image or audio may be a global one (a global variable's), so after the script's assets the
+	// project's are tried, as Set Background Image and Play Audio do
+	auto FindMediaAsset = [this](const FString& Key) -> TSoftObjectPtr<UObject>*
 	{
-		// Dialogue has an image - use it and update persistent image
+		TSoftObjectPtr<UObject>* Found = nullptr;
 		if (UStoryFlowScriptAsset* CurrentScriptAsset = ExecutionContext.CurrentScript.Get())
 		{
-			if (TSoftObjectPtr<UObject>* ImagePtr = CurrentScriptAsset->ResolvedAssets.Find(DialogueNode->Data.Image))
+			Found = CurrentScriptAsset->ResolvedAssets.Find(Key);
+		}
+		if (!Found)
+		{
+			if (UStoryFlowProjectAsset* ProjectAsset = ExecutionContext.Project.Get())
 			{
-				State.Image = Cast<UTexture2D>(ImagePtr->LoadSynchronous());
-				ExecutionContext.PersistentBackgroundImage = State.Image;
+				Found = ProjectAsset->ResolvedAssets.Find(Key);
 			}
+		}
+		return Found;
+	};
+
+	// Resolve image asset with persistence logic
+	if (!DialogueImage.IsEmpty())
+	{
+		// Dialogue has an image - use it and update persistent image
+		if (TSoftObjectPtr<UObject>* ImagePtr = FindMediaAsset(DialogueImage))
+		{
+			State.Image = Cast<UTexture2D>(ImagePtr->LoadSynchronous());
+			ExecutionContext.PersistentBackgroundImage = State.Image;
 		}
 	}
 	else if (DialogueNode->Data.bImageReset)
@@ -5162,14 +5220,11 @@ FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* 
 	}
 
 	// Resolve audio asset
-	if (!DialogueNode->Data.Audio.IsEmpty())
+	if (!DialogueAudio.IsEmpty())
 	{
-		if (UStoryFlowScriptAsset* CurrentScriptAsset = ExecutionContext.CurrentScript.Get())
+		if (TSoftObjectPtr<UObject>* AudioPtr = FindMediaAsset(DialogueAudio))
 		{
-			if (TSoftObjectPtr<UObject>* AudioPtr = CurrentScriptAsset->ResolvedAssets.Find(DialogueNode->Data.Audio))
-			{
-				State.Audio = Cast<USoundBase>(AudioPtr->LoadSynchronous());
-			}
+			State.Audio = Cast<USoundBase>(AudioPtr->LoadSynchronous());
 		}
 	}
 

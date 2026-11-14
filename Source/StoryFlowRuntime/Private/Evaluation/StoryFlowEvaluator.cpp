@@ -170,6 +170,21 @@ FString FStoryFlowEvaluator::ResolveCharacterTarget(FStoryFlowNode* Node)
 	return Context->ResolveCharacterRef(Node->Data.CharacterId, Node->Data.CharacterPath);
 }
 
+void FStoryFlowEvaluator::EvaluateDialogueInputs(FStoryFlowNode* DialogueNode, FString& OutImage, FString& OutAudio, FString& OutCharacter)
+{
+	// The HTML runtime's dialogue handler: getImageInput / getAudioInput / getCharacterInput on the
+	// *-ref pins, each falling back to what the node picked
+	OutImage = EvaluateStringInput(DialogueNode, StoryFlowHandles::In_DialogueImage, DialogueNode->Data.Image);
+	OutAudio = EvaluateStringInput(DialogueNode, StoryFlowHandles::In_DialogueAudio, DialogueNode->Data.Audio);
+	const FStoryFlowConnection* CharEdge = Context->FindInputEdge(DialogueNode->Id, StoryFlowHandles::In_DialogueCharacter);
+	FStoryFlowNode* CharNode = CharEdge ? Context->GetNode(CharEdge->Source) : nullptr;
+	// A wire carries a path or a character id, as it does into a char-var node; either names its record key here,
+	// so the speaker path lipsync matches on is the same whichever way the line got its speaker
+	OutCharacter = CharNode
+		? Context->ResolveCharacterKey(EvaluateStringFromNode(CharNode, DialogueNode->Id, CharEdge->SourceHandle))
+		: Context->ResolveCharacterRef(DialogueNode->Data.CharacterRefId, DialogueNode->Data.Character);
+}
+
 bool FStoryFlowEvaluator::EvaluateBooleanInput(FStoryFlowNode* Node, const FString& HandleSuffix, bool Fallback)
 {
 	if (!Context || !Node)
@@ -1522,6 +1537,29 @@ FString FStoryFlowEvaluator::EvaluateStringFromNode(FStoryFlowNode* Node, const 
 		// As an image source the node exposes the image it sets: connected
 		// image input first, then the dropdown value (matches HTML runtime).
 		Result = EvaluateStringInput(Node, StoryFlowHandles::In_ImageInput, Node->Data.Value.GetString());
+		break;
+	}
+
+	case EStoryFlowNodeType::Dialogue:
+	{
+		// The Image, Audio and Character outputs give what the line showed, or, for a line not shown yet,
+		// its pins evaluated now (HTML runtime: _cachedImage etc., then a fresh getXInput)
+		FString Image, Audio, Character;
+		const FNodeRuntimeState* Shown = Context->NodeRuntimeStates.Find(Node->Id);
+		if (Shown && Shown->bHasDialogueInputs)
+		{
+			Image = Shown->DialogueImage;
+			Audio = Shown->DialogueAudio;
+			Character = Shown->DialogueCharacter;
+		}
+		else
+		{
+			EvaluateDialogueInputs(Node, Image, Audio, Character);
+		}
+		if (SourceHandle.EndsWith(StoryFlowHandles::Out_DialogueImage)) { Result = Image; }
+		else if (SourceHandle.EndsWith(StoryFlowHandles::Out_DialogueAudio)) { Result = Audio; }
+		else if (SourceHandle.EndsWith(StoryFlowHandles::Out_DialogueCharacter)) { Result = Character; }
+		else { Context->MarkReadFailure(); }
 		break;
 	}
 

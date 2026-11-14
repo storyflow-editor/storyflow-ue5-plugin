@@ -55,6 +55,7 @@ struct FStoryFlowRollbackCloner
             for (auto& E : N.LoopEntries) if (!Variant(E.Key) || !Variant(E.Value)) return false;
             if (!Values(N.OutputValues) || !Variables(N.MapOutputVariables) || !Variable(N.DataAssetMapSnapshot) || !Variable(N.MapExecutionOutput)) return false;
             for (const auto& D : N.OutputDeclarations) if (!String(D.Key) || !Add(32)) return false;
+            if (!String(N.DialogueImage) || !String(N.DialogueAudio) || !String(N.DialogueCharacter)) return false;
         }
         return true;
     }
@@ -163,7 +164,9 @@ bool FStoryFlowExecutionSnapshot::Prepare(const FStoryFlowExecutionContext& Live
     Stage.SeedLanguageCode = Live.SeedLanguageCode;
     auto& D = Stage.CurrentDialogueState;
     FStoryFlowNode* Node = Script->Nodes.Find(D.NodeId);
-    const FString Speaker = Stage.ResolveCharacterRef(Node->Data.CharacterRefId, Node->Data.Character);
+    // The speaker the line showed, a wired one included; the picked one only for a line that kept none
+    const FNodeRuntimeState* Shown = Stage.NodeRuntimeStates.Find(D.NodeId);
+    const FString Speaker = Shown && Shown->bHasDialogueInputs ? Shown->DialogueCharacter : Stage.ResolveCharacterRef(Node->Data.CharacterRefId, Node->Data.Character);
     D.Character.CharacterPath = Speaker;
     if (const auto* Character = Out.Characters.Find(Speaker))
     { D.Character.Name = Stage.ResolveCharacterName(*Character); D.Character.Variables.Reset(); for (const auto& P : Character->Variables) D.Character.Variables.Add(P.Key, P.Value.Value); }

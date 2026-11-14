@@ -138,6 +138,15 @@ namespace StoryFlowHandles
 	inline constexpr const TCHAR* In_AudioInput = TEXT("audio-audio-input");
 	inline constexpr const TCHAR* In_CharacterInput = TEXT("character-character-input");
 
+	// Dialogue media and speaker pins: the wired value overrides the one picked in the node, and the
+	// matching outputs give what the line showed
+	inline constexpr const TCHAR* In_DialogueImage = TEXT("image-image-ref");
+	inline constexpr const TCHAR* In_DialogueAudio = TEXT("audio-audio-ref");
+	inline constexpr const TCHAR* In_DialogueCharacter = TEXT("character-character-ref");
+	inline constexpr const TCHAR* Out_DialogueImage = TEXT("image-image-out");
+	inline constexpr const TCHAR* Out_DialogueAudio = TEXT("audio-audio-out");
+	inline constexpr const TCHAR* Out_DialogueCharacter = TEXT("character-character-out");
+
 	// ========================================================================
 	// Map Handles
 	// ========================================================================

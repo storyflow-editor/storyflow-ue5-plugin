@@ -1081,8 +1081,11 @@ protected:
 	/** Resolve a string table key to localized text using ActiveLanguageCode */
 	FString ResolveString(const FString& Key) const;
 
-	/** Build dialogue state from current node */
-	FStoryFlowDialogueState BuildDialogueState(FStoryFlowNode* DialogueNode);
+	/** Build dialogue state from current node. A fresh entry evaluates the node's Image, Audio and Character pins again */
+	FStoryFlowDialogueState BuildDialogueState(FStoryFlowNode* DialogueNode, bool bFreshEntry = false);
+
+	/** The Image, Audio and Character a Dialogue node's line shows: evaluated on a fresh entry or when none are kept, else the kept ones */
+	void ResolveDialogueInputs(FStoryFlowNode* DialogueNode, bool bFreshEntry, FString& OutImage, FString& OutAudio, FString& OutCharacter);
 
 	/**
 	 * Resolve a character image asset key to a texture by walking the standard three asset pools.

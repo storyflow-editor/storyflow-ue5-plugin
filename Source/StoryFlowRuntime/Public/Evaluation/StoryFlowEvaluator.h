@@ -231,6 +231,13 @@ public:
 	 */
 	FString ResolveCharacterTarget(FStoryFlowNode* Node);
 
+	/**
+	 * A Dialogue node's Image, Audio and Character evaluated now: each wired pin's value, else the one picked
+	 * in the node. The character comes back as the record key it resolves to (a wired id or path through
+	 * ResolveCharacterKey, a picked one id-first through ResolveCharacterRef).
+	 */
+	void EvaluateDialogueInputs(FStoryFlowNode* DialogueNode, FString& OutImage, FString& OutAudio, FString& OutCharacter);
+
 private:
 	/** Evaluate an integer comparison (GT, GTE, LT, LTE, EQ) */
 	bool EvaluateIntegerComparison(FStoryFlowNode* Node, EStoryFlowNodeType ComparisonType);
