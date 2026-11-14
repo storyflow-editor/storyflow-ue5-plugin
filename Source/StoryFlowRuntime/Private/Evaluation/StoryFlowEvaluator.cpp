@@ -1540,6 +1540,13 @@ FString FStoryFlowEvaluator::EvaluateStringFromNode(FStoryFlowNode* Node, const 
 		break;
 	}
 
+	case EStoryFlowNodeType::PlayAudio:
+	{
+		// Likewise the audio Play Audio plays: its wired audio input first, then the dropdown value
+		Result = EvaluateStringInput(Node, StoryFlowHandles::In_AudioInput, Node->Data.Value.GetString());
+		break;
+	}
+
 	case EStoryFlowNodeType::Dialogue:
 	{
 		// The Image, Audio and Character outputs give what the line showed, or, for a line not shown yet,

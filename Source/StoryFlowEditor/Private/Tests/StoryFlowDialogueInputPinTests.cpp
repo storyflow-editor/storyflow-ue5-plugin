@@ -300,4 +300,69 @@ bool FStoryFlowDialogueUnwiredInputPinsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ============================================================================
+// Play Audio as a source: its Audio output gives the audio it plays
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowPlayAudioOutputTest,
+	"StoryFlow.InputPins.PlayAudioOutput",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowPlayAudioOutputTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueInputPinTestHelpers;
+
+	StoryFlowTestWorld::FScopedWorld W;
+	if (!TestTrue(TEXT("world initializes"), W.Init()))
+	{
+		return false;
+	}
+	UStoryFlowProjectAsset* Project = ImportFixture(*this, TwoCharacterIndex, TwoCharacterVariablesJson);
+	if (!Project)
+	{
+		return false;
+	}
+	FGCObjectScopeGuard ProjectGuard(Project);
+
+	Project->GlobalVariables.Add(TEXT("g_src"), MakeGlobal(TEXT("g_src"), TEXT("Source"), EStoryFlowVariableType::Audio, TEXT("aud_src")));
+	Project->GlobalVariables.Add(TEXT("g_wired"), MakeGlobal(TEXT("g_wired"), TEXT("FromWired"), EStoryFlowVariableType::Audio, TEXT("")));
+	Project->GlobalVariables.Add(TEXT("g_picked"), MakeGlobal(TEXT("g_picked"), TEXT("FromPicked"), EStoryFlowVariableType::Audio, TEXT("")));
+
+	// start -> Set Audio (FromWired) -> Set Audio (FromPicked) -> end. Each takes its value from a Play Audio
+	// node's Audio output; the first Play Audio has its own input wired from the Source global
+	UStoryFlowScriptAsset* Script = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
+	FGCObjectScopeGuard ScriptGuard(Script);
+	Script->StartNode = TEXT("0");
+	Script->Nodes.Add(TEXT("0"), MakeNode(TEXT("0"), EStoryFlowNodeType::Start, TEXT("start")));
+	Script->Nodes.Add(TEXT("GS"), MakeGlobalGetter(TEXT("GS"), EStoryFlowNodeType::GetAudio, TEXT("getAudio"), TEXT("g_src")));
+	for (const TCHAR* PlayId : { TEXT("PW"), TEXT("PP") })
+	{
+		FStoryFlowNode Play = MakeNode(PlayId, EStoryFlowNodeType::PlayAudio, TEXT("playAudio"));
+		Play.Data.Value.SetString(PickedAudioKey);
+		Script->Nodes.Add(Play.Id, Play);
+	}
+	Script->Nodes.Add(TEXT("SW"), MakeGlobalGetter(TEXT("SW"), EStoryFlowNodeType::SetAudio, TEXT("setAudio"), TEXT("g_wired")));
+	Script->Nodes.Add(TEXT("SP"), MakeGlobalGetter(TEXT("SP"), EStoryFlowNodeType::SetAudio, TEXT("setAudio"), TEXT("g_picked")));
+	Script->Nodes.Add(TEXT("End"), MakeNode(TEXT("End"), EStoryFlowNodeType::End, TEXT("end")));
+	Wire(Script, TEXT("GS"), TEXT("audio-"), TEXT("PW"), StoryFlowHandles::In_AudioInput);
+	Wire(Script, TEXT("PW"), TEXT("audio-audio-output"), TEXT("SW"), TEXT("audio-2"));
+	Wire(Script, TEXT("PP"), TEXT("audio-audio-output"), TEXT("SP"), TEXT("audio-2"));
+	Flow(Script, TEXT("0"), TEXT(""), TEXT("SW"));
+	Flow(Script, TEXT("SW"), StoryFlowHandles::Out_Flow, TEXT("SP"));
+	Flow(Script, TEXT("SP"), StoryFlowHandles::Out_Flow, TEXT("End"));
+	Script->BuildConnectionIndices();
+
+	Project->Scripts.Add(TEXT("playaudioout"), Script);
+	W.Subsystem->SetProject(Project);
+	W.Component->StartDialogueWithScript(TEXT("playaudioout"));
+
+	TestEqual(TEXT("Play Audio's output gives its wired audio"),
+		W.Subsystem->GetGlobalVariables().FindChecked(TEXT("g_wired")).Value.GetString(), FString(TEXT("aud_src")));
+	TestEqual(TEXT("Play Audio's output gives its picked audio"),
+		W.Subsystem->GetGlobalVariables().FindChecked(TEXT("g_picked")).Value.GetString(), FString(PickedAudioKey));
+
+	CleanUp();
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
