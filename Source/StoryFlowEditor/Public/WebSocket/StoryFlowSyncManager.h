@@ -3,11 +3,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/StoryFlowProjectAsset.h"
 #include "UObject/StrongObjectPtr.h"
 
 class FStoryFlowWebSocketClient;
 class FJsonObject;
-class UStoryFlowProjectAsset;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnStoryFlowSyncComplete, UStoryFlowProjectAsset* /* Project */);
 

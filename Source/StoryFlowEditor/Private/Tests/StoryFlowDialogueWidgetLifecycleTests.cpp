@@ -16,11 +16,18 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "Logging/MessageLog.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Subsystems/StoryFlowSubsystem.h"
 #include "UI/StoryFlowDialogueWidget.h"
 #include "UObject/Package.h"
 #include "UObject/Script.h"
 #include "UObject/UnrealType.h"
+
+// FBlueprintExceptionInfo and EBlueprintExceptionType moved out of UObject/Script.h
+// into their own header in 5.4; Script.h only forward-declares them since.
+#if !UE_VERSION_OLDER_THAN(5, 4, 0)
+#include "Blueprint/BlueprintExceptionInfo.h"
+#endif
 
 #include "StoryFlowWidgetSpy.h"
 
