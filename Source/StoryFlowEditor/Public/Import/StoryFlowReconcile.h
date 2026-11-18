@@ -21,10 +21,16 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
 	/** Empty when the sync reconciled, else a sentence naming the gate that stopped it. */
 	FString NotReconciledReason;
 
+	/**
+	 * True when the reason was already shown this editor session: a build from an older StoryFlow Editor says so once a
+	 * session. Summary() and the log leave it out then.
+	 */
+	bool bReasonAlreadyShown = false;
+
 	/** Assets earlier syncs left behind that the record does not list. */
 	int32 Leftovers = 0;
 
-	/** One short line for the sync notification. */
+	/** One short line for the sync notification, or empty when there is nothing new to say. */
 	FString Summary() const;
 };
 
@@ -38,8 +44,11 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
  * moves the moved ones with IAssetTools::RenameAssets, so their references follow. What a refused move leaves at a path
  * the build gives to another item is moved aside last, as a vacated asset is. One that can't be moved aside never goes to
  * the item now at its path: it stays there, pending, and the import is refused at that path (GetRefusedImportPaths), so
- * that item is not imported this sync. Scripts are never renamed: the import makes a moved script at its new path, its
- * old asset goes with the removals, and an alias keeps its old path working.
+ * that item is not imported this sync. Of two moves to one package, the second is refused and its item too (RefusalOf).
+ * A move takes the place of a redirector only when the redirector leads to the moving asset or nothing uses it. Once
+ * anything is renamed, the project is saved and what the renames rewrote is read again before the import. Scripts are
+ * never renamed: the import makes a moved script at its new path, its old asset goes with the removals, and an alias
+ * keeps its old path working.
  *
  * AfterImport removes, one asset at a time, what the plan removes, once the import made and saved every listed script and
  * every item of that kind, and only what nothing uses. Every error the import logs leaves that mark: an item it could not
@@ -59,8 +68,12 @@ public:
 	FStoryFlowReconcile(const FStoryFlowReconcile&) = delete;
 	FStoryFlowReconcile& operator=(const FStoryFlowReconcile&) = delete;
 
-	/** Before the import: read the build, check the gates, plan, then vacate and move. */
-	void BeforeImport();
+	/**
+	 * Before the import: read the build, check the gates, plan, then vacate and move. SaveProject saves SF_Project the way
+	 * the import does: once renames have moved its assets, the sync saves it and reads it again, so that the project on
+	 * disk names no redirector a rename left where the import makes an item.
+	 */
+	void BeforeImport(TFunction<bool()> SaveProject);
 
 	/**
 	 * After the import: remove, prune, write the record and log the report. True when the record changed: the caller saves
@@ -76,6 +89,13 @@ public:
 	 * that kind's removals wait.
 	 */
 	const TMap<FName, FString>& GetRefusedImportPaths() const;
+
+	/**
+	 * Why the import must not make the item at SourcePath, its build path, of Kind, or null when it may. Set by
+	 * BeforeImport for a move blocked because another move of the sync claimed the package both flatten to: the item would
+	 * go into the asset the other brings there. Refusing it counts as an error of its kind too.
+	 */
+	const FString* RefusalOf(EStoryFlowOwnedKind Kind, const FString& SourcePath) const;
 
 private:
 	struct FImpl;

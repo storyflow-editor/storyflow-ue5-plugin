@@ -266,10 +266,21 @@ namespace
 	}
 
 	/**
-	 * While a project import runs, the paths it must not create at, each with the reason its error gives: an asset of
-	 * another item could not be moved aside from there (FStoryFlowReconcile::GetRefusedImportPaths).
+	 * While a project import runs, its reconcile, which refuses it paths where an asset of another item could not be
+	 * moved aside (GetRefusedImportPaths) and items another moved item claimed the path of (RefusalOf).
 	 */
-	const TMap<FName, FString>* GRefusedImportPaths = nullptr;
+	const FStoryFlowReconcile* GReconcile = nullptr;
+
+	/** True, with the error logged, when the project import refuses the item at SourcePath, its build path, of Kind. */
+	bool RefusedItem(EStoryFlowOwnedKind Kind, const FString& SourcePath)
+	{
+		const FString* Refusal = GReconcile ? GReconcile->RefusalOf(Kind, SourcePath) : nullptr;
+		if (Refusal)
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import %s: %s"), *SourcePath, **Refusal);
+		}
+		return Refusal != nullptr;
+	}
 
 	/**
 	 * Whether this import may create or reuse a Class asset at PackagePath, read from the asset registry before
@@ -279,7 +290,7 @@ namespace
 	 */
 	bool ClearImportPath(const FString& PackagePath, const UClass* Class)
 	{
-		if (const FString* Refusal = GRefusedImportPaths ? GRefusedImportPaths->Find(FName(*PackagePath)) : nullptr)
+		if (const FString* Refusal = GReconcile ? GReconcile->GetRefusedImportPaths().Find(FName(*PackagePath)) : nullptr)
 		{
 			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: %s"), *PackagePath, **Refusal);
 			return false;
@@ -849,9 +860,9 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 	// Plan from the ownership record before the clears below rebuild the maps, then move and vacate before the import
 	// creates anything: a move fails onto a path the import has already taken.
 	FStoryFlowReconcile Reconcile(*ProjectAsset, BuildDirectory, ContentPath);
-	Reconcile.BeforeImport();
-	// An asset that could not be moved aside never goes to the item now at its path: the import is refused there
-	TGuardValue<const TMap<FName, FString>*> RefusedImportPaths(GRefusedImportPaths, &Reconcile.GetRefusedImportPaths());
+	Reconcile.BeforeImport([ProjectAsset]() { return SavePackageSafe(ProjectAsset->GetOutermost(), ProjectAsset); });
+	// No item goes into another item's asset: the import is refused what the reconcile refuses
+	TGuardValue<const FStoryFlowReconcile*> ImportingWith(GReconcile, &Reconcile);
 
 	// Inputs that shape the project asset itself, plus (appended after the
 	// scripts loop) the membership of the maps it actually ends up holding;
@@ -992,6 +1003,12 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 
 					// Create a safe asset name from the character path
 					FString AssetName = NormalizeAssetPath(CharPath);
+
+					// Another moved character claimed the same asset name this sync
+					if (RefusedItem(EStoryFlowOwnedKind::Character, CharPath))
+					{
+						continue;
+					}
 
 					UStoryFlowCharacterAsset* CharAsset = CreateCharacterAsset(CharacterContentPath, AssetName);
 					if (!CharAsset)
@@ -2258,6 +2275,11 @@ void UStoryFlowImporter::ImportMediaAssets(
 	for (const auto& AssetPair : Assets)
 	{
 		const FStoryFlowAsset& Asset = AssetPair.Value;
+		// Another moved media file claimed the same asset name this sync
+		if (RefusedItem(EStoryFlowOwnedKind::Media, Asset.Path))
+		{
+			continue;
+		}
 		FString SourcePath = FPaths::Combine(BuildDirectory, Asset.Path);
 
 		// Compute type-specific target directory

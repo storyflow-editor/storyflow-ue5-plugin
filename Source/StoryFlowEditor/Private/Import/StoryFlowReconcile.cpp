@@ -25,6 +25,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Sound/SoundBase.h"
+#include "UObject/ObjectRedirector.h"
 #include "UObject/UObjectIterator.h"
 
 namespace StoryFlowReconcilePrivate
@@ -355,6 +356,21 @@ struct FStoryFlowReconcile::FImpl
 	 */
 	TMap<FName, FString> RefusedImportPaths;
 
+	/**
+	 * The items the import must not make, by EntryKey of their kind and build path, each with the reason its error gives:
+	 * another moved item claimed the package they flatten to.
+	 */
+	TMap<FString, FString> RefusedImportItems;
+
+	/** Saves SF_Project the way the import does, for the sync to call once its renames have moved assets. */
+	TFunction<bool()> SaveProject;
+
+	/** True once this sync renamed an asset. */
+	bool bRenamed = false;
+
+	/** True until the project and the files renames rewrote are saved and read again, and after every rename since. */
+	bool bRewritesUnread = true;
+
 	FImpl(UStoryFlowProjectAsset& InProject, const FString& InBuildDirectory, const FString& InContentPath)
 		: Project(InProject)
 		, BuildDirectory(InBuildDirectory)
@@ -595,7 +611,7 @@ struct FStoryFlowReconcile::FImpl
 	 * Move the asset to the package PackageName with IAssetTools::RenameAssets, which fixes up and saves what refers to
 	 * it and leaves a redirector when it must. The moved object, or null with the reason.
 	 */
-	UObject* RenameTo(const FAssetData& Asset, const FString& PackageName, FString& OutReason) const
+	UObject* RenameTo(const FAssetData& Asset, const FString& PackageName, FString& OutReason)
 	{
 		UObject* Object = Asset.GetAsset();
 		if (!Object)
@@ -620,7 +636,80 @@ struct FStoryFlowReconcile::FImpl
 			OutReason = TEXT("the editor could not move it");
 			return nullptr;
 		}
+		bRenamed = true;
+		bRewritesUnread = true;
 		return Object;
+	}
+
+	/** What the asset registry says uses the package, itself aside. */
+	TArray<FString> UsersOf(FName PackageName) const
+	{
+		TArray<FName> Referencers;
+		Registry.GetReferencers(PackageName, Referencers);
+		TArray<FString> Users;
+		for (const FName& Referencer : Referencers)
+		{
+			if (Referencer != PackageName)
+			{
+				Users.Add(Referencer.ToString());
+			}
+		}
+		return Users;
+	}
+
+	/**
+	 * Save the project and read again every file this sync's renames rewrote, so the registry knows what each uses now.
+	 * RenameAssets points the project's loaded maps at the moved assets, but where it leaves a redirector it may save no
+	 * file that refers to the asset (for one submitted to revision control it saves none), and it never tells the
+	 * registry what the files it saved use now. A redirector a rename left is then used only by what the user made.
+	 */
+	void RefreshRewritten()
+	{
+		if (bRewritesUnread)
+		{
+			bRewritesUnread = false;
+			if (SaveProject)
+			{
+				SaveProject();
+			}
+			RescanRewritten();
+		}
+	}
+
+	/**
+	 * Whether a move may put its asset in a redirector's place, as the editor's rename does with a redirector to an asset
+	 * of its class (ObjectTools::RenameSingleObject), saving the asset over the redirector's file. One that leads to the
+	 * moving asset may go. Another only when nothing uses it once the project and the files renames rewrote are read
+	 * again, or what names it would get a different asset. Its file must be one the sync may write: under revision
+	 * control it is checked out first.
+	 */
+	bool CanReplaceRedirector(const FAssetData& Redirector, bool bLeadsToMover, FString& OutReason)
+	{
+		using namespace StoryFlowReconcilePrivate;
+
+		const FString PackageName = Redirector.PackageName.ToString();
+		if (!bLeadsToMover)
+		{
+			TArray<FString> Users = UsersOf(Redirector.PackageName);
+			if (Users.Num() > 0)
+			{
+				RefreshRewritten();
+				Users = UsersOf(Redirector.PackageName);
+			}
+			if (Users.Num() > 0)
+			{
+				OutReason = FString::Printf(TEXT("the redirector at %s is in use by %s"), *PackageName, *JoinNames(Users));
+				return false;
+			}
+		}
+		const FString Filename = FPaths::ConvertRelativePathToFull(PackageFilename(PackageName));
+		FString Reason;
+		if (!StoryFlowSourceControl::CanDelete(Filename, Reason) || !StoryFlowSourceControl::EnsureWritable(Filename, Reason))
+		{
+			OutReason = FString::Printf(TEXT("the redirector at %s can't be replaced because %s"), *PackageName, *Reason);
+			return false;
+		}
+		return true;
 	}
 
 	/** A package beside PackageName, its name with Suffix, that nothing holds and no item of the build is made into. */
@@ -646,7 +735,8 @@ struct FStoryFlowReconcile::FImpl
 		Taken
 	};
 
-	EOccupant OccupantAt(const FString& PackageName, const FAssetData& Moving, const TArray<FRename>& Pending) const
+	/** What is at the package a move goes to, with OutReason saying why for one that is taken. */
+	EOccupant OccupantAt(const FString& PackageName, const FAssetData& Moving, const TArray<FRename>& Pending, FString& OutReason)
 	{
 		TArray<FAssetData> There;
 		Registry.GetAssetsByPackageName(FName(*PackageName), There);
@@ -654,19 +744,28 @@ struct FStoryFlowReconcile::FImpl
 		{
 			if (Asset.IsRedirector())
 			{
-				// A redirector a move by hand left, leading to the asset moving back: the move takes its place
-				if (Registry.GetRedirectedObjectPath(Asset.GetSoftObjectPath()) == Moving.GetSoftObjectPath())
+				// One a move by hand left leads to the asset moving back. The move takes its place, or that of another nothing uses.
+				const bool bLeadsToMover = Registry.GetRedirectedObjectPath(Asset.GetSoftObjectPath()) == Moving.GetSoftObjectPath();
+				if (CanReplaceRedirector(Asset, bLeadsToMover, OutReason))
 				{
 					continue;
 				}
 				return EOccupant::Taken;
 			}
 			const bool bMovesAway = Pending.ContainsByPredicate([&Asset](const FRename& Other) { return Other.From.PackageName == Asset.PackageName; });
+			OutReason = FString::Printf(TEXT("another asset is already at %s"), *PackageName);
 			return bMovesAway ? EOccupant::Mover : EOccupant::Taken;
 		}
-		// A package only in memory with an asset in it takes the name too
+		// A package only in memory with an asset in it takes the name too. A redirector does not: the registry has answered
+		// for it, and one a move by hand left stays loaded for the rest of the editor session.
 		const UPackage* InMemory = FindPackage(nullptr, *PackageName);
-		return InMemory && InMemory->FindAssetInPackage() ? EOccupant::Taken : EOccupant::Free;
+		const UObject* InMemoryAsset = InMemory ? InMemory->FindAssetInPackage() : nullptr;
+		if (InMemoryAsset && !InMemoryAsset->IsA<UObjectRedirector>())
+		{
+			OutReason = FString::Printf(TEXT("another asset is already at %s"), *PackageName);
+			return EOccupant::Taken;
+		}
+		return EOccupant::Free;
 	}
 
 	/**
@@ -694,16 +793,8 @@ struct FStoryFlowReconcile::FImpl
 		using namespace StoryFlowReconcilePrivate;
 
 		// The project the last sync saved still names it, until this import saves it again
-		TArray<FName> Referencers;
-		Registry.GetReferencers(FName(*PackageName), Referencers);
-		TArray<FString> Users;
-		for (const FName& Referencer : Referencers)
-		{
-			if (Referencer != FName(*PackageName) && Referencer != ProjectPackage)
-			{
-				Users.Add(Referencer.ToString());
-			}
-		}
+		TArray<FString> Users = UsersOf(FName(*PackageName));
+		Users.Remove(ProjectPackage.ToString());
 		const FString InUse = Users.Num() > 0 ? FString::Printf(TEXT(" %s."), *StillUse(Users)) : FString();
 		RefusedImportPaths.Add(FName(*PackageName), FString::Printf(TEXT("the asset there %s, and the sync could not move it aside because %s.%s Move or delete that asset by hand, then sync again."),
 			IsItemOfBuild(Candidate.Entry) ? TEXT("is an older copy of an item the build has elsewhere") : TEXT("belongs to an item that was deleted in StoryFlow Editor"),
@@ -812,6 +903,24 @@ struct FStoryFlowReconcile::FImpl
 			}
 		}
 
+		// Two build paths that flatten to one package claim one path. The first move to it keeps it, and a later one is a
+		// blocked move whose item is not imported there, so it never goes into the asset the first one brings.
+		TMap<FName, FString> Claims;
+		for (int32 Index = 0; Index < Moves.Num();)
+		{
+			const FRename& Move = Moves[Index];
+			if (const FString* Claimant = Claims.Find(FName(*Move.To)))
+			{
+				RefuseMove(Move, FString::Printf(TEXT("another item of the build also goes to %s"), *Move.To));
+				RefusedImportItems.Add(EntryKey(Move.Entry.Kind, Move.ItemPath), FString::Printf(
+					TEXT("it would be made into %s, where %s goes too. Rename one of them in StoryFlow Editor, then sync again."), *Move.To, **Claimant));
+				Moves.RemoveAt(Index);
+				continue;
+			}
+			Claims.Add(FName(*Move.To), Move.ItemPath);
+			++Index;
+		}
+
 		// The editor asks before renaming an asset a native class default refers to
 		TSet<FName> Renaming;
 		for (const FRename& Rename : Asides)
@@ -852,16 +961,16 @@ struct FStoryFlowReconcile::FImpl
 			for (int32 Index = 0; Index < Pending.Num();)
 			{
 				const FRename& Move = Pending[Index];
-				const EOccupant Occupant = OccupantAt(Move.To, Move.From, Pending);
+				FString Reason;
+				const EOccupant Occupant = OccupantAt(Move.To, Move.From, Pending, Reason);
 				if (Occupant == EOccupant::Mover)
 				{
 					++Index;
 					continue;
 				}
-				FString Reason;
 				if (Occupant == EOccupant::Taken)
 				{
-					RefuseMove(Move, FString::Printf(TEXT("another asset is already at %s"), *Move.To));
+					RefuseMove(Move, Reason);
 				}
 				else if (RenameTo(Move.From, Move.To, Reason))
 				{
@@ -879,10 +988,17 @@ struct FStoryFlowReconcile::FImpl
 			}
 			if (!bProgress)
 			{
-				// Every move left waits on another: they move in a circle. One goes to a temporary name, which frees its path.
-				FRename& Move = Pending[0];
-				FString Reason;
-				if (UObject* Moved = RenameTo(Move.From, FreePackageBeside(Move.OriginalPackage, TEXT("_Moving")), Reason))
+				// Every move left waits on another. One whose path another waits on goes to a temporary name, which lets that
+				// one move. Nothing waits on a temporary name, so no move goes to one twice and the moves end.
+				const int32 Awaited = Pending.IndexOfByPredicate([&Pending](const FRename& Move)
+				{
+					return Pending.ContainsByPredicate([&Move](const FRename& Other) { return FName(*Other.To) == Move.From.PackageName; });
+				});
+				// A pass without progress always has one: a move waits only on an asset another pending move takes away
+				const int32 Index = FMath::Max(Awaited, 0);
+				FRename& Move = Pending[Index];
+				FString Reason = TEXT("it waits on a move that never comes");
+				if (UObject* Moved = Awaited == INDEX_NONE ? nullptr : RenameTo(Move.From, FreePackageBeside(Move.OriginalPackage, TEXT("_Moving")), Reason))
 				{
 					Move.From = FAssetData(Moved);
 					RewrittenReferencers.Append(Move.ReferencerFiles);
@@ -890,7 +1006,7 @@ struct FStoryFlowReconcile::FImpl
 				else
 				{
 					RefuseMove(Move, Reason);
-					Pending.RemoveAt(0);
+					Pending.RemoveAt(Index);
 				}
 			}
 		}
@@ -898,6 +1014,12 @@ struct FStoryFlowReconcile::FImpl
 		for (const FRename& Left : LeftBehind)
 		{
 			MoveAside(Left, CodeUses);
+		}
+
+		// The import may make an item where a rename left a redirector: the project on disk must not still name it
+		if (bRenamed)
+		{
+			RefreshRewritten();
 		}
 	}
 
@@ -938,8 +1060,8 @@ struct FStoryFlowReconcile::FImpl
 		for (const FString& Path : Build.Media)
 		{
 			const FString Package = ItemPackage(EStoryFlowOwnedKind::Media, Path);
-			// At a path the import was refused, what is there is another item's asset
-			if (Package.IsEmpty() || RefusedImportPaths.Contains(FName(*Package)))
+			// At a path the import was refused, what is there is another item's asset, and a refused item made none
+			if (Package.IsEmpty() || RefusedImportPaths.Contains(FName(*Package)) || RefusedImportItems.Contains(EntryKey(EStoryFlowOwnedKind::Media, Path)))
 			{
 				continue;
 			}
@@ -1082,16 +1204,7 @@ struct FStoryFlowReconcile::FImpl
 	/** True when nothing uses the asset, by the asset registry and by native class defaults; else OutBlocker says what. */
 	bool IsUnused(const FAssetData& Asset, const TMap<FName, FString>& CodeUses, FString& OutBlocker) const
 	{
-		TArray<FName> Referencers;
-		Registry.GetReferencers(Asset.PackageName, Referencers);
-		TArray<FString> Users;
-		for (const FName& Referencer : Referencers)
-		{
-			if (Referencer != Asset.PackageName)
-			{
-				Users.Add(Referencer.ToString());
-			}
-		}
+		const TArray<FString> Users = UsersOf(Asset.PackageName);
 		if (Users.Num() > 0)
 		{
 			OutBlocker = StoryFlowReconcilePrivate::StillUse(Users);
@@ -1380,21 +1493,18 @@ struct FStoryFlowReconcile::FImpl
 	{
 		using namespace StoryFlowReconcilePrivate;
 
-		if (bOlderEditor && !bOlderEditorNoteLogged)
+		if (bOlderEditor)
 		{
-			bOlderEditorNoteLogged = true;
-			UE_LOG(LogStoryFlow, Display, TEXT("StoryFlow: This build comes from an older StoryFlow Editor, so Live Sync only adds and updates assets. A newer StoryFlow Editor enables cleanup: Live Sync then also moves and removes assets when files are moved or deleted."));
+			// Once a session, the note in place of the reason, which says the same
+			if (!Report.bReasonAlreadyShown)
+			{
+				bOlderEditorNoteLogged = true;
+				UE_LOG(LogStoryFlow, Display, TEXT("StoryFlow: This build comes from an older StoryFlow Editor, so Live Sync only adds and updates assets. A newer StoryFlow Editor enables cleanup: Live Sync then also moves and removes assets when files are moved or deleted."));
+			}
 		}
-		if (!Report.NotReconciledReason.IsEmpty())
+		else if (!Report.NotReconciledReason.IsEmpty())
 		{
-			if (bOlderEditor)
-			{
-				UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Nothing was moved or removed. %s"), *Report.NotReconciledReason);
-			}
-			else
-			{
-				UE_LOG(LogStoryFlow, Display, TEXT("StoryFlow: Nothing was moved or removed. %s"), *Report.NotReconciledReason);
-			}
+			UE_LOG(LogStoryFlow, Display, TEXT("StoryFlow: Nothing was moved or removed. %s"), *Report.NotReconciledReason);
 		}
 		for (const TArray<FString>* Lines : { &Report.Moved, &Report.Removed, &Report.Released, &Report.Aliased })
 		{
@@ -1417,9 +1527,10 @@ FStoryFlowReconcile::FStoryFlowReconcile(UStoryFlowProjectAsset& Project, const 
 
 FStoryFlowReconcile::~FStoryFlowReconcile() = default;
 
-void FStoryFlowReconcile::BeforeImport()
+void FStoryFlowReconcile::BeforeImport(TFunction<bool()> SaveProject)
 {
 	FImpl& Sync = *Impl;
+	Sync.SaveProject = MoveTemp(SaveProject);
 	Sync.PreviousEntries = Sync.Project.OwnedEntries;
 	Sync.PreviousScriptAliases = Sync.Project.ScriptAliases;
 	Sync.PreviousCharacterAliases = Sync.Project.CharacterAliases;
@@ -1446,6 +1557,7 @@ void FStoryFlowReconcile::BeforeImport()
 	{
 		Sync.bOlderEditor = Sync.Plan.Skip == StoryFlowReconcileSkip::NoManifest && !Sync.Build.bHasContents;
 		Sync.NotReconciled(Sync.SkipSentence(Sync.Plan.Skip));
+		Sync.Report.bReasonAlreadyShown = Sync.bOlderEditor && StoryFlowReconcilePrivate::bOlderEditorNoteLogged;
 		return;
 	}
 	FString Unread;
@@ -1504,11 +1616,16 @@ const TMap<FName, FString>& FStoryFlowReconcile::GetRefusedImportPaths() const
 	return Impl->RefusedImportPaths;
 }
 
+const FString* FStoryFlowReconcile::RefusalOf(EStoryFlowOwnedKind Kind, const FString& SourcePath) const
+{
+	return Impl->RefusedImportItems.Find(StoryFlowReconcilePrivate::EntryKey(Kind, SourcePath));
+}
+
 FString FStoryFlowReconcileReport::Summary() const
 {
 	if (!NotReconciledReason.IsEmpty())
 	{
-		return FString::Printf(TEXT("Nothing moved or removed. %s"), *NotReconciledReason);
+		return bReasonAlreadyShown ? FString() : FString::Printf(TEXT("Nothing moved or removed. %s"), *NotReconciledReason);
 	}
 	TArray<FString> Parts;
 	if (Moved.Num() > 0)

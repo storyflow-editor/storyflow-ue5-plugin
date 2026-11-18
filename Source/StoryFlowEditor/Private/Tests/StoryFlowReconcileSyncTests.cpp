@@ -9,8 +9,10 @@
 #include "Data/StoryFlowCharacterAsset.h"
 #include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowScriptAsset.h"
+#include "SourceControl/StoryFlowSourceControlUtils.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
+#include "CollectionManagerModule.h"
 #include "Dom/JsonObject.h"
 #include "EditorAssetLibrary.h"
 #include "Engine/Texture2D.h"
@@ -18,10 +20,12 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "IAssetTools.h"
+#include "ICollectionManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/ScopeLock.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -61,6 +65,7 @@ namespace StoryFlowReconcileSyncTestHelpers
 	const TCHAR* const Villain = TEXT("da_villain02");
 	const TCHAR* const NewVillain = TEXT("da_newvil003");
 	const TCHAR* const NewHero = TEXT("da_newhero04");
+	const TCHAR* const Sidekick = TEXT("da_sidekick5");
 
 	FString FixtureDir()
 	{
@@ -112,11 +117,45 @@ namespace StoryFlowReconcileSyncTestHelpers
 		return FFileHelper::SaveArrayToFile(Bytes, *Path);
 	}
 
+	/** A tenth of a second of mono 16-bit silence at 22050 Hz, as a WAV. */
+	bool WriteWav(const FString& Path)
+	{
+		const auto Little = [](TArray<uint8>& Bytes, uint32 Value, int32 Size)
+		{
+			for (int32 Byte = 0; Byte < Size; ++Byte)
+			{
+				Bytes.Add(static_cast<uint8>(Value >> (8 * Byte)));
+			}
+		};
+		const uint32 DataBytes = 2205 * 2;
+		TArray<uint8> Bytes;
+		Bytes.Append(reinterpret_cast<const uint8*>("RIFF"), 4);
+		Little(Bytes, 36 + DataBytes, 4);
+		Bytes.Append(reinterpret_cast<const uint8*>("WAVEfmt "), 8);
+		Little(Bytes, 16, 4);       // format chunk size
+		Little(Bytes, 1, 2);        // PCM
+		Little(Bytes, 1, 2);        // one channel
+		Little(Bytes, 22050, 4);    // samples a second
+		Little(Bytes, 22050 * 2, 4); // bytes a second
+		Little(Bytes, 2, 2);        // bytes a sample
+		Little(Bytes, 16, 2);       // bits a sample
+		Bytes.Append(reinterpret_cast<const uint8*>("data"), 4);
+		Little(Bytes, DataBytes, 4);
+		Bytes.AddZeroed(DataBytes);
+		return FFileHelper::SaveArrayToFile(Bytes, *Path);
+	}
+
 	bool WriteJson(const TSharedRef<FJsonObject>& Json, const FString& File)
 	{
 		FString Text;
 		const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text);
 		return FJsonSerializer::Serialize(Json, Writer) && FFileHelper::SaveStringToFile(Text, *File);
+	}
+
+	/** The id an export gives a media file in an asset registry. */
+	FString MediaId(const FString& Path)
+	{
+		return TEXT("asset_") + Path.Replace(TEXT("/"), TEXT("_")).Replace(TEXT("."), TEXT("_"));
 	}
 
 	/**
@@ -138,12 +177,20 @@ namespace StoryFlowReconcileSyncTestHelpers
 		TMap<FString, FString> Names;
 		TArray<FString> Media;
 		TMap<FString, uint8> Shades;
+		/** A sound only a script uses, by the script's build path: listed in the build and the script, not the globals. */
+		TMap<FString, FString> ScriptSounds;
 		TSet<FString> MissingScripts;
 		TSet<FString> BrokenScripts;
 
 		FBuild& Script(const FString& Path, const FString& Id)
 		{
 			Scripts.Emplace(Path, Id);
+			return *this;
+		}
+
+		FBuild& ScriptSound(const FString& ScriptPath, const FString& SoundPath)
+		{
+			ScriptSounds.Add(ScriptPath, SoundPath);
 			return *this;
 		}
 
@@ -208,6 +255,10 @@ namespace StoryFlowReconcileSyncTestHelpers
 				{
 					MediaList.Add(MakeShared<FJsonValueString>(Path));
 				}
+				for (const TPair<FString, FString>& Sound : ScriptSounds)
+				{
+					MediaList.Add(MakeShared<FJsonValueString>(Sound.Value));
+				}
 				const TSharedRef<FJsonObject> Contents = MakeShared<FJsonObject>();
 				Contents->SetArrayField(TEXT("scripts"), ScriptList);
 				Contents->SetArrayField(TEXT("media"), MediaList);
@@ -224,11 +275,16 @@ namespace StoryFlowReconcileSyncTestHelpers
 				{
 					continue;
 				}
+				const FString* Sound = ScriptSounds.Find(Script.Key);
+				const FString Assets = Sound
+					? FString::Printf(TEXT(R"JSON(,"assets":{"%s":{"id":"%s","type":"audio","path":"%s"}})JSON"), *MediaId(*Sound), *MediaId(*Sound), **Sound)
+					: FString();
 				const FString Text = BrokenScripts.Contains(Script.Key)
 					? FString(TEXT("{ \"id\": "))
-					: FString::Printf(TEXT(R"JSON({%s"startNode":"0","nodes":{"0":{"type":"start","id":"0"}}})JSON"),
-						bManifest ? *FString::Printf(TEXT("\"id\":\"%s\","), *Script.Value) : TEXT(""));
-				if (!FFileHelper::SaveStringToFile(Text, *FPaths::Combine(Dir, Script.Key)))
+					: FString::Printf(TEXT(R"JSON({%s"startNode":"0","nodes":{"0":{"type":"start","id":"0"}}%s})JSON"),
+						bManifest ? *FString::Printf(TEXT("\"id\":\"%s\","), *Script.Value) : TEXT(""), *Assets);
+				if (!FFileHelper::SaveStringToFile(Text, *FPaths::Combine(Dir, Script.Key))
+					|| (Sound && !bDataOnly && !WriteWav(FPaths::Combine(Dir, *Sound))))
 				{
 					return false;
 				}
@@ -253,7 +309,7 @@ namespace StoryFlowReconcileSyncTestHelpers
 			const TSharedRef<FJsonObject> Registry = MakeShared<FJsonObject>();
 			for (const FString& Path : Media)
 			{
-				const FString Id = TEXT("asset_") + Path.Replace(TEXT("/"), TEXT("_")).Replace(TEXT("."), TEXT("_"));
+				const FString Id = MediaId(Path);
 				const TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
 				Entry->SetStringField(TEXT("id"), Id);
 				Entry->SetStringField(TEXT("type"), TEXT("image"));
@@ -408,6 +464,93 @@ namespace StoryFlowReconcileSyncTestHelpers
 		IAssetTools& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
 		AssetTools.RenameAssets({ FAssetRenameData(Asset, FPackageName::GetLongPackagePath(NewPackageName), FPackageName::GetShortName(NewPackageName)) });
 		return Asset->GetOutermost()->GetName() == NewPackageName;
+	}
+
+	/** The LogStoryFlow lines logged while it lives. */
+	class FStoryFlowLogLines : public FOutputDevice
+	{
+	public:
+		FStoryFlowLogLines()
+		{
+			GLog->AddOutputDevice(this);
+		}
+
+		virtual ~FStoryFlowLogLines() override
+		{
+			GLog->RemoveOutputDevice(this);
+		}
+
+		/** Called on the thread that logs, so a line is here as soon as it is logged. */
+		virtual bool CanBeUsedOnMultipleThreads() const override
+		{
+			return true;
+		}
+
+		virtual void Serialize(const TCHAR* Line, ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			if (Category == TEXT("LogStoryFlow"))
+			{
+				FScopeLock Lock(&Guard);
+				Lines.Add(Line);
+			}
+		}
+
+		int32 Count(const FString& Text)
+		{
+			FScopeLock Lock(&Guard);
+			return Lines.FilterByPredicate([&Text](const FString& Line) { return Line.Contains(Text); }).Num();
+		}
+
+	private:
+		FCriticalSection Guard;
+		TArray<FString> Lines;
+	};
+
+	/**
+	 * A local collection holding assets while it lives. The editor's rename then leaves a redirector where each was
+	 * (FAssetRenameManager::DetectReferencingCollections), as it does for an asset submitted under revision control,
+	 * which the stand-in provider can't make it do: the rename asks the real one.
+	 */
+	struct FScopedCollection
+	{
+		const FName Name = TEXT("StoryFlowReconcileTests");
+
+		explicit FScopedCollection(const TArray<const UObject*>& Assets)
+		{
+			// The project collection container replaces these calls from UE 5.6, which still has them
+			PRAGMA_DISABLE_DEPRECATION_WARNINGS
+			ICollectionManager& Collections = FCollectionManagerModule::GetModule().Get();
+			Collections.DestroyCollection(Name, ECollectionShareType::CST_Local);
+			Collections.CreateCollection(Name, ECollectionShareType::CST_Local, ECollectionStorageMode::Static);
+			for (const UObject* Asset : Assets)
+			{
+				Collections.AddToCollection(Name, ECollectionShareType::CST_Local, FSoftObjectPath(Asset));
+			}
+			PRAGMA_ENABLE_DEPRECATION_WARNINGS
+		}
+
+		~FScopedCollection()
+		{
+			PRAGMA_DISABLE_DEPRECATION_WARNINGS
+			FCollectionManagerModule::GetModule().Get().DestroyCollection(Name, ECollectionShareType::CST_Local);
+			PRAGMA_ENABLE_DEPRECATION_WARNINGS
+		}
+	};
+
+	/** True when two entries of different identities record one object: one item's asset holding another's. */
+	bool AnyObjectSharedAcrossIdentities(const UStoryFlowProjectAsset* Project)
+	{
+		for (const FStoryFlowOwnedEntry& A : Project->OwnedEntries)
+		{
+			for (const FStoryFlowOwnedEntry& B : Project->OwnedEntries)
+			{
+				if (A.Identity != B.Identity && !A.Object.IsEmpty() && A.Object.Equals(B.Object, ESearchCase::IgnoreCase))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 }
 
@@ -1026,6 +1169,267 @@ bool FStoryFlowReconcileSyncSwapOneSideRefusedTest::RunTest(const FString& Param
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncMovedByHandSameSessionTest,
+	"StoryFlow.Reconcile.Sync.MovedByHandSameSession",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncMovedByHandSameSessionTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Character(Hero, TEXT("characters\\hero.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> HeroAsset = Project ? Project->Characters.FindRef(TEXT("characters\\hero.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports the hero"), HeroAsset.IsValid()))
+	{
+		return false;
+	}
+
+	// The user moves the hero by hand inside the output folder. It is in a collection, so the move leaves a redirector at
+	// its path, loaded in this editor session. The next sync moves it back over that redirector.
+	const FString HeroPackage = Under(TEXT("Characters/characters_hero"));
+	const FScopedCollection Collection({ HeroAsset.Get() });
+	if (!TestTrue(TEXT("the user moves the hero"), MoveByHand(HeroAsset.Get(), Under(TEXT("Characters/Mine/characters_hero"))))
+		|| !TestTrue(TEXT("leaving a redirector loaded at its path"), FindPackage(nullptr, *HeroPackage) != nullptr
+			&& AssetsAt(HeroPackage).ContainsByPredicate([](const FAssetData& Asset) { return Asset.IsRedirector(); })))
+	{
+		return false;
+	}
+	FBuild Second = First;
+	Project = Sync(*this, Second.At(SecondExport), Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project) || !TestTrue(TEXT("the hero's asset still exists"), HeroAsset.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the same asset is back at its path"), HeroAsset->GetOutermost()->GetName(), HeroPackage);
+	TestTrue(TEXT("the move is reported"), AnyLineContains(Report.Moved, HeroPackage));
+	TestTrue(TEXT("and the hero imported into it"), Project->Characters.FindRef(TEXT("characters\\hero.sfc")) == HeroAsset.Get());
+	TestEqual(TEXT("nothing kept"), Report.Kept.Num(), 0);
+	const FStoryFlowOwnedEntry* Recorded = FindEntry(Project, Hero);
+	TestTrue(TEXT("the record holds the hero at its path"), Recorded && Recorded->Object == ObjectPathOf(HeroPackage));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncSwapWithSharedNameTest,
+	"StoryFlow.Reconcile.Sync.SwapWithSharedName",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncSwapWithSharedNameTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	// The sidekick comes first, so its move is the first one the sync tries
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Character(Sidekick, TEXT("characters\\c.sfc"))
+		.Character(Hero, TEXT("characters\\a.sfc")).Character(Villain, TEXT("characters\\b.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> SidekickAsset = Project ? Project->Characters.FindRef(TEXT("characters\\c.sfc")) : nullptr;
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> HeroAsset = Project ? Project->Characters.FindRef(TEXT("characters\\a.sfc")) : nullptr;
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> VillainAsset = Project ? Project->Characters.FindRef(TEXT("characters\\b.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports all three"), SidekickAsset.IsValid() && HeroAsset.IsValid() && VillainAsset.IsValid()))
+	{
+		return false;
+	}
+
+	// The hero and the villain swap, and the sidekick is renamed characters_b.sfc, which flattens to the asset name of the
+	// hero's new path. The sync ends, and no asset holds another character: of the two the build puts at that name, one
+	// is not imported, with an error.
+	AddExpectedError(TEXT("Rename one of them in StoryFlow Editor, then sync again"), EAutomationExpectedErrorFlags::Contains, 1);
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).Character(Sidekick, TEXT("characters_b.sfc"))
+		.Character(Hero, TEXT("characters\\b.sfc")).Character(Villain, TEXT("characters\\a.sfc")).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync ends and imports the project"), Project)
+		|| !TestTrue(TEXT("every old asset still exists"), SidekickAsset.IsValid() && HeroAsset.IsValid() && VillainAsset.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the sidekick's old asset holds the sidekick"), SidekickAsset->Name, FString(Sidekick));
+	TestEqual(TEXT("the hero's holds the hero"), HeroAsset->Name, FString(Hero));
+	TestEqual(TEXT("the villain's holds the villain"), VillainAsset->Name, FString(Villain));
+	const TMap<FString, FString> IdByKey = { { TEXT("characters_b.sfc"), Sidekick }, { TEXT("characters\\b.sfc"), Hero }, { TEXT("characters\\a.sfc"), Villain } };
+	for (const TPair<FString, UStoryFlowCharacterAsset*>& Pair : Project->Characters)
+	{
+		TestTrue(FString::Printf(TEXT("the asset of %s holds that character"), *Pair.Key), Pair.Value && Pair.Value->Name == IdByKey.FindRef(Pair.Key));
+	}
+	TestEqual(TEXT("one of the two at characters_b is not imported"), Project->Characters.Num(), 2);
+	TestFalse(TEXT("no recorded asset holds two characters"), AnyObjectSharedAcrossIdentities(Project));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncSwapLeavingRedirectorsTest,
+	"StoryFlow.Reconcile.Sync.SwapLeavingRedirectors",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncSwapLeavingRedirectorsTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Character(Hero, TEXT("characters\\a.sfc")).Character(Villain, TEXT("characters\\b.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> HeroAsset = Project ? Project->Characters.FindRef(TEXT("characters\\a.sfc")) : nullptr;
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> VillainAsset = Project ? Project->Characters.FindRef(TEXT("characters\\b.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports both"), HeroAsset.IsValid() && VillainAsset.IsValid()))
+	{
+		return false;
+	}
+
+	// Both are in a collection, so every move leaves a redirector, as moving a submitted asset does. The second half of
+	// the swap goes where the first left one, which nothing but the project uses: the move takes its place.
+	const FScopedCollection Collection({ HeroAsset.Get(), VillainAsset.Get() });
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).Character(Hero, TEXT("characters\\b.sfc")).Character(Villain, TEXT("characters\\a.sfc")).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project) || !TestTrue(TEXT("both assets still exist"), HeroAsset.IsValid() && VillainAsset.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the hero's asset moved to b"), HeroAsset->GetOutermost()->GetName(), Under(TEXT("Characters/characters_b")));
+	TestEqual(TEXT("the villain's asset moved to a"), VillainAsset->GetOutermost()->GetName(), Under(TEXT("Characters/characters_a")));
+	TestTrue(TEXT("the project's b is the hero's asset"), Project->Characters.FindRef(TEXT("characters\\b.sfc")) == HeroAsset.Get());
+	TestTrue(TEXT("and its a the villain's"), Project->Characters.FindRef(TEXT("characters\\a.sfc")) == VillainAsset.Get());
+	TestEqual(TEXT("two moves"), Report.Moved.Num(), 2);
+	TestEqual(TEXT("nothing kept"), Report.Kept.Num(), 0);
+	TestEqual(TEXT("nothing removed"), Report.Removed.Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncAsideLeavesRedirectorTest,
+	"StoryFlow.Reconcile.Sync.AsideLeavesRedirector",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncAsideLeavesRedirectorTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		StoryFlowSourceControl::SetTestOverrides(TOptional<StoryFlowSourceControl::FTestOverrides>());
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Character(Villain, TEXT("characters\\villain.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> OldVillain = Project ? Project->Characters.FindRef(TEXT("characters\\villain.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports the villain"), OldVillain.IsValid()))
+	{
+		return false;
+	}
+	UStoryFlowProjectAsset* User = SaveUserAssetHolding(OldVillain.Get());
+	if (!TestNotNull(TEXT("an asset of the user's holds the villain"), User))
+	{
+		return false;
+	}
+
+	// Revision control is on, through the stand-in provider: every file is submitted and current, and checking one out
+	// works. The villain is in a collection, so moving it leaves a redirector, as moving a submitted asset does.
+	StoryFlowSourceControl::FTestOverrides Overrides;
+	Overrides.QueryFileState = [](const FString&)
+	{
+		FSourceControlState State;
+		State.bIsValid = true;
+		State.bIsSourceControlled = true;
+		State.bIsCurrent = true;
+		return State;
+	};
+	Overrides.CheckOutFile = [](const FString&) { return true; };
+	StoryFlowSourceControl::SetTestOverrides(Overrides);
+	const FScopedCollection Collection({ OldVillain.Get() });
+
+	// The villain is deleted and another character made at its path. Moving the villain aside leaves a redirector where
+	// the new character goes, and the new character is imported there in the same sync.
+	const FString PathPackage = Under(TEXT("Characters/characters_villain"));
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).Character(NewVillain, TEXT("characters\\villain.sfc")).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project) || !TestTrue(TEXT("the old villain still exists"), OldVillain.IsValid()))
+	{
+		return false;
+	}
+	const FString AsidePackage = OldVillain->GetOutermost()->GetName();
+	TestNotEqual(TEXT("the old villain is moved aside"), AsidePackage, PathPackage);
+	UStoryFlowCharacterAsset* Newcomer = Project->Characters.FindRef(TEXT("characters\\villain.sfc"));
+	TestTrue(TEXT("the new character is imported at the path in the same sync"),
+		Newcomer && Newcomer != OldVillain.Get() && Newcomer->GetOutermost()->GetName() == PathPackage && Newcomer->Name == NewVillain);
+	TestTrue(TEXT("the user's asset still holds the old villain"), User->Characters.FindRef(TEXT("held")) == OldVillain.Get());
+	const FStoryFlowOwnedEntry* Pending = FindEntry(Project, Villain, /*bPending*/ true);
+	TestTrue(TEXT("the old villain is kept pending where it went"), Pending && Pending->Object == ObjectPathOf(AsidePackage));
+	TestNotNull(TEXT("the new character is recorded"), FindEntry(Project, NewVillain));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncRemoveScriptAndItsMediumTest,
+	"StoryFlow.Reconcile.Sync.RemoveScriptAndItsMedium",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncRemoveScriptAndItsMediumTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	// A sound, as deleting a texture trips an engine ensure in a headless editor without a renderer (-nullrhi)
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("scripts/side.json"), IdB).ScriptSound(TEXT("scripts/side.json"), TEXT("sounds/side.wav"));
+	if (!TestNotNull(TEXT("the first sync imports the project"), Sync(*this, First, Report)))
+	{
+		return false;
+	}
+	// The registry reads the new script's file, as it does between two syncs
+	const FString ScriptPackage = Under(TEXT("Data/scripts/side"));
+	const FString MediumPackage = Under(TEXT("Audio/sounds_side"));
+	IAssetRegistry::GetChecked().ScanFilesSynchronous({ PackageFile(ScriptPackage) }, /*bForceRescan*/ true);
+	TArray<FName> Referencers;
+	IAssetRegistry::GetChecked().GetReferencers(FName(*MediumPackage), Referencers);
+	if (!TestTrue(TEXT("only side uses its sound"), Referencers.Num() == 1 && Referencers[0] == FName(*ScriptPackage)))
+	{
+		return false;
+	}
+
+	// side and its sound are deleted together. The script goes first, and then nothing uses the sound, which goes in the
+	// same sync.
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).At(SecondExport);
+	UStoryFlowProjectAsset* Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestFalse(TEXT("the script is removed"), HasAnythingAt(ScriptPackage));
+	TestFalse(TEXT("and its sound in the same sync"), HasAnythingAt(MediumPackage));
+	TestEqual(TEXT("two removals"), Report.Removed.Num(), 2);
+	TestEqual(TEXT("nothing kept"), Report.Kept.Num(), 0);
+	TestEqual(TEXT("the record forgets the script"), CountEntries(Project, IdB), 0);
+	TestEqual(TEXT("and the sound"), CountEntries(Project, TEXT("sounds/side.wav")), 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncSwapTest,
 	"StoryFlow.Reconcile.Sync.Swap",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -1161,6 +1565,7 @@ bool FStoryFlowReconcileSyncOlderBuildTest::RunTest(const FString& Parameters)
 
 	FBuild Older;
 	Older.Script(TEXT("scripts/main.json"), IdA).At(FirstExport);
+	FStoryFlowLogLines Log;
 	UStoryFlowProjectAsset* Project = Sync(*this, Older, Report);
 	if (!TestNotNull(TEXT("the older build still imports"), Project))
 	{
@@ -1168,6 +1573,7 @@ bool FStoryFlowReconcileSyncOlderBuildTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("nothing the older build lacks is removed"), HasAssetAt(Under(TEXT("Data/scripts/side"))));
 	TestTrue(TEXT("the report says the build is older"), Report.NotReconciledReason.Contains(TEXT("older than the last one synced")));
+	TestEqual(TEXT("the reason is logged once"), Log.Count(TEXT("older than the last one synced")), 1);
 	TestEqual(TEXT("nothing removed"), Report.Removed.Num(), 0);
 	TestEqual(TEXT("the record is untouched"), Project->OwnedEntries.Num(), 2);
 	TestEqual(TEXT("and still dated from the newer build"), Project->LastReconciledExport, FString(SecondExport));
@@ -1632,11 +2038,14 @@ bool FStoryFlowReconcileSyncOldEditorBuildTest::RunTest(const FString& Parameter
 		return false;
 	}
 
-	// Two syncs from an older StoryFlow Editor without side: nothing changes, and the note comes once
+	// Two syncs from an older StoryFlow Editor without side: nothing changes, and the note comes once, in the log and in
+	// the sync notification
 	FBuild Older;
 	Older.bManifest = false;
 	Older.Script(TEXT("scripts/main.json"), IdA).At(SecondExport);
 	UStoryFlowProjectAsset* Project = nullptr;
+	FStoryFlowLogLines Log;
+	FString FirstSummary;
 	for (int32 Attempt = 0; Attempt < 2; ++Attempt)
 	{
 		Project = Sync(*this, Older, Report);
@@ -1644,9 +2053,16 @@ bool FStoryFlowReconcileSyncOldEditorBuildTest::RunTest(const FString& Parameter
 		{
 			return false;
 		}
+		if (Attempt == 0)
+		{
+			FirstSummary = Report.Summary();
+		}
 	}
 	TestTrue(TEXT("side stays"), HasAssetAt(Under(TEXT("Data/scripts/side"))));
 	TestTrue(TEXT("the reason says a newer StoryFlow Editor build is needed"), Report.NotReconciledReason.Contains(TEXT("newer StoryFlow Editor")));
+	TestTrue(TEXT("the first sync's notification says why"), FirstSummary.Contains(TEXT("newer StoryFlow Editor")));
+	TestTrue(TEXT("the next one says nothing of it again"), Report.Summary().IsEmpty());
+	TestEqual(TEXT("no reason line repeats the note"), Log.Count(TEXT("Nothing was moved or removed")), 0);
 	TestEqual(TEXT("nothing removed"), Report.Removed.Num(), 0);
 	TestEqual(TEXT("the record is untouched"), Project->OwnedEntries.Num(), 2);
 	TestEqual(TEXT("still project A's"), Project->SyncedProjectId, FString(ProjectA));

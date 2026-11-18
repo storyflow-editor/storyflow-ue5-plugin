@@ -128,11 +128,13 @@ void FStoryFlowSyncManager::HandleProjectUpdated(const TSharedPtr<FJsonObject>& 
 
 		if (ImportedAsset)
 		{
-			UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Project synced successfully. %s"), *Report.Summary());
-			if (FSlateApplication::IsInitialized())
+			// The import has logged what it moved, removed and kept, and why it did not, each once
+			UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Project synced successfully"));
+			const FString Summary = Report.Summary();
+			if (!Summary.IsEmpty() && FSlateApplication::IsInitialized())
 			{
 				FNotificationInfo Info(FText::FromString(TEXT("StoryFlow Editor project synced")));
-				Info.SubText = FText::FromString(Report.Summary());
+				Info.SubText = FText::FromString(Summary);
 				Info.ExpireDuration = 5.0f;
 				FSlateNotificationManager::Get().AddNotification(Info);
 			}
