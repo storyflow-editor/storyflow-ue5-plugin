@@ -20,6 +20,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/ObjectRedirector.h"
 #include "AssetToolsModule.h"
 #include "IAssetTools.h"
 #include "Factories/TextureFactory.h"
@@ -29,6 +30,8 @@
 #include "EditorReimportHandler.h"
 #include "EditorAssetLibrary.h"
 #include "Editor.h"
+#include "ObjectTools.h"
+#include "ISourceControlModule.h"
 #include "HAL/FileManager.h"
 #include "Import/StoryFlowMp3Decoder.h"
 #include "SourceControl/StoryFlowSourceControlUtils.h"
@@ -203,6 +206,95 @@ namespace
 			UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: Couldn't re-import %s from %s, keeping the previous version"), *Existing->GetPathName(), *SourcePath);
 		}
 		return Existing;
+	}
+
+	void LogImportPathTaken(const FString& PackagePath, const FString& ClassName)
+	{
+		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: an asset of class %s is already at that path. Move or rename it, then sync again."), *PackagePath, *ClassName);
+	}
+
+	/**
+	 * Remove the redirector a rename left at a path this import creates at (a rename under revision control always
+	 * leaves one), since creating over it is an editor Fatal. It goes the way the Content Browser deletes: one object
+	 * through ObjectTools::DeleteObjects, which refuses anything still referenced in memory or on disk.
+	 *
+	 * A redirector something references stays for the user to fix up. IAssetTools::FixupReferencers would repoint
+	 * those references, but it stops on a dialog (from UE 5.4 its modal report every time, on 5.3 whenever revision
+	 * control cannot check a referencer out), and a sync never opens one. The delete's own two prompts are headed off
+	 * below. False, with the reason logged, when the redirector stays.
+	 */
+	bool RemoveRedirector(const FAssetData& RedirectorData)
+	{
+		const FString PackageName = RedirectorData.PackageName.ToString();
+		IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+
+		TArray<FName> Referencers;
+		AssetRegistry.GetReferencers(RedirectorData.PackageName, Referencers);
+		if (Referencers.Num() > 0)
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path, still referenced by %s. Fix up the redirectors in that folder, then sync again."),
+				*PackageName, *FString::JoinBy(Referencers, TEXT(", "), [](const FName& Name) { return Name.ToString(); }));
+			return false;
+		}
+
+		// With revision control off, deleting a read-only file asks whether to delete it anyway.
+		FString Filename;
+		if (!ISourceControlModule::Get().IsEnabled() && FPackageName::DoesPackageExist(PackageName, &Filename) && IFileManager::Get().IsReadOnly(*Filename))
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and its file is read-only. Make the file writable, then sync again."), *PackageName);
+			return false;
+		}
+
+		if (UObjectRedirector* Redirector = Cast<UObjectRedirector>(RedirectorData.GetAsset()))
+		{
+			// Deleting from a package that is not fully loaded asks whether to load it.
+			Redirector->GetOutermost()->FullyLoad();
+			ObjectTools::DeleteObjects({ Redirector }, /*bShowConfirmation*/ false);
+		}
+
+		// What is left decides, not the call: a file still on disk would load the redirector straight back in.
+		TArray<FAssetData> Left;
+		AssetRegistry.GetAssetsByPackageName(RedirectorData.PackageName, Left);
+		if (Left.Num() > 0 || FPackageName::DoesPackageExist(PackageName))
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and could not be removed. Fix up the redirectors in that folder, then sync again."), *PackageName);
+			return false;
+		}
+		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Removed the unreferenced redirector at %s to import there"), *PackageName);
+		return true;
+	}
+
+	/**
+	 * Whether this import may create or reuse a Class asset at PackagePath, read from the asset registry before
+	 * anything there is loaded. A redirector is removed (above) and an asset of another class is refused, never loaded
+	 * or written over: creating over either was an editor Fatal. False, with the reason logged, skips the item.
+	 */
+	bool ClearImportPath(const FString& PackagePath, const UClass* Class)
+	{
+		// Nothing is removed during Play In Editor. Otherwise DoesAssetExist goes first because it waits until the
+		// registry has discovered every asset.
+		if ((GEditor && GEditor->PlayWorld) || !UEditorAssetLibrary::DoesAssetExist(PackagePath))
+		{
+			return true;
+		}
+		TArray<FAssetData> Occupants;
+		IAssetRegistry::GetChecked().GetAssetsByPackageName(FName(*PackagePath), Occupants);
+		for (const FAssetData& Occupant : Occupants)
+		{
+			if (Occupant.IsRedirector())
+			{
+				if (!RemoveRedirector(Occupant))
+				{
+					return false;
+				}
+			}
+			else if (!Occupant.IsInstanceOf(Class))
+			{
+				LogImportPathTaken(PackagePath, Occupant.AssetClassPath.GetAssetName().ToString());
+				return false;
+			}
+		}
+		return true;
 	}
 
 }
@@ -2027,6 +2119,12 @@ static T* CreateAssetInternal(const FString& ContentPath, const FString& AssetNa
 		return nullptr;
 	}
 
+	// A redirector or an asset of another class here would make the NewObject below an editor Fatal
+	if (!ClearImportPath(PackagePath, T::StaticClass()))
+	{
+		return nullptr;
+	}
+
 	// Try to reuse existing asset to avoid refcount crashes during live sync
 	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
 	{
@@ -2047,6 +2145,15 @@ static T* CreateAssetInternal(const FString& ContentPath, const FString& AssetNa
 	}
 
 	Package->FullyLoad();
+
+	// FullyLoad has just loaded whatever the package file holds, which the registry can miss (and is not asked about
+	// during Play In Editor): an object of another class under this name still makes NewObject a Fatal.
+	const UObject* Occupant = FindObjectFast<UObject>(Package, FName(*AssetName));
+	if (Occupant && !Occupant->IsA<T>())
+	{
+		LogImportPathTaken(PackagePath, Occupant->GetClass()->GetName());
+		return nullptr;
+	}
 
 	T* Asset = NewObject<T>(Package, *AssetName, RF_Public | RF_Standalone);
 	if (Asset)
@@ -2217,6 +2324,12 @@ UTexture2D* UStoryFlowImporter::ImportImageAsset(const FString& SourcePath, cons
 	// Build target path
 	FString PackagePath = FPaths::Combine(ContentPath, AssetName);
 
+	// A redirector here is removed first, and an asset of another class is refused with an error
+	if (!ClearImportPath(PackagePath, UTexture2D::StaticClass()))
+	{
+		return nullptr;
+	}
+
 	// Check if asset already exists
 	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
 	{
@@ -2303,6 +2416,16 @@ USoundWave* UStoryFlowImporter::ImportAudioAsset(const FString& SourcePath, cons
 
 	// Build target path
 	FString PackagePath = FPaths::Combine(ContentPath, AssetName);
+
+	// A redirector here is removed first, and an asset of another class is refused with an error
+	if (!ClearImportPath(PackagePath, USoundWave::StaticClass()))
+	{
+		if (bNeedsCleanup)
+		{
+			IFileManager::Get().Delete(*TempWavPath);
+		}
+		return nullptr;
+	}
 
 	// Check if asset already exists
 	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
