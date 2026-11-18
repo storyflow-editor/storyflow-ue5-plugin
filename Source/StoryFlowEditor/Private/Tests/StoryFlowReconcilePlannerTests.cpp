@@ -152,14 +152,30 @@ namespace StoryFlowReconcilePlannerTestHelpers
 		}
 	};
 
-	/** Where each entry's asset is, by identity: an entry not named is Inside. */
+	/** An entry's asset as text, whichever type the entry keeps it in. */
+	FString ObjectKey(const FSoftObjectPath& Object)
+	{
+		return Object.ToString();
+	}
+
+	FString ObjectKey(const FString& Object)
+	{
+		return Object;
+	}
+
+	/** Where each entry's asset is, by the asset: an entry whose asset is not named is Inside. */
 	using FLocations = TMap<FString, EStoryFlowEntryLocation>;
+
+	void Place(FLocations& Locations, const FStoryFlowOwnedEntry& Entry, EStoryFlowEntryLocation Location)
+	{
+		Locations.Add(ObjectKey(Entry.Object), Location);
+	}
 
 	FStoryFlowReconcilePlan PlanFor(const UStoryFlowProjectAsset& Record, const FBuild& Build, const FLocations& Locations = FLocations())
 	{
 		return StoryFlowPlanReconcile(Record, Build.Info, [&Locations](const FStoryFlowOwnedEntry& Entry)
 		{
-			const EStoryFlowEntryLocation* Location = Locations.Find(Entry.Identity);
+			const EStoryFlowEntryLocation* Location = Locations.Find(ObjectKey(Entry.Object));
 			return Location ? *Location : EStoryFlowEntryLocation::Inside;
 		}, Build.MediaHashes);
 	}
@@ -455,7 +471,7 @@ bool FStoryFlowReconcilePlanP6Test::RunTest(const FString& Parameters)
 
 	// An asset moved elsewhere by hand no longer holds the path: removed after the import like any other, not vacated.
 	FLocations Elsewhere;
-	Elsewhere.Add(IdA, EStoryFlowEntryLocation::InsideElsewhere);
+	Place(Elsewhere, A, EStoryFlowEntryLocation::InsideElsewhere);
 	const FStoryFlowReconcilePlan Moved = PlanFor(*Record, Build, Elsewhere);
 	TestEqual(TEXT("a moved by hand: nothing vacated"), Moved.Vacate.Num(), 0);
 	if (TestEqual(TEXT("a moved by hand: one removal"), Moved.Removals.Num(), 1))
@@ -662,7 +678,7 @@ bool FStoryFlowReconcilePlanP13Test::RunTest(const FString& Parameters)
 	FBuild Build;
 	Build.Media(TEXT("images/a.png"), TEXT("hash-a")).Media(TEXT("images/missing.png"), TEXT("")).Media(TEXT("images/moved.png"), TEXT("hash-moved"));
 	FLocations Locations;
-	Locations.Add(TEXT("images/moved.png"), EStoryFlowEntryLocation::InsideElsewhere);
+	Place(Locations, Moved, EStoryFlowEntryLocation::InsideElsewhere);
 	const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Build, Locations);
 
 	TestReconciles(*this, TEXT("a media file missing"), Plan);
@@ -777,12 +793,13 @@ bool FStoryFlowReconcilePlanP17Test::RunTest(const FString& Parameters)
 
 	// A pending entry does not stand for the path it was kept at. e was deleted and kept pending, its asset moved aside
 	// for d, which holds scripts/e now: the alias to scripts/e leads to d and stays, and e is removed.
-	UStoryFlowProjectAsset* Kept = NewRecord({ Pending(ScriptEntry(IdE, TEXT("scripts/e"))), ScriptEntry(IdD, TEXT("scripts/e")) });
+	const FStoryFlowOwnedEntry KeptE = Pending(ScriptEntry(IdE, TEXT("scripts/e")));
+	UStoryFlowProjectAsset* Kept = NewRecord({ KeptE, ScriptEntry(IdD, TEXT("scripts/e")) });
 	Kept->ScriptAliases.Add(TEXT("scripts/old"), TEXT("scripts/e"));
 	FBuild WithD;
 	WithD.Script(TEXT("scripts/e.json"), IdD);
 	FLocations Aside;
-	Aside.Add(IdE, EStoryFlowEntryLocation::InsideElsewhere);
+	Place(Aside, KeptE, EStoryFlowEntryLocation::InsideElsewhere);
 	const FStoryFlowReconcilePlan KeptPlan = PlanFor(*Kept, WithD, Aside);
 	TestEqual(TEXT("a kept entry at d's path: the alias to d stays"), KeptPlan.ScriptAliases.FindRef(TEXT("scripts/old")), TEXT("scripts/e"));
 	TestTrue(TEXT("a kept entry at d's path: e is removed"), Lists(KeptPlan.Removals, IdE));
@@ -804,8 +821,8 @@ bool FStoryFlowReconcilePlanP18Test::RunTest(const FString& Parameters)
 	FBuild Build;
 	Build.Script(TEXT("scripts/x.json"), IdA).Script(TEXT("scripts/y.json"), IdB);
 	FLocations Locations;
-	Locations.Add(IdA, EStoryFlowEntryLocation::Outside);
-	Locations.Add(Hero, EStoryFlowEntryLocation::Outside);
+	Place(Locations, A, EStoryFlowEntryLocation::Outside);
+	Place(Locations, HeroEntry, EStoryFlowEntryLocation::Outside);
 	const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Build, Locations);
 
 	TestReconciles(*this, TEXT("assets moved out"), Plan);
@@ -836,9 +853,9 @@ bool FStoryFlowReconcilePlanP19Test::RunTest(const FString& Parameters)
 	FBuild Build;
 	Build.Script(TEXT("scripts/x.json"), IdA).Media(TEXT("images/bg.png"), TEXT("hash-bg")).DataAsset(Sword);
 	FLocations Locations;
-	Locations.Add(IdA, EStoryFlowEntryLocation::InsideElsewhere);
-	Locations.Add(TEXT("images/bg.png"), EStoryFlowEntryLocation::InsideElsewhere);
-	Locations.Add(Sword, EStoryFlowEntryLocation::InsideElsewhere);
+	Place(Locations, A, EStoryFlowEntryLocation::InsideElsewhere);
+	Place(Locations, Background, EStoryFlowEntryLocation::InsideElsewhere);
+	Place(Locations, SwordEntry, EStoryFlowEntryLocation::InsideElsewhere);
 	const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Build, Locations);
 
 	TestReconciles(*this, TEXT("assets moved inside"), Plan);
@@ -953,13 +970,16 @@ bool FStoryFlowReconcilePlanP23Test::RunTest(const FString& Parameters)
 
 	// Assets deleted by hand: their entries are dropped and no removal is tried. An item still in the build gets a
 	// fresh entry for the asset the import makes again.
-	const UStoryFlowProjectAsset* Record = NewRecord({ ScriptEntry(IdA, TEXT("scripts/x")), CharacterEntry(Hero, TEXT("characters\\hero.sfc")), MediaEntry(TEXT("images/bg.png"), TEXT("hash-bg")) });
+	const FStoryFlowOwnedEntry A = ScriptEntry(IdA, TEXT("scripts/x"));
+	const FStoryFlowOwnedEntry HeroEntry = CharacterEntry(Hero, TEXT("characters\\hero.sfc"));
+	const FStoryFlowOwnedEntry Background = MediaEntry(TEXT("images/bg.png"), TEXT("hash-bg"));
+	const UStoryFlowProjectAsset* Record = NewRecord({ A, HeroEntry, Background });
 	FBuild Build;
 	Build.Script(TEXT("scripts/x.json"), IdA);
 	FLocations Locations;
-	Locations.Add(IdA, EStoryFlowEntryLocation::Missing);
-	Locations.Add(Hero, EStoryFlowEntryLocation::Missing);
-	Locations.Add(TEXT("images/bg.png"), EStoryFlowEntryLocation::Missing);
+	Place(Locations, A, EStoryFlowEntryLocation::Missing);
+	Place(Locations, HeroEntry, EStoryFlowEntryLocation::Missing);
+	Place(Locations, Background, EStoryFlowEntryLocation::Missing);
 	const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Build, Locations);
 
 	TestReconciles(*this, TEXT("assets deleted by hand"), Plan);
@@ -970,11 +990,12 @@ bool FStoryFlowReconcilePlanP23Test::RunTest(const FString& Parameters)
 	TestFalse(TEXT("the background's entry is dropped"), Lists(Plan.NewEntries, TEXT("images/bg.png")));
 
 	// A script deleted by hand that also moved in StoryFlow Editor: nothing to move, but its old path still leads to it.
-	const UStoryFlowProjectAsset* MovedRecord = NewRecord({ ScriptEntry(IdB, TEXT("scripts/y")) });
+	const FStoryFlowOwnedEntry B = ScriptEntry(IdB, TEXT("scripts/y"));
+	const UStoryFlowProjectAsset* MovedRecord = NewRecord({ B });
 	FBuild Moved;
 	Moved.Script(TEXT("act1/y.json"), IdB);
 	FLocations Deleted;
-	Deleted.Add(IdB, EStoryFlowEntryLocation::Missing);
+	Place(Deleted, B, EStoryFlowEntryLocation::Missing);
 	const FStoryFlowReconcilePlan MovedPlan = PlanFor(*MovedRecord, Moved, Deleted);
 	TestNothingDone(*this, TEXT("deleted by hand and moved"), MovedPlan);
 	TestRecorded(*this, TEXT("deleted by hand and moved: b, made fresh"), MovedPlan, EStoryFlowOwnedKind::Script, IdB, TEXT("act1/y"), nullptr);
@@ -1031,8 +1052,8 @@ bool FStoryFlowReconcilePlanKeptCopyTest::RunTest(const FString& Parameters)
 		TestRecorded(*this, TEXT("moving back over the copy: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("scripts/x"), &Live);
 	}
 
-	// Every kind: a character's copy and a media file's are removals, and the media copy stays as it is while media are
-	// held.
+	// Every kind: the character's copy at a key the build no longer has is a removal, the media file's copy at the path
+	// its own item takes is vacated, and the media copy stays as it is while media are held.
 	{
 		const FStoryFlowOwnedEntry HeroLive = CharacterEntry(Hero, TEXT("characters\\heroes\\hero.sfc"));
 		const FStoryFlowOwnedEntry HeroCopy = Pending(WithObject(CharacterEntry(Hero, TEXT("characters\\hero.sfc")), TEXT("/Game/StoryFlowPlanTests/hero_old.hero_old")));
@@ -1044,11 +1065,15 @@ bool FStoryFlowReconcilePlanKeptCopyTest::RunTest(const FString& Parameters)
 		Full.Character(Hero, TEXT("characters\\heroes\\hero.sfc")).Media(TEXT("images/bg.png"), TEXT("hash-bg"));
 		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Full);
 		TestEqual(TEXT("a character's and a media file's copies: nothing moves"), Plan.Moves.Num(), 0);
-		TestEqual(TEXT("a character's and a media file's copies: both removed"), Plan.Removals.Num(), 2);
-		TestTrue(TEXT("a character's and a media file's copies: the hero's copy is removed"),
-			Plan.Removals.ContainsByPredicate([&HeroCopy](const FStoryFlowOwnedEntry& Entry) { return SameObject(Entry, HeroCopy); }));
-		TestTrue(TEXT("a character's and a media file's copies: the image's copy is removed"),
-			Plan.Removals.ContainsByPredicate([&ImageCopy](const FStoryFlowOwnedEntry& Entry) { return SameObject(Entry, ImageCopy); }));
+		if (TestEqual(TEXT("a character's and a media file's copies: one removal"), Plan.Removals.Num(), 1))
+		{
+			TestTrue(TEXT("a character's and a media file's copies: the hero's copy is removed"), SameObject(Plan.Removals[0], HeroCopy));
+		}
+		if (TestEqual(TEXT("a character's and a media file's copies: one vacate"), Plan.Vacate.Num(), 1))
+		{
+			TestTrue(TEXT("a character's and a media file's copies: the image's copy is vacated"), SameObject(Plan.Vacate[0].Key, ImageCopy));
+			TestEqual(TEXT("a character's and a media file's copies: from the image's path"), Plan.Vacate[0].Value, TEXT("images/bg.png"));
+		}
 		TestEqual(TEXT("a character's and a media file's copies: one entry for the hero"), CountEntries(Plan.NewEntries, Hero), 1);
 		TestEqual(TEXT("a character's and a media file's copies: one entry for the image"), CountEntries(Plan.NewEntries, TEXT("images/bg.png")), 1);
 		TestRecorded(*this, TEXT("a character's and a media file's copies: the hero"), Plan, EStoryFlowOwnedKind::Character, Hero, TEXT("characters\\heroes\\hero.sfc"), &HeroLive);
@@ -1113,6 +1138,110 @@ bool FStoryFlowReconcilePlanRestoredKeptCopiesTest::RunTest(const FString& Param
 		TestEqual(TEXT("restored at a new path: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
 		TestRecorded(*this, TEXT("restored at a new path: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("act2/x"), &Old);
 	}
+	return true;
+}
+
+STORYFLOW_PLAN_TEST(FStoryFlowReconcilePlanCarrierInFolderTest, "StoryFlow.Reconcile.Plan.CarrierInFolder")
+
+bool FStoryFlowReconcilePlanCarrierInFolderTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcilePlannerTestHelpers;
+
+	// The entry that carries an item is chosen among those whose asset is still in the output folder.
+
+	// The live image moved elsewhere in the folder by hand, its kept copy Inside at the image's path: the live entry
+	// carries the image and moves back, and the copy is vacated so the move finds the path clear.
+	{
+		const FStoryFlowOwnedEntry ImageLive = MediaEntry(TEXT("images/bg.png"), TEXT("hash-bg"));
+		const FStoryFlowOwnedEntry ImageCopy = Pending(WithObject(MediaEntry(TEXT("images/bg.png"), TEXT("hash-bg")), TEXT("/Game/StoryFlowPlanTests/bg_old.bg_old")));
+		const UStoryFlowProjectAsset* Record = NewRecord({ ImageLive, ImageCopy });
+		FBuild Build;
+		Build.Media(TEXT("images/bg.png"), TEXT("hash-bg"));
+		FLocations Locations;
+		Place(Locations, ImageLive, EStoryFlowEntryLocation::InsideElsewhere);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Build, Locations);
+
+		TestReconciles(*this, TEXT("the live image elsewhere"), Plan);
+		TestEqual(TEXT("the live image elsewhere: one move"), Plan.Moves.Num(), 1);
+		TestMove(*this, TEXT("the live image elsewhere: the live image"), Plan, ImageLive, TEXT("images/bg.png"));
+		if (TestEqual(TEXT("the live image elsewhere: one vacate"), Plan.Vacate.Num(), 1))
+		{
+			TestTrue(TEXT("the live image elsewhere: the copy is vacated"), SameObject(Plan.Vacate[0].Key, ImageCopy));
+			TestEqual(TEXT("the live image elsewhere: from the image's path"), Plan.Vacate[0].Value, TEXT("images/bg.png"));
+		}
+		TestEqual(TEXT("the live image elsewhere: nothing removed"), Plan.Removals.Num(), 0);
+		TestEqual(TEXT("the live image elsewhere: one entry for the image"), CountEntries(Plan.NewEntries, TEXT("images/bg.png")), 1);
+		TestRecorded(*this, TEXT("the live image elsewhere: the image"), Plan, EStoryFlowOwnedKind::Media, TEXT("images/bg.png"), TEXT("images/bg.png"), &ImageLive);
+	}
+
+	// a's live asset at act1/x, and the old asset kept at scripts/x when its delete was refused.
+	const FStoryFlowOwnedEntry Live = ScriptEntry(IdA, TEXT("act1/x"));
+	const FStoryFlowOwnedEntry Copy = Pending(WithObject(ScriptEntry(IdA, TEXT("scripts/x")), TEXT("/Game/StoryFlowPlanTests/a_old.a_old")));
+	const UStoryFlowProjectAsset* Record = NewRecord({ Live, Copy });
+	FBuild AtLivePath;
+	AtLivePath.Script(TEXT("act1/x.json"), IdA);
+
+	// The live asset deleted by hand and a moved back to scripts/x: the copy, Inside at that path, carries a with no
+	// move, instead of being vacated beside a fresh asset.
+	{
+		FBuild Back;
+		Back.Script(TEXT("scripts/x.json"), IdA);
+		FLocations Locations;
+		Place(Locations, Live, EStoryFlowEntryLocation::Missing);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Back, Locations);
+
+		TestReconciles(*this, TEXT("the live asset deleted by hand"), Plan);
+		TestNothingDone(*this, TEXT("the live asset deleted by hand"), Plan);
+		TestEqual(TEXT("the live asset deleted by hand: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, TEXT("the live asset deleted by hand: a, on the copy"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("scripts/x"), &Copy);
+	}
+
+	// The live asset moved out of the output folder by hand: it is released, and the copy carries a, moved to a's path.
+	{
+		FLocations Locations;
+		Place(Locations, Live, EStoryFlowEntryLocation::Outside);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, AtLivePath, Locations);
+
+		TestReconciles(*this, TEXT("the live asset moved out"), Plan);
+		if (TestEqual(TEXT("the live asset moved out: one release"), Plan.Releases.Num(), 1))
+		{
+			TestTrue(TEXT("the live asset moved out: the live asset is released"), SameObject(Plan.Releases[0], Live));
+		}
+		TestEqual(TEXT("the live asset moved out: one move"), Plan.Moves.Num(), 1);
+		TestMove(*this, TEXT("the live asset moved out: the copy"), Plan, Copy, TEXT("act1/x"));
+		TestEqual(TEXT("the live asset moved out: nothing vacated"), Plan.Vacate.Num(), 0);
+		TestEqual(TEXT("the live asset moved out: nothing removed"), Plan.Removals.Num(), 0);
+		TestEqual(TEXT("the live asset moved out: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, TEXT("the live asset moved out: a, on the copy"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("act1/x"), &Copy);
+	}
+
+	// No asset of a left in the folder: as before, each entry is released or dropped, and a gets a fresh entry.
+	{
+		FLocations Locations;
+		Place(Locations, Live, EStoryFlowEntryLocation::Outside);
+		Place(Locations, Copy, EStoryFlowEntryLocation::Missing);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, AtLivePath, Locations);
+
+		TestReconciles(*this, TEXT("no asset left in the folder"), Plan);
+		TestEqual(TEXT("no asset left in the folder: nothing moves"), Plan.Moves.Num(), 0);
+		TestEqual(TEXT("no asset left in the folder: nothing vacated"), Plan.Vacate.Num(), 0);
+		TestEqual(TEXT("no asset left in the folder: nothing removed"), Plan.Removals.Num(), 0);
+		if (TestEqual(TEXT("no asset left in the folder: one release"), Plan.Releases.Num(), 1))
+		{
+			TestTrue(TEXT("no asset left in the folder: the live asset is released"), SameObject(Plan.Releases[0], Live));
+		}
+		TestEqual(TEXT("no asset left in the folder: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, TEXT("no asset left in the folder: a, made fresh"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("act1/x"), nullptr);
+	}
+
+	// Each entry's location is asked once, though the carrier and the plan both use it.
+	int32 Asked = 0;
+	StoryFlowPlanReconcile(*Record, AtLivePath.Info, [&Asked](const FStoryFlowOwnedEntry&)
+	{
+		++Asked;
+		return EStoryFlowEntryLocation::Inside;
+	}, AtLivePath.MediaHashes);
+	TestEqual(TEXT("each entry's location is asked once"), Asked, Record->OwnedEntries.Num());
 	return true;
 }
 

@@ -252,18 +252,26 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 		}
 	}
 
-	// Of the record's entries for one item, the first that is not pending carries it on. When every one is pending, the
-	// one already at the item's path in this build carries it, so a restored item keeps the asset at its path, or the
-	// first when none is. Any other is a kept copy, an asset the caller kept for that item, and goes as an item gone from
-	// the build.
-	const auto CarryRank = [&Items](const FStoryFlowOwnedEntry& Entry)
+	// Where each entry's asset is, asked once per entry.
+	TArray<EStoryFlowEntryLocation> Locations;
+	Locations.Reserve(OldEntries.Num());
+	for (const FStoryFlowOwnedEntry& Entry : OldEntries)
 	{
-		if (!Entry.bPending)
-		{
-			return 2;
-		}
+		Locations.Add(LocationOf(Entry));
+	}
+
+	// One entry carries each item on, the first by this rank: an asset still in the output folder (Inside or
+	// InsideElsewhere) before one Missing or Outside, then an entry that is not pending, then a pending one already at
+	// the item's path in this build, so a restored item keeps the asset at its path. A Missing or Outside entry carries
+	// only when none of the item's assets is in the folder, and is then dropped or released, the item recorded fresh.
+	// Any other entry is a kept copy, an asset the caller kept for that item, and goes as an item gone from the build.
+	const auto CarryRank = [&Items, &OldEntries, &Locations](int32 Index)
+	{
+		const FStoryFlowOwnedEntry& Entry = OldEntries[Index];
+		const bool bInFolder = Locations[Index] == EStoryFlowEntryLocation::Inside || Locations[Index] == EStoryFlowEntryLocation::InsideElsewhere;
 		const FString* Path = Items.Of(Entry.Kind).PathById.Find(Entry.Identity);
-		return Path && Path->Equals(Entry.SourcePath) ? 1 : 0;
+		const int32 Standing = !Entry.bPending ? 2 : (Path && Path->Equals(Entry.SourcePath) ? 1 : 0);
+		return (bInFolder ? 3 : 0) + Standing;
 	};
 	for (int32 Index = 0; Index < OldEntries.Num(); ++Index)
 	{
@@ -271,7 +279,7 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 		TMap<FString, int32>& Carriers = Items.Of(Entry.Kind).Carriers;
 		if (int32* Carrier = Carriers.Find(Entry.Identity))
 		{
-			if (CarryRank(Entry) > CarryRank(OldEntries[*Carrier]))
+			if (CarryRank(Index) > CarryRank(*Carrier))
 			{
 				*Carrier = Index;
 			}
@@ -286,7 +294,7 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 	for (int32 Index = 0; Index < OldEntries.Num(); ++Index)
 	{
 		const FStoryFlowOwnedEntry& Entry = OldEntries[Index];
-		const EStoryFlowEntryLocation Location = LocationOf(Entry);
+		const EStoryFlowEntryLocation Location = Locations[Index];
 		if (Location == EStoryFlowEntryLocation::Missing)
 		{
 			// Deleted by hand: nothing is left to move or remove.
@@ -321,21 +329,15 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 				}
 			}
 		}
-		else if (bMedia)
+		else if (bMedia && !bKeptCopy)
 		{
-			if (!bKeptCopy)
-			{
-				// Renamed, removed or held: decided once every media file of the build has been matched by its path.
-				MediaNotListed.Add(&Entry);
-			}
-			else if (Plan.bMediaHeld)
-			{
-				Plan.NewEntries.Add(Entry);
-			}
-			else
-			{
-				Plan.Removals.Add(Entry);
-			}
+			// Renamed, removed or held: decided once every media file of the build has been matched by its path.
+			MediaNotListed.Add(&Entry);
+		}
+		else if (bMedia && Plan.bMediaHeld)
+		{
+			// A media copy stays as it is while media are held.
+			Plan.NewEntries.Add(Entry);
 		}
 		else if (Location == EStoryFlowEntryLocation::Inside && Kind.Paths.Contains(Entry.SourcePath))
 		{

@@ -109,17 +109,21 @@ struct FStoryFlowReconcilePlan
  * character-index.json, a Data Asset by its id, a media file by its path or, failing that, by its content hash when no
  * other media entry of the record and no other media file of the build has that hash.
  * - An entry whose asset is Missing is dropped, and one whose asset is Outside is released. Neither is moved, vacated or
- *   removed, and an item of theirs still in the build gets a new entry.
- * - Of the record's entries for one item, the first that is not pending carries the item on. When every one is
- *   pending, the one whose path is the item's path in this build carries it, or the first in record order when none
- *   is. Any other is a kept copy: it goes as an item gone from the build would, so it is never moved, carried on or
- *   made not pending, and a media copy is never taken for a renamed file.
+ *   removed. An item of theirs still in the build is carried on by another of its entries, or gets a new entry.
+ * - One entry carries each item on, chosen first among the entries whose asset is still in the output folder (Inside
+ *   or InsideElsewhere): the first that is not pending, else the first pending one whose path is the item's path in
+ *   this build, else the first in record order. An entry whose asset is Missing or Outside carries only when none of
+ *   the item's assets is in the folder, and is then dropped or released as above, the item getting a new entry. So
+ *   when the live asset is gone or moved out, a kept copy in the folder carries the item. Any other entry is a kept
+ *   copy: it goes as an item gone from the build would, so it is never moved, carried on or made not pending, and a
+ *   media copy is never taken for a renamed file.
  * - An item still in the build is carried on at its path now, no longer pending, a media file with the hash its file
  *   has now. Its asset moves there when its path changed or the asset is InsideElsewhere.
  * - An item gone from the build is vacated when its asset is Inside at a path an item of the build now takes, and
- *   removed otherwise. A kept copy is vacated from a path its own item takes too.
- * - Media are held in a data-only sync or when a media file the build lists is not in it: none is moved or removed, an
- *   entry gone from the build is kept as it is and only the media files in the build get new entries.
+ *   removed otherwise. A kept copy is vacated from a path its own item takes too, a media copy included.
+ * - Media are held in a data-only sync or when a media file the build lists is not in it: none is moved, vacated or
+ *   removed, an entry gone from the build and a media copy are kept as they are, and only the media files in the build
+ *   get new entries.
  * - Aliases, for scripts and characters: an item whose path changed gets an alias from its old path to its path now,
  *   wherever its asset is. An alias the record has follows the item it led to, the one whose entry was at its path and
  *   not pending (a pending entry's item had already left the build): to that item's path now when the item moved
