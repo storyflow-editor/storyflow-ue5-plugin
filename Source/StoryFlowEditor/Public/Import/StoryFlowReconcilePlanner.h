@@ -55,10 +55,13 @@ struct FStoryFlowReconcilePlan
 	/** Entries whose asset moves, with the path it moves to: the item's path changed, or its asset is InsideElsewhere. */
 	TArray<TPair<FStoryFlowOwnedEntry, FString>> Moves;
 
-	/** Entries of items gone from the build whose path another item of the build now takes, with that path. */
+	/**
+	 * Entries of items gone from the build, and kept copies, whose asset is Inside at a path an item of the build now
+	 * takes, with that path. The caller clears each path before the moves and the import.
+	 */
 	TArray<TPair<FStoryFlowOwnedEntry, FString>> Vacate;
 
-	/** Entries of items gone from the build. */
+	/** Entries of items gone from the build, and kept copies, whose asset holds no path the build takes. */
 	TArray<FStoryFlowOwnedEntry> Removals;
 
 	/** Entries whose asset was moved out of the output folder: dropped from the record and never touched again. */
@@ -74,10 +77,14 @@ struct FStoryFlowReconcilePlan
 	bool bMediaHeld = false;
 
 	/**
-	 * The record once every move, vacate and removal of the plan is carried out: an entry for each item of the build,
+	 * The record once every move, vacate and removal of the plan is carried out: one entry for each item of the build,
 	 * at its path now, plus the media entries held. An entry new to the record has no object yet: the import makes its
-	 * asset. An entry carried on keeps its object, and the caller writes where a move put it. A removal or vacate the
-	 * caller does not carry out goes back in, marked pending.
+	 * asset. An entry carried on keeps its object: the caller writes where a move put it, or the asset the import made
+	 * when the move failed.
+	 *
+	 * Every owned asset the caller keeps goes back in, pending, at its current object: a removal refused, a vacate moved
+	 * aside, a blocked move's old asset, a moved script's old asset whose delete was refused. One that shares its item
+	 * with an entry of the build is a kept copy to the next plan.
 	 */
 	TArray<FStoryFlowOwnedEntry> NewEntries;
 };
@@ -103,10 +110,13 @@ struct FStoryFlowReconcilePlan
  * other media entry of the record and no other media file of the build has that hash.
  * - An entry whose asset is Missing is dropped, and one whose asset is Outside is released. Neither is moved, vacated or
  *   removed, and an item of theirs still in the build gets a new entry.
+ * - Of the record's entries for one item, the first that is not pending carries the item on, or the first when every
+ *   one is pending. Any other is a kept copy: it goes as an item gone from the build would, so it is never moved,
+ *   carried on or made not pending, and a media copy is never taken for a renamed file.
  * - An item still in the build is carried on at its path now, no longer pending, a media file with the hash its file
  *   has now. Its asset moves there when its path changed or the asset is InsideElsewhere.
- * - An item gone from the build is vacated when its asset is Inside at a path another item of the build now takes, and
- *   removed otherwise.
+ * - An item gone from the build is vacated when its asset is Inside at a path an item of the build now takes, and
+ *   removed otherwise. A kept copy is vacated from a path its own item takes too.
  * - Media are held in a data-only sync or when a media file the build lists is not in it: none is moved or removed, an
  *   entry gone from the build is kept as it is and only the media files in the build get new entries.
  * - Aliases, for scripts and characters: an item whose path changed gets an alias from its old path to its path now,

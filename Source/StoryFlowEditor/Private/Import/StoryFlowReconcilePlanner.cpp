@@ -93,12 +93,16 @@ namespace StoryFlowReconcilePlannerPrivate
 		return FString();
 	}
 
-	/** The items of one kind in the build: each one's path by identity, every path taken and those an entry carries on. */
+	/**
+	 * The items of one kind in the build: each one's path by identity, every path taken and those an entry carries on,
+	 * with the record entry chosen to carry each item, by its index in the record.
+	 */
 	struct FKindItems
 	{
 		TMap<FString, FString> PathById;
 		TSet<FString> Paths;
 		TSet<FString> Carried;
+		TMap<FString, int32> Carriers;
 
 		void Add(const FString& Identity, const FString& Path)
 		{
@@ -248,9 +252,29 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 		}
 	}
 
-	TArray<const FStoryFlowOwnedEntry*> MediaNotListed;
-	for (const FStoryFlowOwnedEntry& Entry : OldEntries)
+	// Of the record's entries for one item, the first that is not pending carries it on, or the first when every one is
+	// pending. Any other is a kept copy, an asset the caller kept for that item, and goes as an item gone from the build.
+	for (int32 Index = 0; Index < OldEntries.Num(); ++Index)
 	{
+		const FStoryFlowOwnedEntry& Entry = OldEntries[Index];
+		TMap<FString, int32>& Carriers = Items.Of(Entry.Kind).Carriers;
+		if (int32* Carrier = Carriers.Find(Entry.Identity))
+		{
+			if (OldEntries[*Carrier].bPending && !Entry.bPending)
+			{
+				*Carrier = Index;
+			}
+		}
+		else
+		{
+			Carriers.Add(Entry.Identity, Index);
+		}
+	}
+
+	TArray<const FStoryFlowOwnedEntry*> MediaNotListed;
+	for (int32 Index = 0; Index < OldEntries.Num(); ++Index)
+	{
+		const FStoryFlowOwnedEntry& Entry = OldEntries[Index];
 		const EStoryFlowEntryLocation Location = LocationOf(Entry);
 		if (Location == EStoryFlowEntryLocation::Missing)
 		{
@@ -265,7 +289,8 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 
 		FKindItems& Kind = Items.Of(Entry.Kind);
 		const bool bMedia = Entry.Kind == EStoryFlowOwnedKind::Media;
-		if (const FString* Path = Kind.PathById.Find(Entry.Identity))
+		const bool bKeptCopy = Kind.Carriers.FindChecked(Entry.Identity) != Index;
+		if (const FString* Path = bKeptCopy ? nullptr : Kind.PathById.Find(Entry.Identity))
 		{
 			// Still in the build: carried on at its path now, its asset moved there when it isn't.
 			Kind.Carried.Add(Entry.Identity);
@@ -287,8 +312,19 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 		}
 		else if (bMedia)
 		{
-			// Renamed, removed or held: decided once every media file of the build has been matched by its path.
-			MediaNotListed.Add(&Entry);
+			if (!bKeptCopy)
+			{
+				// Renamed, removed or held: decided once every media file of the build has been matched by its path.
+				MediaNotListed.Add(&Entry);
+			}
+			else if (Plan.bMediaHeld)
+			{
+				Plan.NewEntries.Add(Entry);
+			}
+			else
+			{
+				Plan.Removals.Add(Entry);
+			}
 		}
 		else if (Location == EStoryFlowEntryLocation::Inside && Kind.Paths.Contains(Entry.SourcePath))
 		{

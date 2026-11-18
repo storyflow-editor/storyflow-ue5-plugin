@@ -89,6 +89,13 @@ namespace StoryFlowReconcilePlannerTestHelpers
 		return Entry;
 	}
 
+	/** The entry naming another asset than its item's usual one: a second asset of the same item. */
+	FStoryFlowOwnedEntry WithObject(FStoryFlowOwnedEntry Entry, const FString& Object)
+	{
+		Entry.Object = Object;
+		return Entry;
+	}
+
 	/** A record of the project ProjectId, last reconciled from LastExport. */
 	UStoryFlowProjectAsset* NewRecord(std::initializer_list<FStoryFlowOwnedEntry> Entries)
 	{
@@ -165,6 +172,11 @@ namespace StoryFlowReconcilePlannerTestHelpers
 	bool Lists(const TArray<FStoryFlowOwnedEntry>& Entries, const FString& Identity)
 	{
 		return FindEntry(Entries, Identity) != nullptr;
+	}
+
+	int32 CountEntries(const TArray<FStoryFlowOwnedEntry>& Entries, const FString& Identity)
+	{
+		return Entries.FilterByPredicate([&Identity](const FStoryFlowOwnedEntry& Entry) { return Entry.Identity == Identity; }).Num();
 	}
 
 	/** The plan's move of the entry with this identity, or null when it moves nothing of it. */
@@ -967,6 +979,111 @@ bool FStoryFlowReconcilePlanP23Test::RunTest(const FString& Parameters)
 	TestNothingDone(*this, TEXT("deleted by hand and moved"), MovedPlan);
 	TestRecorded(*this, TEXT("deleted by hand and moved: b, made fresh"), MovedPlan, EStoryFlowOwnedKind::Script, IdB, TEXT("act1/y"), nullptr);
 	TestEqual(TEXT("deleted by hand and moved: scripts/y leads to act1/y"), MovedPlan.ScriptAliases.FindRef(TEXT("scripts/y")), TEXT("act1/y"));
+	return true;
+}
+
+STORYFLOW_PLAN_TEST(FStoryFlowReconcilePlanKeptCopyTest, "StoryFlow.Reconcile.Plan.KeptCopy")
+
+bool FStoryFlowReconcilePlanKeptCopyTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcilePlannerTestHelpers;
+
+	// A kept copy: an asset the caller kept, pending, for an item another entry carries. Here a moved script's old asset
+	// whose delete was refused: a is live at act1/x, its old asset stays at scripts/x.
+	const FStoryFlowOwnedEntry Live = ScriptEntry(IdA, TEXT("act1/x"));
+	const FStoryFlowOwnedEntry Copy = Pending(WithObject(ScriptEntry(IdA, TEXT("scripts/x")), TEXT("/Game/StoryFlowPlanTests/a_old.a_old")));
+	FBuild Build;
+	Build.Script(TEXT("act1/x.json"), IdA);
+
+	// Listed after the live entry or before it, the copy is a removal: never moved, never made not pending, never a
+	// second entry for a.
+	const UStoryFlowProjectAsset* CopyAfter = NewRecord({ Live, Copy });
+	const UStoryFlowProjectAsset* CopyBefore = NewRecord({ Copy, Live });
+	for (const UStoryFlowProjectAsset* Record : { CopyAfter, CopyBefore })
+	{
+		const FString What = Record == CopyAfter ? TEXT("the copy listed after") : TEXT("the copy listed before");
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Build);
+		TestReconciles(*this, What, Plan);
+		TestEqual(What + TEXT(": nothing moves"), Plan.Moves.Num(), 0);
+		TestEqual(What + TEXT(": nothing vacated"), Plan.Vacate.Num(), 0);
+		if (TestEqual(What + TEXT(": one removal"), Plan.Removals.Num(), 1))
+		{
+			TestTrue(What + TEXT(": the copy is removed, still pending"), Plan.Removals[0].bPending && SameObject(Plan.Removals[0], Copy));
+		}
+		TestEqual(What + TEXT(": one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, What + TEXT(": a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("act1/x"), &Live);
+	}
+
+	// a moves back to scripts/x, where its copy sits: the copy is vacated, so a's move finds the path clear.
+	{
+		FBuild Back;
+		Back.Script(TEXT("scripts/x.json"), IdA);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*CopyAfter, Back);
+		TestEqual(TEXT("moving back over the copy: one move"), Plan.Moves.Num(), 1);
+		TestMove(*this, TEXT("moving back over the copy: a"), Plan, Live, TEXT("scripts/x"));
+		if (TestEqual(TEXT("moving back over the copy: one vacate"), Plan.Vacate.Num(), 1))
+		{
+			TestTrue(TEXT("moving back over the copy: the copy is vacated"), SameObject(Plan.Vacate[0].Key, Copy));
+			TestEqual(TEXT("moving back over the copy: from scripts/x"), Plan.Vacate[0].Value, TEXT("scripts/x"));
+		}
+		TestEqual(TEXT("moving back over the copy: nothing removed"), Plan.Removals.Num(), 0);
+		TestEqual(TEXT("moving back over the copy: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, TEXT("moving back over the copy: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("scripts/x"), &Live);
+	}
+
+	// a deleted while in use and kept too, then restored at scripts/x: every entry for it is pending, the first carries
+	// it on and the copy is vacated from the path a moves to.
+	{
+		const FStoryFlowOwnedEntry Kept = Pending(Live);
+		const UStoryFlowProjectAsset* Record = NewRecord({ Kept, Copy });
+		FBuild Restored;
+		Restored.Script(TEXT("scripts/x.json"), IdA);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Restored);
+		TestEqual(TEXT("restored with every entry pending: one move"), Plan.Moves.Num(), 1);
+		TestMove(*this, TEXT("restored with every entry pending: a"), Plan, Kept, TEXT("scripts/x"));
+		if (TestEqual(TEXT("restored with every entry pending: one vacate"), Plan.Vacate.Num(), 1))
+		{
+			TestTrue(TEXT("restored with every entry pending: the copy is vacated"), SameObject(Plan.Vacate[0].Key, Copy));
+		}
+		TestEqual(TEXT("restored with every entry pending: nothing removed"), Plan.Removals.Num(), 0);
+		TestEqual(TEXT("restored with every entry pending: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, TEXT("restored with every entry pending: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("scripts/x"), &Kept);
+	}
+
+	// Every kind: a character's copy and a media file's are removals, and the media copy stays as it is while media are
+	// held.
+	{
+		const FStoryFlowOwnedEntry HeroLive = CharacterEntry(Hero, TEXT("characters\\heroes\\hero.sfc"));
+		const FStoryFlowOwnedEntry HeroCopy = Pending(WithObject(CharacterEntry(Hero, TEXT("characters\\hero.sfc")), TEXT("/Game/StoryFlowPlanTests/hero_old.hero_old")));
+		const FStoryFlowOwnedEntry ImageLive = MediaEntry(TEXT("images/bg.png"), TEXT("hash-bg"));
+		const FStoryFlowOwnedEntry ImageCopy = Pending(WithObject(MediaEntry(TEXT("images/bg.png"), TEXT("hash-bg")), TEXT("/Game/StoryFlowPlanTests/bg_old.bg_old")));
+		const UStoryFlowProjectAsset* Record = NewRecord({ HeroLive, HeroCopy, ImageLive, ImageCopy });
+
+		FBuild Full;
+		Full.Character(Hero, TEXT("characters\\heroes\\hero.sfc")).Media(TEXT("images/bg.png"), TEXT("hash-bg"));
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Full);
+		TestEqual(TEXT("a character's and a media file's copies: nothing moves"), Plan.Moves.Num(), 0);
+		TestEqual(TEXT("a character's and a media file's copies: both removed"), Plan.Removals.Num(), 2);
+		TestTrue(TEXT("a character's and a media file's copies: the hero's copy is removed"),
+			Plan.Removals.ContainsByPredicate([&HeroCopy](const FStoryFlowOwnedEntry& Entry) { return SameObject(Entry, HeroCopy); }));
+		TestTrue(TEXT("a character's and a media file's copies: the image's copy is removed"),
+			Plan.Removals.ContainsByPredicate([&ImageCopy](const FStoryFlowOwnedEntry& Entry) { return SameObject(Entry, ImageCopy); }));
+		TestEqual(TEXT("a character's and a media file's copies: one entry for the hero"), CountEntries(Plan.NewEntries, Hero), 1);
+		TestEqual(TEXT("a character's and a media file's copies: one entry for the image"), CountEntries(Plan.NewEntries, TEXT("images/bg.png")), 1);
+		TestRecorded(*this, TEXT("a character's and a media file's copies: the hero"), Plan, EStoryFlowOwnedKind::Character, Hero, TEXT("characters\\heroes\\hero.sfc"), &HeroLive);
+		TestRecorded(*this, TEXT("a character's and a media file's copies: the image"), Plan, EStoryFlowOwnedKind::Media, TEXT("images/bg.png"), TEXT("images/bg.png"), &ImageLive);
+
+		FBuild DataOnly;
+		DataOnly.Info.bDataOnly = true;
+		DataOnly.Character(Hero, TEXT("characters\\heroes\\hero.sfc")).Media(TEXT("images/bg.png"), TEXT(""));
+		const FStoryFlowReconcilePlan Held = PlanFor(*Record, DataOnly);
+		if (TestEqual(TEXT("media held: the hero's copy alone is removed"), Held.Removals.Num(), 1))
+		{
+			TestTrue(TEXT("media held: the removal is the hero's copy"), SameObject(Held.Removals[0], HeroCopy));
+		}
+		TestTrue(TEXT("media held: the image's copy stays as it is"),
+			Held.NewEntries.ContainsByPredicate([&ImageCopy](const FStoryFlowOwnedEntry& Entry) { return Entry.bPending && SameObject(Entry, ImageCopy); }));
+	}
 	return true;
 }
 
