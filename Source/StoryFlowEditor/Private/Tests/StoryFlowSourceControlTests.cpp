@@ -13,13 +13,16 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "UObject/ObjectVersion.h"
 #include "UObject/Package.h"
 
 /**
  * Tests the importer's revision-control contract via the test seam in
  * StoryFlowSourceControl: EnsureWritable runs before every save attempt and
  * a refusal skips the save (import continues), MarkForAdd runs after a save
- * that created a new file and never for overwrites or skipped saves.
+ * that created a new file and never for overwrites or skipped saves. And,
+ * against a stand-in provider, a missing file open for delete is reverted and
+ * checked out before the write instead of being written as a new file.
  *
  * Run via: Session Frontend > Automation > "StoryFlow.SourceControl", or
  *   UnrealEditor-Cmd.exe StoryFlow.uproject -ExecCmds="Automation RunTests StoryFlow.SourceControl" -TestExit="Automation Test Queue Empty" -unattended -nullrhi
@@ -183,6 +186,107 @@ bool FStoryFlowSourceControlCheckoutFailureTest::RunTest(const FString& Paramete
 	TestTrue(TEXT("package reads back after the retry"), FFileHelper::LoadFileToArray(BytesRetried, *PackageFileName));
 	TestTrue(TEXT("retry actually rewrote the file"), BytesBefore != BytesRetried);
 	TestEqual(TEXT("rewriting an existing file does not mark for add"), MarkForAddCalls, 1);
+
+	UEditorAssetLibrary::DeleteDirectory(TestRoot);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSourceControlPendingDeleteTest,
+	"StoryFlow.SourceControl.PendingDeleteRevertedBeforeSave",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSourceControlPendingDeleteTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowSourceControlTestHelpers;
+
+	// Clean slate
+	UEditorAssetLibrary::DeleteDirectory(TestRoot);
+
+	// The real EnsureWritable against a stand-in provider. The file at sc/recreated is in the depot, open for delete and
+	// gone locally, as an import leaves it after removing a redirector there under revision control (p4 delete takes
+	// the local copy). Reverting puts the depot's copy back, as p4 revert does. Any other file is new to the depot.
+	const FString DepotCopy = TEXT("the depot's copy");
+	bool bOpenForDelete = true;
+	bool bCheckedOut = false;
+	TArray<FString> Operations;
+	TArray<FString> MarkedForAdd;
+
+	// What the file holds when an operation runs
+	auto Holding = [&DepotCopy](const FString& Filename) -> FString
+	{
+		TArray<uint8> Bytes;
+		if (!FPaths::FileExists(Filename) || !FFileHelper::LoadFileToArray(Bytes, *Filename))
+		{
+			return TEXT("nothing");
+		}
+		uint32 Tag = 0;
+		FMemory::Memcpy(&Tag, Bytes.GetData(), FMath::Min(Bytes.Num(), 4));
+		if (Tag == PACKAGE_FILE_TAG)
+		{
+			return TEXT("a package");
+		}
+		FString Text;
+		FFileHelper::LoadFileToString(Text, *Filename);
+		return Text == DepotCopy ? TEXT("the depot's copy") : TEXT("something else");
+	};
+
+	StoryFlowSourceControl::FTestOverrides Overrides;
+	Overrides.QueryFileState = [&bOpenForDelete, &bCheckedOut](const FString& Filename)
+	{
+		FSourceControlState State;
+		State.bIsValid = true;
+		if (Filename.EndsWith(TEXT("recreated.uasset")))
+		{
+			State.bIsSourceControlled = true;
+			State.bIsDeleted = bOpenForDelete;
+			State.bIsCheckedOut = bCheckedOut;
+			State.bCanCheckOut = !bOpenForDelete && !bCheckedOut;
+		}
+		return State;
+	};
+	Overrides.RevertFile = [&](const FString& Filename)
+	{
+		Operations.Add(TEXT("revert over ") + Holding(Filename));
+		bOpenForDelete = false;
+		return FFileHelper::SaveStringToFile(DepotCopy, *Filename);
+	};
+	Overrides.CheckOutFile = [&](const FString& Filename)
+	{
+		Operations.Add(TEXT("check out over ") + Holding(Filename));
+		bCheckedOut = true;
+		return true;
+	};
+	Overrides.MarkForAdd = [&MarkedForAdd](const FString& Filename, FString&) { MarkedForAdd.Add(Filename); return true; };
+	FScopedOverrides Scope(Overrides);
+
+	// The script is written where the removed redirector was: its pending delete is reverted and the file checked out
+	// before the write, so the changelist holds an edit of the file and no delete, and it is not marked for add.
+	UStoryFlowScriptAsset* Recreated = UStoryFlowImporter::ImportScriptFromJson(ScriptV1(), TEXT("sc/recreated"), TestRoot);
+	if (!TestNotNull(TEXT("the script is imported"), Recreated))
+	{
+		return false;
+	}
+	if (TestEqual(TEXT("two provider operations"), Operations.Num(), 2))
+	{
+		TestEqual(TEXT("first the pending delete is reverted, while the file is gone"), Operations[0], FString(TEXT("revert over nothing")));
+		TestEqual(TEXT("then the copy it put back is checked out, before the write"), Operations[1], FString(TEXT("check out over the depot's copy")));
+	}
+	FString RecreatedFile;
+	if (TestTrue(TEXT("the script's package maps to a filename"),
+		FPackageName::TryConvertLongPackageNameToFilename(Recreated->GetOutermost()->GetName(), RecreatedFile, FPackageName::GetAssetPackageExtension())))
+	{
+		TestEqual(TEXT("then the script is written over it"), Holding(RecreatedFile), FString(TEXT("a package")));
+	}
+	TestFalse(TEXT("the recreated file is not marked for add"),
+		MarkedForAdd.ContainsByPredicate([](const FString& Filename) { return Filename.EndsWith(TEXT("recreated.uasset")); }));
+
+	// A new file the depot does not know is neither reverted nor checked out, and is marked for add as before.
+	TestNotNull(TEXT("a new script is imported"), UStoryFlowImporter::ImportScriptFromJson(ScriptV1(), TEXT("sc/fresh"), TestRoot));
+	TestEqual(TEXT("no provider operation for a new file"), Operations.Num(), 2);
+	if (TestEqual(TEXT("one file is marked for add"), MarkedForAdd.Num(), 1))
+	{
+		TestTrue(TEXT("the new script's file"), MarkedForAdd[0].EndsWith(TEXT("fresh.uasset")));
+	}
 
 	UEditorAssetLibrary::DeleteDirectory(TestRoot);
 	return true;

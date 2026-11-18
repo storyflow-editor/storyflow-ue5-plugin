@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "SourceControlHelpers.h"
 
 /**
  * Thin wrapper around the editor's revision-control provider used by the
@@ -21,6 +22,15 @@ namespace StoryFlowSourceControl
 	{
 		TFunction<bool(const FString& Filename, FString& OutError)> EnsureWritable;
 		TFunction<bool(const FString& Filename, FString& OutError)> MarkForAdd;
+
+		/**
+		 * A stand-in provider the real EnsureWritable runs against, when EnsureWritable above is unset and
+		 * QueryFileState is set (revision control then counts as enabled). RevertFile and CheckOutFile return
+		 * whether they succeeded, and fail when unset.
+		 */
+		TFunction<FSourceControlState(const FString& Filename)> QueryFileState;
+		TFunction<bool(const FString& Filename)> RevertFile;
+		TFunction<bool(const FString& Filename)> CheckOutFile;
 	};
 
 	/** Install overrides for a test; pass an unset optional to restore the real behavior. */
@@ -29,7 +39,9 @@ namespace StoryFlowSourceControl
 	/**
 	 * Make an existing tracked file writable (checkout). Returns false with a
 	 * user-facing reason when it cannot (e.g. exclusively checked out by a
-	 * teammate). True for untracked files, missing files and no provider.
+	 * teammate). True for untracked files, missing files and no provider. A
+	 * missing file the provider has open for delete is reverted, which puts
+	 * it back, and then checked out.
 	 */
 	bool EnsureWritable(const FString& Filename, FString& OutError);
 

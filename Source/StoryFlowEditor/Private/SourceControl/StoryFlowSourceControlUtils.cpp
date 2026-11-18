@@ -8,6 +8,35 @@
 namespace
 {
 	TOptional<StoryFlowSourceControl::FTestOverrides> GTestOverrides;
+
+	/** True while a test stands in for the provider (FTestOverrides::QueryFileState). */
+	bool IsStandInProvider()
+	{
+		return GTestOverrides.IsSet() && GTestOverrides->QueryFileState;
+	}
+
+	FSourceControlState QueryFileState(const FString& Filename)
+	{
+		return IsStandInProvider() ? GTestOverrides->QueryFileState(Filename) : USourceControlHelpers::QueryFileState(Filename, /*bSilent*/ true);
+	}
+
+	bool RevertFile(const FString& Filename)
+	{
+		if (IsStandInProvider())
+		{
+			return GTestOverrides->RevertFile && GTestOverrides->RevertFile(Filename);
+		}
+		return USourceControlHelpers::RevertFile(Filename, /*bSilent*/ true);
+	}
+
+	bool CheckOutFile(const FString& Filename)
+	{
+		if (IsStandInProvider())
+		{
+			return GTestOverrides->CheckOutFile && GTestOverrides->CheckOutFile(Filename);
+		}
+		return USourceControlHelpers::CheckOutFile(Filename, /*bSilent*/ true);
+	}
 }
 
 namespace StoryFlowSourceControl
@@ -24,15 +53,29 @@ bool EnsureWritable(const FString& Filename, FString& OutError)
 	{
 		return GTestOverrides->EnsureWritable(Filename, OutError);
 	}
-	if (!USourceControlHelpers::IsEnabled())
+	if (!IsStandInProvider() && !USourceControlHelpers::IsEnabled())
 	{
 		return true;
 	}
 	if (!FPaths::FileExists(Filename))
 	{
-		return true; // brand-new file: nothing to check out
+		// Missing but open for delete: this sync removed a redirector where it now writes an asset (deleting one
+		// under revision control opens its file for delete, and p4 delete takes the local copy). Written as a new
+		// file it would stay marked for delete, and submitting would delete the asset for everyone. So revert the
+		// delete, which puts the depot's copy back, and check that out below, as the editor's own save does
+		// (FEditorFileUtils::CheckoutPackages).
+		const FSourceControlState Missing = QueryFileState(Filename);
+		if (!Missing.bIsValid || !Missing.bIsDeleted)
+		{
+			return true; // brand-new file: nothing to check out
+		}
+		if (!RevertFile(Filename))
+		{
+			OutError = TEXT("it is marked for delete and the delete could not be reverted");
+			return false;
+		}
 	}
-	FSourceControlState State = USourceControlHelpers::QueryFileState(Filename, /*bSilent*/ true);
+	FSourceControlState State = QueryFileState(Filename);
 	if (!State.bIsValid)
 	{
 		// State unreadable (provider unreachable, query failed). Attempting the
@@ -59,7 +102,7 @@ bool EnsureWritable(const FString& Filename, FString& OutError)
 	// checkout, and this payload is regenerated wholesale from the exported
 	// JSON, so a stale local revision is resolved at submit time (where the user
 	// can see both sides) rather than by refusing the sync here.
-	if (!USourceControlHelpers::CheckOutFile(Filename, /*bSilent*/ true))
+	if (!CheckOutFile(Filename))
 	{
 		OutError = USourceControlHelpers::LastErrorMsg().ToString();
 		return false;

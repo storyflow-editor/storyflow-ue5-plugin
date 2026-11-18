@@ -62,14 +62,14 @@ namespace
 			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Cannot save '%s': package name cannot be mapped to a file path"), *Package->GetName());
 			return false;
 		}
-		const bool bFileExistedBeforeSave = FPaths::FileExists(PackageFileName);
-
 		FString SourceControlError;
 		if (!StoryFlowSourceControl::EnsureWritable(PackageFileName, SourceControlError))
 		{
 			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not save '%s': %s. Resolve it in revision control, then sync again."), *PackageFileName, *SourceControlError);
 			return false;
 		}
+		// Read after EnsureWritable: reverting a pending delete puts the file back, tracked already, not new.
+		const bool bFileExistedBeforeSave = FPaths::FileExists(PackageFileName);
 
 		FSavePackageArgs SaveArgs;
 		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
@@ -232,7 +232,7 @@ namespace
 		AssetRegistry.GetReferencers(RedirectorData.PackageName, Referencers);
 		if (Referencers.Num() > 0)
 		{
-			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path, still referenced by %s. Fix up the redirectors in that folder, then sync again."),
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path, still referenced by %s. Run Update Redirector References (Fix Up Redirectors on UE 5.3) on that folder, then sync again."),
 				*PackageName, *FString::JoinBy(Referencers, TEXT(", "), [](const FName& Name) { return Name.ToString(); }));
 			return false;
 		}
@@ -257,7 +257,7 @@ namespace
 		AssetRegistry.GetAssetsByPackageName(RedirectorData.PackageName, Left);
 		if (Left.Num() > 0 || FPackageName::DoesPackageExist(PackageName))
 		{
-			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and could not be removed. Fix up the redirectors in that folder, then sync again."), *PackageName);
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and could not be removed. Run Update Redirector References (Fix Up Redirectors on UE 5.3) on that folder, then sync again."), *PackageName);
 			return false;
 		}
 		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Removed the unreferenced redirector at %s to import there"), *PackageName);
