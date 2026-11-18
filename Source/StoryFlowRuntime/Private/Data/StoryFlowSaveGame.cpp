@@ -2,6 +2,7 @@
 
 #include "Data/StoryFlowSaveGame.h"
 #include "Data/StoryFlowDataAssetStore.h"
+#include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowTypes.h"
 #include "StoryFlowRuntime.h"
 #include "Dom/JsonObject.h"
@@ -738,13 +739,34 @@ FString SerializeSaveData(
 	return OutputString;
 }
 
+namespace
+{
+/**
+ * The key a character saved under Key loads at: the key it has now when it moved or was renamed in StoryFlow Editor
+ * since (Project's CharacterAliases), else Key. A key a character of the project has stays, as does one whose new key
+ * the save holds itself, so a real character always wins.
+ */
+FString LoadedCharacterKey(const FString& Key, const FJsonObject& SavedCharacters, const UStoryFlowProjectAsset* Project)
+{
+	const FString* MovedKey = Project && !Project->Characters.Contains(Key) ? Project->CharacterAliases.Find(Key) : nullptr;
+	if (!MovedKey || !Project->Characters.Contains(*MovedKey) || SavedCharacters.HasField(*MovedKey))
+	{
+		return Key;
+	}
+
+	UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Save load put character '%s' at '%s', where it moved in StoryFlow Editor"), *Key, **MovedKey);
+	return *MovedKey;
+}
+}
+
 bool DeserializeSaveData(
 	const FString& JsonString,
 	TMap<FString, FStoryFlowVariable>& OutGlobalVariables,
 	TMap<FString, FStoryFlowCharacterDef>& OutRuntimeCharacters,
 	TSet<FString>& OutUsedOnceOnlyOptions,
 	const StoryFlowDataAssets::FSeed& DataAssetSeed,
-	StoryFlowDataAssets::FOverlay& OutDataAssetOverlay)
+	StoryFlowDataAssets::FOverlay& OutDataAssetOverlay,
+	const UStoryFlowProjectAsset* Project)
 {
 	TSharedPtr<FJsonObject> Root;
 	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonString);
@@ -783,7 +805,7 @@ bool DeserializeSaveData(
 			const TSharedPtr<FJsonObject>* CharObj;
 			if (CharPair.Value->TryGetObject(CharObj))
 			{
-				OutRuntimeCharacters.Add(FString(*CharPair.Key), CharacterDefFromJson(*CharObj));
+				OutRuntimeCharacters.Add(LoadedCharacterKey(FString(*CharPair.Key), **CharsObj, Project), CharacterDefFromJson(*CharObj));
 			}
 		}
 	}

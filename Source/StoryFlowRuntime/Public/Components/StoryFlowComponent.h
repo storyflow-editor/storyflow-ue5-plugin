@@ -1052,8 +1052,11 @@ protected:
 	 */
 	FStoryFlowVariable* FindMapVariableForAccess(const FString& VariableName, bool bGlobal);
 
-	/** Find a character def, falling back to subsystem when outside dialogue */
+	/** Find a character def, falling back to subsystem when outside dialogue. A key the character had before it moved in StoryFlow Editor finds it too. */
 	FStoryFlowCharacterDef* FindCharacter(const FString& CharacterPath);
+
+	/** FindCharacter's lookup among the loaded characters, which follows no old key */
+	FStoryFlowCharacterDef* FindLoadedCharacter(const FString& CharacterPath);
 
 	/** Find a character def from an asset reference */
 	FStoryFlowCharacterDef* FindCharacterFromAsset(UStoryFlowCharacterAsset* CharacterAsset);

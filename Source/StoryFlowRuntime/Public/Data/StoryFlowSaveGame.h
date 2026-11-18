@@ -8,6 +8,8 @@
 #include "Data/StoryFlowTypes.h"
 #include "StoryFlowSaveGame.generated.h"
 
+class UStoryFlowProjectAsset;
+
 /**
  * Save game object for StoryFlow state persistence.
  *
@@ -68,6 +70,11 @@ namespace StoryFlowSaveHelpers
 	 * existed — correctly restores seed state. The saved table carries bare values, so the
 	 * SEED's declarations are the type authority on the way back in, the same two-pass posture
 	 * the importer takes with overrides.
+	 *
+	 * Project, when given, loads a character saved under a key it had before it moved or was renamed in
+	 * StoryFlow Editor at the key it has now (the project's CharacterAliases). A saved key a character
+	 * of the project has loads where it is, as does an old key whose new key the save holds itself: a
+	 * real character always wins.
 	 */
 	STORYFLOWRUNTIME_API bool DeserializeSaveData(
 		const FString& JsonString,
@@ -75,5 +82,6 @@ namespace StoryFlowSaveHelpers
 		TMap<FString, FStoryFlowCharacterDef>& OutRuntimeCharacters,
 		TSet<FString>& OutUsedOnceOnlyOptions,
 		const StoryFlowDataAssets::FSeed& DataAssetSeed,
-		StoryFlowDataAssets::FOverlay& OutDataAssetOverlay);
+		StoryFlowDataAssets::FOverlay& OutDataAssetOverlay,
+		const UStoryFlowProjectAsset* Project = nullptr);
 }

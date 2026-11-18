@@ -205,7 +205,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	UStoryFlowScriptAsset* GetStartupScriptAsset() const;
 
-	/** Get a script by path */
+	/**
+	 * Get a script by path. When no script has the path, one a script had before it moved or was renamed in StoryFlow
+	 * Editor finds that script through ScriptAliases, with a warning once a session naming both paths.
+	 */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	UStoryFlowScriptAsset* GetScriptByPath(const FString& ScriptPath) const;
 
@@ -217,9 +220,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	bool HasGlobalVariable(const FString& VariableName) const;
 
-	/** Get a character asset by path */
+	/**
+	 * Get a character asset by path. When no character has the key, one a character had before it moved or was renamed in
+	 * StoryFlow Editor finds that character, as GetScriptByPath finds a moved script.
+	 */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	UStoryFlowCharacterAsset* GetCharacterAsset(const FString& CharacterPath) const;
+
+	/**
+	 * The key a character has now, for CharacterKey, a key it had before it moved or was renamed in StoryFlow Editor
+	 * (CharacterAliases), with a warning once a session naming both. Empty when no character of this project moved from
+	 * CharacterKey or one has CharacterKey itself, since a real character always wins.
+	 */
+	FString ResolveCharacterAlias(const FString& CharacterKey) const;
+
+	/** Start a session: an old path or key warns again the first time it finds the item that moved. SetProject calls it. */
+	void ResetAliasWarnings();
 
 	/** Get a global string */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
@@ -253,4 +269,11 @@ public:
 
 	/** Pack array variables before saving */
 	virtual void PreSave(FObjectPreSaveContext SaveContext) override;
+
+private:
+	/** The old script paths and character keys that have warned this session. */
+	mutable TSet<FString> WarnedAliases;
+
+	/** Warn that OldPath, the path or key of a moved script or character, was used, unless it has warned this session. */
+	void WarnAliasOnce(const TCHAR* Kind, const TCHAR* Noun, const FString& OldPath, const FString& NewPath) const;
 };

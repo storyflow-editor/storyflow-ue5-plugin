@@ -610,6 +610,20 @@ FStoryFlowVariable* UStoryFlowComponent::FindVariableByName(const FString& Varia
 
 FStoryFlowCharacterDef* UStoryFlowComponent::FindCharacter(const FString& CharacterPath)
 {
+	if (FStoryFlowCharacterDef* CharDef = FindLoadedCharacter(CharacterPath))
+	{
+		return CharDef;
+	}
+
+	// A key a character had before it moved or was renamed in StoryFlow Editor finds it at its key now, when no
+	// character has that key itself. The project warns once a session, naming both.
+	const UStoryFlowProjectAsset* Project = ExecutionContext.bIsExecuting ? ExecutionContext.Project.Get() : GetProject();
+	const FString MovedKey = Project ? Project->ResolveCharacterAlias(NormalizeCharacterPath(CharacterPath)) : FString();
+	return MovedKey.IsEmpty() ? nullptr : FindLoadedCharacter(MovedKey);
+}
+
+FStoryFlowCharacterDef* UStoryFlowComponent::FindLoadedCharacter(const FString& CharacterPath)
+{
 	if (CharacterPath.IsEmpty())
 	{
 		return nullptr;

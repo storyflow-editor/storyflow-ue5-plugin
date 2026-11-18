@@ -50,6 +50,9 @@ void UStoryFlowSubsystem::SetProject(UStoryFlowProjectAsset* NewProject)
 
 	if (ProjectAsset)
 	{
+		// A session starts here, so an old path or key of a moved script or character warns again the first time it is used
+		ProjectAsset->ResetAliasWarnings();
+
 		// THE LANGUAGE FIRST, because everything seeded below resolves its strings in it.
 		// The player's choice SURVIVES a re-set of a project that still carries it (the HTML
 		// runtime's first-wins posture: re-installing content mid-game must not undo a choice);
@@ -519,8 +522,9 @@ bool UStoryFlowSubsystem::LoadFromSlot(const FString& SlotName, int32 UserIndex)
 	// The overlay is REPLACED in place, never merged (contract §7): DeserializeSaveData clears it
 	// before applying the saved table, so a save from before this key existed — or one whose key
 	// is malformed — restores seed state rather than leaving this session's writes layered over
-	// freshly loaded state. The seed goes in as the type authority for the saved bare values.
-	if (!StoryFlowSaveHelpers::DeserializeSaveData(SaveGameInstance->SaveDataJson, GlobalVariables, RuntimeCharacters, UsedOnceOnlyOptions, DataAssetSeed, DataAssetOverlay))
+	// freshly loaded state. The seed goes in as the type authority for the saved bare values, and the
+	// project so a character saved under the key it had before it moved loads at its key now.
+	if (!StoryFlowSaveHelpers::DeserializeSaveData(SaveGameInstance->SaveDataJson, GlobalVariables, RuntimeCharacters, UsedOnceOnlyOptions, DataAssetSeed, DataAssetOverlay, ProjectAsset.Get()))
 	{
 		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Failed to parse save data from slot '%s'"), *SlotName);
 		return false;
