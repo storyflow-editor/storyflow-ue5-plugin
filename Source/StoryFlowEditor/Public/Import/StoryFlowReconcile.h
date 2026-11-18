@@ -1,0 +1,76 @@
+// Copyright 2026 StoryFlow. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Data/StoryFlowProjectAsset.h"
+
+/**
+ * What one sync did with the assets earlier syncs made. Each line is a sentence for the Output Log, naming the asset by
+ * its package: what it moved, removed, kept (with why and what still uses it), released and aliased. A sync that
+ * reconciled nothing says why in NotReconciledReason.
+ */
+struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
+{
+	TArray<FString> Moved;
+	TArray<FString> Removed;
+	TArray<FString> Kept;
+	TArray<FString> Released;
+	TArray<FString> Aliased;
+
+	/** Empty when the sync reconciled, else a sentence naming the gate that stopped it. */
+	FString NotReconciledReason;
+
+	/** Assets earlier syncs left behind that the record does not list. */
+	int32 Leftovers = 0;
+
+	/** One short line for the sync notification. */
+	FString Summary() const;
+};
+
+/**
+ * One project import run as a Live Sync that follows moves and deletes. ImportProjectFromJson drives it: BeforeImport
+ * before the import changes anything, AfterImport once the import has saved what it made.
+ *
+ * BeforeImport reads the build and checks the gates that need no import: not in Play In Editor, a build that lists its
+ * contents with valid ids and paths inside it, not older than the last one reconciled, every listed script read and
+ * parsed. Then it plans (StoryFlowPlanReconcile), moves aside each vacated character, Data Asset and media asset, and
+ * moves the moved ones with IAssetTools::RenameAssets, so their references follow. Scripts are never renamed: the import
+ * makes a moved script at its new path, its old asset goes with the removals, and an alias keeps its old path working.
+ *
+ * AfterImport removes, one asset at a time, what the plan removes, once the import made and saved every listed script and
+ * every item of that kind, and only what nothing uses. Every error the import logs leaves that mark: an item it could not
+ * make is missing, and one it could not save has lost its ImportedSourceHash. It prunes the folders that emptied, writes
+ * the record and the aliases, and logs the report. An asset it keeps goes back in the record pending, and the report
+ * says why.
+ *
+ * No dialog ever opens: anything the editor would ask about first is left as it is and listed as kept. Nothing is ever
+ * done during Play In Editor, to SF_Project or to anything under the output folder's Lipsync folder.
+ */
+class FStoryFlowReconcile
+{
+public:
+	FStoryFlowReconcile(UStoryFlowProjectAsset& Project, const FString& BuildDirectory, const FString& ContentPath);
+	~FStoryFlowReconcile();
+
+	FStoryFlowReconcile(const FStoryFlowReconcile&) = delete;
+	FStoryFlowReconcile& operator=(const FStoryFlowReconcile&) = delete;
+
+	/** Before the import: read the build, check the gates, plan, then vacate and move. */
+	void BeforeImport();
+
+	/**
+	 * After the import: remove, prune, write the record and log the report. True when the record changed: the caller saves
+	 * SF_Project then, since the record is outside the hash that lets an unchanged import skip its save.
+	 */
+	bool AfterImport();
+
+	const FStoryFlowReconcileReport& GetReport() const;
+
+private:
+	struct FImpl;
+	TUniquePtr<FImpl> Impl;
+};
+
+/** Tests only: the next sync of a build from an older StoryFlow Editor logs its once-a-session note again. */
+void StoryFlowResetOlderEditorNote();

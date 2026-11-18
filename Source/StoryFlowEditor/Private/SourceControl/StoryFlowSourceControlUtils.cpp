@@ -3,6 +3,7 @@
 #include "SourceControl/StoryFlowSourceControlUtils.h"
 #include "StoryFlowRuntime.h"
 #include "SourceControlHelpers.h"
+#include "HAL/FileManager.h"
 #include "Misc/Paths.h"
 
 namespace
@@ -36,6 +37,59 @@ namespace
 			return GTestOverrides->CheckOutFile && GTestOverrides->CheckOutFile(Filename);
 		}
 		return USourceControlHelpers::CheckOutFile(Filename, /*bSilent*/ true);
+	}
+
+	bool IsRevisionControlOn()
+	{
+		return IsStandInProvider() || USourceControlHelpers::IsEnabled();
+	}
+
+	/** With revision control off: false, with the reason, for a file on disk that is read-only. */
+	bool IsWritableOrAbsent(const FString& Filename, bool bAssetsOwnFile, FString& OutReason)
+	{
+		if (!FPaths::FileExists(Filename) || !IFileManager::Get().IsReadOnly(*Filename))
+		{
+			return true;
+		}
+		OutReason = bAssetsOwnFile ? FString(TEXT("its file is read-only")) : FString::Printf(TEXT("%s, a file that uses it, is read-only"), *Filename);
+		return false;
+	}
+
+	/**
+	 * With revision control on: false, with the reason, for a file the provider has that a teammate has checked out or
+	 * that is not at the latest revision, the states in which the editor's own move or delete stops or leaves it behind.
+	 * The file's state is given back for the caller.
+	 */
+	bool IsFreeInRevisionControl(const FString& Filename, bool bAssetsOwnFile, FSourceControlState& OutState, FString& OutReason)
+	{
+		if (!FPaths::FileExists(Filename))
+		{
+			OutState = FSourceControlState();
+			return true;
+		}
+		if (!IsStandInProvider() && !USourceControlHelpers::IsAvailable())
+		{
+			OutReason = TEXT("revision control is not available");
+			return false;
+		}
+		OutState = QueryFileState(Filename);
+		const FString Which = bAssetsOwnFile ? FString(TEXT("its file")) : FString::Printf(TEXT("%s, a file that uses it,"), *Filename);
+		if (!OutState.bIsValid)
+		{
+			OutReason = FString::Printf(TEXT("revision control could not tell the state of %s"), *Which);
+			return false;
+		}
+		if (OutState.bIsSourceControlled && OutState.bIsCheckedOutOther)
+		{
+			OutReason = FString::Printf(TEXT("%s is checked out by %s"), *Which, *OutState.CheckedOutOther);
+			return false;
+		}
+		if (OutState.bIsSourceControlled && !OutState.bIsAdded && !OutState.bIsCurrent)
+		{
+			OutReason = FString::Printf(TEXT("%s is not at the latest revision"), *Which);
+			return false;
+		}
+		return true;
 	}
 }
 
@@ -152,6 +206,68 @@ bool MarkForAdd(const FString& InFilename, FString& OutError)
 		return false;
 	}
 	return true;
+}
+
+bool CanMove(const FString& InFilename, const TArray<FString>& ReferencerFilenames, FString& OutReason)
+{
+	// Full paths for the provider, as in EnsureWritable
+	const FString Filename = FPaths::ConvertRelativePathToFull(InFilename);
+	if (GTestOverrides.IsSet() && GTestOverrides->CanMove)
+	{
+		return GTestOverrides->CanMove(Filename, OutReason);
+	}
+	if (!IsRevisionControlOn())
+	{
+		// The move checks out, here makes writable, the asset and every file it saves that refers to it, and stops
+		// at a read-only one (FAssetRenameManager::AutoCheckOut).
+		if (!IsWritableOrAbsent(Filename, /*bAssetsOwnFile*/ true, OutReason))
+		{
+			return false;
+		}
+		for (const FString& Referencer : ReferencerFilenames)
+		{
+			if (!IsWritableOrAbsent(FPaths::ConvertRelativePathToFull(Referencer), /*bAssetsOwnFile*/ false, OutReason))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	FSourceControlState State;
+	if (!IsFreeInRevisionControl(Filename, /*bAssetsOwnFile*/ true, State, OutReason))
+	{
+		return false;
+	}
+	// A submitted asset moves leaving a redirector, and no file that refers to it is touched. A new one (added or not in
+	// revision control) has those files rewritten and checked out, which stops at one checked out elsewhere.
+	if (State.bIsSourceControlled && !State.bIsAdded)
+	{
+		return true;
+	}
+	for (const FString& Referencer : ReferencerFilenames)
+	{
+		if (!IsFreeInRevisionControl(FPaths::ConvertRelativePathToFull(Referencer), /*bAssetsOwnFile*/ false, State, OutReason))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CanDelete(const FString& InFilename, FString& OutReason)
+{
+	const FString Filename = FPaths::ConvertRelativePathToFull(InFilename);
+	if (GTestOverrides.IsSet() && GTestOverrides->CanDelete)
+	{
+		return GTestOverrides->CanDelete(Filename, OutReason);
+	}
+	if (!IsRevisionControlOn())
+	{
+		// The delete would ask whether to make a read-only file writable (ObjectTools::DeleteObjectsUnchecked)
+		return IsWritableOrAbsent(Filename, /*bAssetsOwnFile*/ true, OutReason);
+	}
+	FSourceControlState State;
+	return IsFreeInRevisionControl(Filename, /*bAssetsOwnFile*/ true, State, OutReason);
 }
 
 }

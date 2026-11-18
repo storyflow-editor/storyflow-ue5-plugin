@@ -34,6 +34,7 @@
 #include "ISourceControlModule.h"
 #include "HAL/FileManager.h"
 #include "Import/StoryFlowMp3Decoder.h"
+#include "Import/StoryFlowReconcile.h"
 #include "SourceControl/StoryFlowSourceControlUtils.h"
 
 namespace
@@ -301,6 +302,12 @@ namespace
 
 UStoryFlowProjectAsset* UStoryFlowImporter::ImportProject(const FString& BuildDirectory, const FString& ContentPath)
 {
+	FStoryFlowReconcileReport Report;
+	return ImportProject(BuildDirectory, ContentPath, Report);
+}
+
+UStoryFlowProjectAsset* UStoryFlowImporter::ImportProject(const FString& BuildDirectory, const FString& ContentPath, FStoryFlowReconcileReport& OutReport)
+{
 	// Load project.json
 	FString ProjectJsonPath = FPaths::Combine(BuildDirectory, TEXT("project.json"));
 	TSharedPtr<FJsonObject> ProjectJson = LoadJsonFile(ProjectJsonPath);
@@ -310,7 +317,7 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProject(const FString& BuildDi
 		return nullptr;
 	}
 
-	return ImportProjectFromJson(ProjectJson, BuildDirectory, ContentPath);
+	return ImportProjectFromJson(ProjectJson, BuildDirectory, ContentPath, &OutReport);
 }
 
 UStoryFlowScriptAsset* UStoryFlowImporter::ImportScript(const FString& JsonPath, const FString& ContentPath)
@@ -818,7 +825,7 @@ void UStoryFlowImporter::ImportLocalization(const FString& BuildDirectory, UStor
 		*ProjectAsset->SourceLanguage, ProjectAsset->Languages.Num(), ProjectAsset->LanguageStrings.Num());
 }
 
-UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedPtr<FJsonObject>& JsonObject, const FString& BuildDirectory, const FString& ContentPath)
+UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedPtr<FJsonObject>& JsonObject, const FString& BuildDirectory, const FString& ContentPath, FStoryFlowReconcileReport* OutReport)
 {
 	// Create or reuse project asset
 	UStoryFlowProjectAsset* ProjectAsset = CreateProjectAsset(ContentPath, TEXT("SF_Project"));
@@ -826,6 +833,11 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 	{
 		return nullptr;
 	}
+
+	// Plan from the ownership record before the clears below rebuild the maps, then move and vacate before the import
+	// creates anything: a move fails onto a path the import has already taken.
+	FStoryFlowReconcile Reconcile(*ProjectAsset, BuildDirectory, ContentPath);
+	Reconcile.BeforeImport();
 
 	// Inputs that shape the project asset itself, plus (appended after the
 	// scripts loop) the membership of the maps it actually ends up holding;
@@ -1142,6 +1154,17 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 	{
 		ProjectAsset->ImportedSourceHash = ProjectSourceHash;
 		SaveAssetRecordingHash(ProjectAsset->GetOutermost(), ProjectAsset, ProjectAsset->ImportedSourceHash);
+	}
+
+	// Removals come once the project above no longer names the old assets. The record they leave is outside the hash
+	// that skipped the save above, so a sync that changed only the record saves it here.
+	if (Reconcile.AfterImport())
+	{
+		SavePackageSafe(ProjectAsset->GetOutermost(), ProjectAsset);
+	}
+	if (OutReport)
+	{
+		*OutReport = Reconcile.GetReport();
 	}
 
 	UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Successfully imported project with %d scripts"), ProjectAsset->Scripts.Num());
@@ -2486,6 +2509,41 @@ USoundWave* UStoryFlowImporter::ImportAudioAsset(const FString& SourcePath, cons
 
 	UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Failed to import audio: %s"), *SourcePath);
 	return nullptr;
+}
+
+FString UStoryFlowImporter::ItemPackageName(EStoryFlowOwnedKind Kind, const FString& SourcePath, const FString& ContentPath)
+{
+	switch (Kind)
+	{
+	case EStoryFlowOwnedKind::Script:
+	{
+		// As ImportScriptFromJson names it under ContentPath/Data
+		const FString AssetName = SanitizePackageNameSegment(FPaths::GetBaseFilename(SourcePath));
+		const FString SubDir = SanitizePackageRelativePath(FPaths::GetPath(SourcePath));
+		const FString DataPath = FPaths::Combine(ContentPath, TEXT("Data"));
+		return FPaths::Combine(SubDir.IsEmpty() ? DataPath : FPaths::Combine(DataPath, SubDir), AssetName);
+	}
+	case EStoryFlowOwnedKind::Character:
+		return FPaths::Combine(ContentPath, TEXT("Characters"), NormalizeAssetPath(SourcePath));
+	case EStoryFlowOwnedKind::DataAsset:
+		return FPaths::Combine(ContentPath, TEXT("DataAssets"), NormalizeAssetPath(SourcePath));
+	case EStoryFlowOwnedKind::Media:
+		break;
+	}
+
+	// ImportMediaAssets picks the folder by the asset's type, told here by the file's extension: only the formats
+	// ImportImageAsset and ImportAudioAsset take become an asset at all.
+	const FString Extension = FPaths::GetExtension(SourcePath).ToLower();
+	const TCHAR* TypeFolder = nullptr;
+	if (Extension == TEXT("png") || Extension == TEXT("jpg") || Extension == TEXT("jpeg") || Extension == TEXT("bmp") || Extension == TEXT("tga"))
+	{
+		TypeFolder = TEXT("Textures");
+	}
+	else if (Extension == TEXT("wav") || Extension == TEXT("mp3"))
+	{
+		TypeFolder = TEXT("Audio");
+	}
+	return TypeFolder ? FPaths::Combine(ContentPath, TypeFolder, NormalizeAssetPath(SourcePath)) : FString();
 }
 
 FString UStoryFlowImporter::NormalizeAssetPath(const FString& Path)

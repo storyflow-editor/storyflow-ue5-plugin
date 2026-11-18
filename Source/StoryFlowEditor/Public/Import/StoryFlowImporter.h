@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/NoExportTypes.h"
+#include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowTypes.h"
 #include "StoryFlowImporter.generated.h"
 
@@ -13,6 +14,7 @@ class UStoryFlowCharacterAsset;
 class UStoryFlowDataAssetAsset;
 class FJsonObject;
 class FJsonValue;
+struct FStoryFlowReconcileReport;
 
 /**
  * JSON importer for StoryFlow project and script files
@@ -33,6 +35,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Import")
 	static UStoryFlowProjectAsset* ImportProject(const FString& BuildDirectory, const FString& ContentPath);
 
+	/** ImportProject, also telling what the sync moved, removed and kept in OutReport. */
+	static UStoryFlowProjectAsset* ImportProject(const FString& BuildDirectory, const FString& ContentPath, FStoryFlowReconcileReport& OutReport);
+
 	/**
 	 * Import a single StoryFlow script from JSON
 	 *
@@ -49,9 +54,17 @@ public:
 	 * @param JsonObject The parsed JSON object
 	 * @param BuildDirectory Base directory for resolving script paths
 	 * @param ContentPath Unreal content path where assets will be created
+	 * @param OutReport When given, what the sync moved, removed and kept, or why it reconciled nothing
 	 * @return The imported project asset, or nullptr on failure
 	 */
-	static UStoryFlowProjectAsset* ImportProjectFromJson(const TSharedPtr<FJsonObject>& JsonObject, const FString& BuildDirectory, const FString& ContentPath);
+	static UStoryFlowProjectAsset* ImportProjectFromJson(const TSharedPtr<FJsonObject>& JsonObject, const FString& BuildDirectory, const FString& ContentPath, FStoryFlowReconcileReport* OutReport = nullptr);
+
+	/**
+	 * The package a project import under ContentPath makes an item into, the item named as the ownership record names it:
+	 * a script by its contents path without .json, a character by its record key, a Data Asset by its id, a media file by
+	 * its contents.media path. Empty for a media file of a format the import makes no asset of.
+	 */
+	static FString ItemPackageName(EStoryFlowOwnedKind Kind, const FString& SourcePath, const FString& ContentPath);
 
 	/**
 	 * Import a StoryFlow script from JSON data

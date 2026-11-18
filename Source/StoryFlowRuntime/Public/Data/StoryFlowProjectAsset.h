@@ -42,9 +42,13 @@ struct STORYFLOWRUNTIME_API FStoryFlowOwnedEntry
 	UPROPERTY()
 	FString SourcePath;
 
-	/** The asset the sync made for it. */
+	/**
+	 * The asset the sync made for it, as an object path. A plain string on purpose: a soft object path would make
+	 * SF_Project an on-disk referencer of every asset the record lists, and the editor refuses to delete a referenced
+	 * asset, so no removal could ever go through.
+	 */
 	UPROPERTY()
-	FSoftObjectPath Object;
+	FString Object;
 
 	/** Media only: the content hash of the file, which recognizes a renamed one. */
 	UPROPERTY()
@@ -190,6 +194,10 @@ public:
 	/** The ownership record: every asset this project's syncs made, by StoryFlow Editor identity. */
 	UPROPERTY()
 	TArray<FStoryFlowOwnedEntry> OwnedEntries;
+
+	/** The shape the ownership record was written in: 1 from the first reconciling sync, 0 before it. */
+	UPROPERTY()
+	int32 RecordVersion = 0;
 #endif
 
 public:

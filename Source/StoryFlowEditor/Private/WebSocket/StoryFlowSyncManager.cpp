@@ -5,9 +5,13 @@
 #include "StoryFlowRuntime.h"
 #include "WebSocket/StoryFlowWebSocketClient.h"
 #include "Import/StoryFlowImporter.h"
+#include "Import/StoryFlowReconcile.h"
 #include "Data/StoryFlowProjectAsset.h"
 #include "Async/Async.h"
 #include "Editor.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Notifications/NotificationManager.h"
+#include "Widgets/Notifications/SNotificationList.h"
 
 FStoryFlowSyncManager::FStoryFlowSyncManager()
 {
@@ -116,14 +120,22 @@ void FStoryFlowSyncManager::HandleProjectUpdated(const TSharedPtr<FJsonObject>& 
 
 		Self->bImporting = true;
 
-		UStoryFlowProjectAsset* ImportedAsset = UStoryFlowImporter::ImportProject(CapturedBuildDir, CapturedContentPath);
+		FStoryFlowReconcileReport Report;
+		UStoryFlowProjectAsset* ImportedAsset = UStoryFlowImporter::ImportProject(CapturedBuildDir, CapturedContentPath, Report);
 		Self->ProjectAsset.Reset(ImportedAsset);
 
 		Self->bImporting = false;
 
 		if (ImportedAsset)
 		{
-			UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Project synced successfully"));
+			UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Project synced successfully. %s"), *Report.Summary());
+			if (FSlateApplication::IsInitialized())
+			{
+				FNotificationInfo Info(FText::FromString(TEXT("StoryFlow Editor project synced")));
+				Info.SubText = FText::FromString(Report.Summary());
+				Info.ExpireDuration = 5.0f;
+				FSlateNotificationManager::Get().AddNotification(Info);
+			}
 			Self->OnSyncComplete.Broadcast(ImportedAsset);
 		}
 		else
