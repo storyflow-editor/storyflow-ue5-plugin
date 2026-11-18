@@ -316,6 +316,9 @@ struct FStoryFlowReconcile::FImpl
 		TArray<FString> ReferencerFiles;
 	};
 
+	/** The assets refused moves left at a path the build gives to another item, each with its candidate: vacated last. */
+	TArray<FRename> LeftBehind;
+
 	/** Where each moved item's asset went, by EntryKey: the record's object for it when the import then makes none. */
 	TMap<FString, FString> MovedObjects;
 
@@ -666,11 +669,19 @@ struct FStoryFlowReconcile::FImpl
 		return InMemory && InMemory->FindAssetInPackage() ? EOccupant::Taken : EOccupant::Free;
 	}
 
-	/** A move that can't happen: the import makes the item a new asset at its path, and the old one goes as a removal would. */
+	/**
+	 * A move that can't happen: the import makes the item a new asset at its path, and the old one goes as a removal would.
+	 * Left at a path the build gives to another item, the old one is vacated first, once every move is done.
+	 */
 	void RefuseMove(const FRename& Move, const FString& Reason)
 	{
 		const int32 Index = AddCandidate(Move.Entry, Move.From, FString::Printf(TEXT("its item is now at %s"), *Move.ItemPath));
 		Candidates[Index].MoveRefusal = Reason;
+		if (BuildPackages.Contains(Move.From.PackageName))
+		{
+			FRename& Left = LeftBehind.Add_GetRef(Move);
+			Left.CandidateIndex = Index;
+		}
 	}
 
 	/**
@@ -700,16 +711,44 @@ struct FStoryFlowReconcile::FImpl
 
 		FStoryFlowOwnedEntry& Kept = KeptEntries.Add_GetRef(Candidate.Entry);
 		Kept.bPending = true;
-		Report.Kept.Add(FString::Printf(TEXT("Kept %s: %s, but the sync could not move it aside because %s, so that item was not imported.%s"),
-			*PackageName, *Candidate.Why, *Reason, *InUse));
+		FString CouldNot = FString::Printf(TEXT("the sync could not move it aside because %s"), *Reason);
+		if (!Candidate.MoveRefusal.IsEmpty())
+		{
+			CouldNot = Candidate.MoveRefusal.Equals(Reason)
+				? FString::Printf(TEXT("the sync could not move it there or aside because %s"), *Reason)
+				: FString::Printf(TEXT("the sync could not move it there because %s, nor aside because %s"), *Candidate.MoveRefusal, *Reason);
+		}
+		Report.Kept.Add(FString::Printf(TEXT("Kept %s: %s, but %s, so the item now at its path was not imported.%s"),
+			*PackageName, *Candidate.Why, *CouldNot, *InUse));
 	}
 
 	/**
-	 * Before the import: move aside each vacated asset still at the path it frees (one that can't be moved stays there,
-	 * and the import is refused at that path), then move the moved characters, Data Assets and media assets, a move
-	 * waiting while its destination holds an asset that moves away first. Scripts are never renamed: a vacated script's
-	 * asset is taken over by the script now at its path, and a moved script's old asset goes with the removals once the
-	 * import has made its new one.
+	 * Vacate a path the build gives to another item: move the asset there aside, beside it, where it goes with the
+	 * removals once the import has made that item. One that can't be moved stays, and the import is refused at its path.
+	 */
+	void MoveAside(const FRename& Aside, const TMap<FName, FString>& CodeUses)
+	{
+		FString Reason;
+		const FString PackageName = Aside.From.PackageName.ToString();
+		const FString AsidePackage = FreePackageBeside(PackageName, TEXT("_Replaced"));
+		if (CheckedRenameTo(Aside.From, AsidePackage, CodeUses, Reason))
+		{
+			Candidates[Aside.CandidateIndex].Entry.Object = StoryFlowReconcilePrivate::ObjectPathOf(AsidePackage);
+		}
+		else
+		{
+			// Its candidate drops out after the import, as one a current source maps to: it is kept here instead
+			RefuseImportOver(Candidates[Aside.CandidateIndex], PackageName, Reason);
+		}
+	}
+
+	/**
+	 * Before the import: move aside each vacated asset still at the path it frees, then move the moved characters, Data
+	 * Assets and media assets, a move waiting while its destination holds an asset that moves away first, and last move
+	 * aside what a refused move left at a path the build gives to another item. One that can't be moved aside stays, and
+	 * the import is refused at its path: no item is imported into another item's asset. Scripts are never renamed: a
+	 * vacated script's asset is taken over by the script now at its path, and a moved script's old asset goes with the
+	 * removals once the import has made its new one.
 	 */
 	void MoveBeforeImport()
 	{
@@ -783,21 +822,15 @@ struct FStoryFlowReconcile::FImpl
 		{
 			Renaming.Add(Rename.From.PackageName);
 		}
+		for (const FRename& Rename : LeftBehind)
+		{
+			Renaming.Add(Rename.From.PackageName);
+		}
 		const TMap<FName, FString> CodeUses = NativeDefaultsReferring(Renaming);
 
 		for (const FRename& Aside : Asides)
 		{
-			FString Reason;
-			const FString AsidePackage = FreePackageBeside(Aside.OriginalPackage, TEXT("_Replaced"));
-			if (CheckedRenameTo(Aside.From, AsidePackage, CodeUses, Reason))
-			{
-				Candidates[Aside.CandidateIndex].Entry.Object = StoryFlowReconcilePrivate::ObjectPathOf(AsidePackage);
-			}
-			else
-			{
-				// Its candidate drops out after the import, as one a current source maps to: it is kept here instead
-				RefuseImportOver(Candidates[Aside.CandidateIndex], Aside.OriginalPackage, Reason);
-			}
+			MoveAside(Aside, CodeUses);
 		}
 
 		TArray<FRename> Pending;
@@ -860,6 +893,11 @@ struct FStoryFlowReconcile::FImpl
 					Pending.RemoveAt(0);
 				}
 			}
+		}
+
+		for (const FRename& Left : LeftBehind)
+		{
+			MoveAside(Left, CodeUses);
 		}
 	}
 

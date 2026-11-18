@@ -60,6 +60,7 @@ namespace StoryFlowReconcileSyncTestHelpers
 	const TCHAR* const Hero = TEXT("da_hero0001");
 	const TCHAR* const Villain = TEXT("da_villain02");
 	const TCHAR* const NewVillain = TEXT("da_newvil003");
+	const TCHAR* const NewHero = TEXT("da_newhero04");
 
 	FString FixtureDir()
 	{
@@ -851,6 +852,177 @@ bool FStoryFlowReconcileSyncPathReusedUnmovableTest::RunTest(const FString& Para
 		Newcomer && Newcomer != OldVillain.Get() && Newcomer->GetOutermost()->GetName() == PathPackage);
 	TestNotNull(TEXT("and is recorded"), FindEntry(Project, NewVillain));
 	TestFalse(TEXT("the hero is removed now"), HasAnythingAt(Under(TEXT("Characters/characters_hero"))));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncRefusedMoveUnmovableTest,
+	"StoryFlow.Reconcile.Sync.RefusedMoveUnmovable",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncRefusedMoveUnmovableTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("scripts/side.json"), IdB)
+		.Character(Hero, TEXT("characters\\hero.sfc")).Character(Villain, TEXT("characters\\villain.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> OldHero = Project ? Project->Characters.FindRef(TEXT("characters\\hero.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports the hero"), OldHero.IsValid()))
+	{
+		return false;
+	}
+
+	// The hero moves, but its file is read-only, so its asset can't follow or be moved aside, and a new character is made
+	// at the hero's old path. The hero gets a new asset; the new character is not imported over the old one this sync,
+	// and no character is removed, the deleted villain included. A script deleted in the same sync still goes.
+	const FString OldPath = Under(TEXT("Characters/characters_hero"));
+	FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*PackageFile(OldPath), true);
+	AddExpectedError(FString::Printf(TEXT("Could not import to %s: .*read-only\\. Move or delete that asset by hand, then sync again\\."), *OldPath),
+		EAutomationExpectedErrorFlags::Contains, 1);
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA)
+		.Character(Hero, TEXT("characters\\heroes\\hero.sfc")).Character(NewHero, TEXT("characters\\hero.sfc")).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project) || !TestTrue(TEXT("the hero's old asset still exists"), OldHero.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the old asset stays at its path"), OldHero->GetOutermost()->GetName(), OldPath);
+	TestEqual(TEXT("still the hero, not written over"), OldHero->Name, FString(Hero));
+	TestTrue(TEXT("the new character is not imported"), Project->Characters.FindRef(TEXT("characters\\hero.sfc")) == nullptr);
+	TestEqual(TEXT("nor recorded"), CountEntries(Project, NewHero), 0);
+	UStoryFlowCharacterAsset* MovedHero = Project->Characters.FindRef(TEXT("characters\\heroes\\hero.sfc"));
+	TestTrue(TEXT("the hero has a new asset at its new path"), MovedHero && MovedHero != OldHero.Get()
+		&& MovedHero->GetOutermost()->GetName() == Under(TEXT("Characters/characters_heroes_hero")));
+	const FStoryFlowOwnedEntry* Pending = FindEntry(Project, Hero, /*bPending*/ true);
+	TestTrue(TEXT("the old asset is kept pending at its path"), Pending && Pending->Object == ObjectPathOf(OldPath));
+	const FString* KeptLine = Report.Kept.FindByPredicate([&OldPath](const FString& Line) { return Line.Contains(OldPath); });
+	TestTrue(TEXT("listed as kept, saying why"), KeptLine && KeptLine->Contains(TEXT("could not move it there or aside")) && KeptLine->Contains(TEXT("read-only")));
+	TestTrue(TEXT("no character is removed: the deleted villain stays"), HasAssetAt(Under(TEXT("Characters/characters_villain"))));
+	TestTrue(TEXT("kept because of the characters' error"), AnyLineContains(Report.Kept, TEXT("errors importing characters")));
+	TestFalse(TEXT("the deleted script is removed all the same"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
+	TestEqual(TEXT("one removal"), Report.Removed.Num(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncBlockedMoveAsideTest,
+	"StoryFlow.Reconcile.Sync.BlockedMoveAside",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncBlockedMoveAsideTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Character(Hero, TEXT("characters\\hero.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> OldHero = Project ? Project->Characters.FindRef(TEXT("characters\\hero.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports the hero"), OldHero.IsValid()))
+	{
+		return false;
+	}
+	UStoryFlowProjectAsset* User = SaveUserAssetHolding(OldHero.Get());
+	if (!TestNotNull(TEXT("an asset of the user's holds the hero"), User))
+	{
+		return false;
+	}
+
+	// A character asset of the user's own already sits where the hero's next path goes, and a new character is made at
+	// the hero's old path. The hero's old asset, which can be moved, is moved aside, and the new character gets an asset
+	// of its own, never the hero's.
+	const FString OldPath = Under(TEXT("Characters/characters_hero"));
+	const FString Destination = Under(TEXT("Characters/characters_heroes_hero"));
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> Occupant = NewObject<UStoryFlowCharacterAsset>(CreatePackage(*Destination), TEXT("characters_heroes_hero"), RF_Public | RF_Standalone);
+	FAssetRegistryModule::AssetCreated(Occupant.Get());
+	if (!TestTrue(TEXT("the user's asset is saved"), Save(Occupant.Get())))
+	{
+		return false;
+	}
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA)
+		.Character(Hero, TEXT("characters\\heroes\\hero.sfc")).Character(NewHero, TEXT("characters\\hero.sfc")).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project) || !TestTrue(TEXT("the hero's old asset still exists"), OldHero.IsValid()))
+	{
+		return false;
+	}
+	const FString AsidePackage = OldHero->GetOutermost()->GetName();
+	TestNotEqual(TEXT("the old asset left the path"), AsidePackage, OldPath);
+	TestTrue(TEXT("and stays in the Characters folder"), AsidePackage.StartsWith(Under(TEXT("Characters/"))));
+	TestEqual(TEXT("still the hero"), OldHero->Name, FString(Hero));
+	UStoryFlowCharacterAsset* Newcomer = Project->Characters.FindRef(TEXT("characters\\hero.sfc"));
+	TestTrue(TEXT("the new character has an asset of its own at the old path"),
+		Newcomer && Newcomer != OldHero.Get() && Newcomer->GetOutermost()->GetName() == OldPath && Newcomer->Name == NewHero);
+	TestTrue(TEXT("the hero is made at its path, in the asset there"), Project->Characters.FindRef(TEXT("characters\\heroes\\hero.sfc")) == Occupant.Get());
+	TestTrue(TEXT("the user's asset still holds the old one"), User->Characters.FindRef(TEXT("held")) == OldHero.Get());
+	const FStoryFlowOwnedEntry* Pending = FindEntry(Project, Hero, /*bPending*/ true);
+	TestTrue(TEXT("the old asset is kept pending where it went"), Pending && Pending->Object == ObjectPathOf(AsidePackage));
+	TestTrue(TEXT("listed as kept with what uses it"), AnyLineContains(Report.Kept, AsidePackage) && AnyLineContains(Report.Kept, User->GetOutermost()->GetName()));
+	TestNotNull(TEXT("the new character is recorded"), FindEntry(Project, NewHero));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncSwapOneSideRefusedTest,
+	"StoryFlow.Reconcile.Sync.SwapOneSideRefused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncSwapOneSideRefusedTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Character(Hero, TEXT("characters\\a.sfc")).Character(Villain, TEXT("characters\\b.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> HeroAsset = Project ? Project->Characters.FindRef(TEXT("characters\\a.sfc")) : nullptr;
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> VillainAsset = Project ? Project->Characters.FindRef(TEXT("characters\\b.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports both"), HeroAsset.IsValid() && VillainAsset.IsValid()))
+	{
+		return false;
+	}
+
+	// The two swap paths, but the hero's file is read-only: its asset stays at a, so the villain is not imported over it,
+	// while the villain's asset is moved aside and the hero gets a new one at b
+	const FString PathA = Under(TEXT("Characters/characters_a"));
+	const FString PathB = Under(TEXT("Characters/characters_b"));
+	FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*PackageFile(PathA), true);
+	AddExpectedError(FString::Printf(TEXT("Could not import to %s: .*read-only\\. Move or delete that asset by hand, then sync again\\."), *PathA),
+		EAutomationExpectedErrorFlags::Contains, 1);
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).Character(Hero, TEXT("characters\\b.sfc")).Character(Villain, TEXT("characters\\a.sfc")).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project)
+		|| !TestTrue(TEXT("both old assets still exist"), HeroAsset.IsValid() && VillainAsset.IsValid()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the hero's asset stays at a, not written over"), HeroAsset->GetOutermost()->GetName() == PathA && HeroAsset->Name == Hero);
+	TestTrue(TEXT("the villain's asset is moved aside, not written over"), VillainAsset->GetOutermost()->GetName() != PathB && VillainAsset->Name == Villain);
+	TestTrue(TEXT("the villain is not imported"), Project->Characters.FindRef(TEXT("characters\\a.sfc")) == nullptr);
+	UStoryFlowCharacterAsset* NewHeroAsset = Project->Characters.FindRef(TEXT("characters\\b.sfc"));
+	TestTrue(TEXT("the hero has a new asset at b"), NewHeroAsset && NewHeroAsset != HeroAsset.Get() && NewHeroAsset != VillainAsset.Get()
+		&& NewHeroAsset->GetOutermost()->GetName() == PathB);
+	TestNotNull(TEXT("the hero's old asset is pending"), FindEntry(Project, Hero, /*bPending*/ true));
+	TestNotNull(TEXT("and so is the villain's"), FindEntry(Project, Villain, /*bPending*/ true));
+	TestEqual(TEXT("nothing removed"), Report.Removed.Num(), 0);
 	return true;
 }
 
