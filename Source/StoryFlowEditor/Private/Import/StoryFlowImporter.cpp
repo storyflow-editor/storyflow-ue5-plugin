@@ -266,12 +266,24 @@ namespace
 	}
 
 	/**
+	 * While a project import runs, the paths it must not create at, each with the reason its error gives: an asset of
+	 * another item could not be moved aside from there (FStoryFlowReconcile::GetRefusedImportPaths).
+	 */
+	const TMap<FName, FString>* GRefusedImportPaths = nullptr;
+
+	/**
 	 * Whether this import may create or reuse a Class asset at PackagePath, read from the asset registry before
 	 * anything there is loaded. A redirector is removed (above) and an asset of another class is refused, never loaded
-	 * or written over: creating over either was an editor Fatal. False, with the reason logged, skips the item.
+	 * or written over: creating over either was an editor Fatal. A path the project import refuses, where another item's
+	 * asset stays, is refused too. False, with the reason logged, skips the item.
 	 */
 	bool ClearImportPath(const FString& PackagePath, const UClass* Class)
 	{
+		if (const FString* Refusal = GRefusedImportPaths ? GRefusedImportPaths->Find(FName(*PackagePath)) : nullptr)
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: %s"), *PackagePath, **Refusal);
+			return false;
+		}
 		// Nothing is removed during Play In Editor. Otherwise DoesAssetExist goes first because it waits until the
 		// registry has discovered every asset.
 		if ((GEditor && GEditor->PlayWorld) || !UEditorAssetLibrary::DoesAssetExist(PackagePath))
@@ -838,6 +850,8 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 	// creates anything: a move fails onto a path the import has already taken.
 	FStoryFlowReconcile Reconcile(*ProjectAsset, BuildDirectory, ContentPath);
 	Reconcile.BeforeImport();
+	// An asset that could not be moved aside never goes to the item now at its path: the import is refused there
+	TGuardValue<const TMap<FName, FString>*> RefusedImportPaths(GRefusedImportPaths, &Reconcile.GetRefusedImportPaths());
 
 	// Inputs that shape the project asset itself, plus (appended after the
 	// scripts loop) the membership of the maps it actually ends up holding;

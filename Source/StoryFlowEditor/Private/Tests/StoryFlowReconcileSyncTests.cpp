@@ -777,6 +777,83 @@ bool FStoryFlowReconcileSyncPathReusedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncPathReusedUnmovableTest,
+	"StoryFlow.Reconcile.Sync.PathReusedUnmovable",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncPathReusedUnmovableTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("scripts/side.json"), IdB)
+		.Character(Hero, TEXT("characters\\hero.sfc")).Character(Villain, TEXT("characters\\villain.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> OldVillain = Project ? Project->Characters.FindRef(TEXT("characters\\villain.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports the villain"), OldVillain.IsValid()))
+	{
+		return false;
+	}
+	UStoryFlowProjectAsset* User = SaveUserAssetHolding(OldVillain.Get());
+	if (!TestNotNull(TEXT("an asset of the user's holds the villain"), User))
+	{
+		return false;
+	}
+	const FString UserPackage = User->GetOutermost()->GetName();
+
+	// The villain is deleted and another character made at its path, but the villain's file is read-only with revision
+	// control off, so moving it aside would ask. It stays, and the new character is not imported over it this sync. That
+	// is an error for characters, so the hero, deleted too, is not removed, while a script deleted in the same sync goes.
+	const FString PathPackage = Under(TEXT("Characters/characters_villain"));
+	FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*PackageFile(PathPackage), true);
+	AddExpectedError(FString::Printf(TEXT("Could not import to %s: .*read-only\\. %s still uses it\\. Move or delete that asset by hand, then sync again\\."), *PathPackage, *UserPackage),
+		EAutomationExpectedErrorFlags::Contains, 1);
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).Character(NewVillain, TEXT("characters\\villain.sfc")).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project) || !TestTrue(TEXT("the old villain still exists"), OldVillain.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the old villain stays at its path"), OldVillain->GetOutermost()->GetName(), PathPackage);
+	TestEqual(TEXT("still the villain, not written over"), OldVillain->Name, FString(Villain));
+	TestTrue(TEXT("the new character is not imported"), Project->Characters.FindRef(TEXT("characters\\villain.sfc")) == nullptr);
+	TestTrue(TEXT("the user's asset still holds the old villain"), User->Characters.FindRef(TEXT("held")) == OldVillain.Get());
+	const FStoryFlowOwnedEntry* Pending = FindEntry(Project, Villain, /*bPending*/ true);
+	TestTrue(TEXT("the old villain is kept pending at its path"), Pending && Pending->Object == ObjectPathOf(PathPackage));
+	TestEqual(TEXT("the new character is not recorded"), CountEntries(Project, NewVillain), 0);
+	const FString* KeptVillain = Report.Kept.FindByPredicate([&PathPackage](const FString& Line) { return Line.Contains(PathPackage); });
+	TestTrue(TEXT("listed as kept, saying why and naming what uses it"),
+		KeptVillain && KeptVillain->Contains(TEXT("could not move it aside")) && KeptVillain->Contains(TEXT("read-only")) && KeptVillain->Contains(UserPackage));
+	TestTrue(TEXT("no character is removed: the deleted hero stays"), HasAssetAt(Under(TEXT("Characters/characters_hero"))));
+	TestTrue(TEXT("kept because of the characters' error"), AnyLineContains(Report.Kept, TEXT("errors importing characters")));
+	TestNotNull(TEXT("and pending"), FindEntry(Project, Hero, /*bPending*/ true));
+	TestFalse(TEXT("the deleted script is removed all the same"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
+	TestEqual(TEXT("one removal"), Report.Removed.Num(), 1);
+
+	// With the file writable again, the next sync moves the old villain aside and imports the new character
+	FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*PackageFile(PathPackage), false);
+	FBuild Third = Second;
+	Project = Sync(*this, Third.At(ThirdExport), Report);
+	if (!TestNotNull(TEXT("the third sync imports the project"), Project) || !TestTrue(TEXT("the old villain still exists"), OldVillain.IsValid()))
+	{
+		return false;
+	}
+	TestNotEqual(TEXT("the old villain is moved aside now"), OldVillain->GetOutermost()->GetName(), PathPackage);
+	UStoryFlowCharacterAsset* Newcomer = Project->Characters.FindRef(TEXT("characters\\villain.sfc"));
+	TestTrue(TEXT("the new character has an asset of its own at the path"),
+		Newcomer && Newcomer != OldVillain.Get() && Newcomer->GetOutermost()->GetName() == PathPackage);
+	TestNotNull(TEXT("and is recorded"), FindEntry(Project, NewVillain));
+	TestFalse(TEXT("the hero is removed now"), HasAnythingAt(Under(TEXT("Characters/characters_hero"))));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncSwapTest,
 	"StoryFlow.Reconcile.Sync.Swap",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

@@ -346,6 +346,12 @@ struct FStoryFlowReconcile::FImpl
 	/** Owned assets the sync keeps, back in the record pending. */
 	TArray<FStoryFlowOwnedEntry> KeptEntries;
 
+	/**
+	 * The paths the import must not create at, each with the reason its error gives: an owned asset could not be moved
+	 * aside from a path an item of the build now has, so that item is not imported this sync.
+	 */
+	TMap<FName, FString> RefusedImportPaths;
+
 	FImpl(UStoryFlowProjectAsset& InProject, const FString& InBuildDirectory, const FString& InContentPath)
 		: Project(InProject)
 		, BuildDirectory(InBuildDirectory)
@@ -668,10 +674,42 @@ struct FStoryFlowReconcile::FImpl
 	}
 
 	/**
-	 * Before the import: move aside each vacated asset still at the path it frees, then move the moved characters, Data
-	 * Assets and media assets, a move waiting while its destination holds an asset that moves away first. Scripts are
-	 * never renamed: a vacated script's asset is taken over by the script now at its path, and a moved script's old
-	 * asset goes with the removals once the import has made its new one.
+	 * An owned asset that could not be moved aside from the path an item of the build now has never goes to that item.
+	 * The import is refused at the path, with an error that says why and what uses the asset, so the item is not imported
+	 * this sync, and the asset stays in the record, pending, listed as kept.
+	 */
+	void RefuseImportOver(const FCandidate& Candidate, const FString& PackageName, const FString& Reason)
+	{
+		using namespace StoryFlowReconcilePrivate;
+
+		// The project the last sync saved still names it, until this import saves it again
+		TArray<FName> Referencers;
+		Registry.GetReferencers(FName(*PackageName), Referencers);
+		TArray<FString> Users;
+		for (const FName& Referencer : Referencers)
+		{
+			if (Referencer != FName(*PackageName) && Referencer != ProjectPackage)
+			{
+				Users.Add(Referencer.ToString());
+			}
+		}
+		const FString InUse = Users.Num() > 0 ? FString::Printf(TEXT(" %s."), *StillUse(Users)) : FString();
+		RefusedImportPaths.Add(FName(*PackageName), FString::Printf(TEXT("the asset there %s, and the sync could not move it aside because %s.%s Move or delete that asset by hand, then sync again."),
+			IsItemOfBuild(Candidate.Entry) ? TEXT("is an older copy of an item the build has elsewhere") : TEXT("belongs to an item that was deleted in StoryFlow Editor"),
+			*Reason, *InUse));
+
+		FStoryFlowOwnedEntry& Kept = KeptEntries.Add_GetRef(Candidate.Entry);
+		Kept.bPending = true;
+		Report.Kept.Add(FString::Printf(TEXT("Kept %s: %s, but the sync could not move it aside because %s, so that item was not imported.%s"),
+			*PackageName, *Candidate.Why, *Reason, *InUse));
+	}
+
+	/**
+	 * Before the import: move aside each vacated asset still at the path it frees (one that can't be moved stays there,
+	 * and the import is refused at that path), then move the moved characters, Data Assets and media assets, a move
+	 * waiting while its destination holds an asset that moves away first. Scripts are never renamed: a vacated script's
+	 * asset is taken over by the script now at its path, and a moved script's old asset goes with the removals once the
+	 * import has made its new one.
 	 */
 	void MoveBeforeImport()
 	{
@@ -757,9 +795,8 @@ struct FStoryFlowReconcile::FImpl
 			}
 			else
 			{
-				// It stays at the path, so the item the build has there takes it over
-				Report.Kept.Add(FString::Printf(TEXT("Kept %s for the item now at its path: %s, but it could not be moved aside because %s, so that item took it over."),
-					*Aside.OriginalPackage, *Candidates[Aside.CandidateIndex].Why, *Reason));
+				// Its candidate drops out after the import, as one a current source maps to: it is kept here instead
+				RefuseImportOver(Candidates[Aside.CandidateIndex], Aside.OriginalPackage, Reason);
 			}
 		}
 
@@ -863,7 +900,8 @@ struct FStoryFlowReconcile::FImpl
 		for (const FString& Path : Build.Media)
 		{
 			const FString Package = ItemPackage(EStoryFlowOwnedKind::Media, Path);
-			if (Package.IsEmpty())
+			// At a path the import was refused, what is there is another item's asset
+			if (Package.IsEmpty() || RefusedImportPaths.Contains(FName(*Package)))
 			{
 				continue;
 			}
@@ -1421,6 +1459,11 @@ bool FStoryFlowReconcile::AfterImport()
 const FStoryFlowReconcileReport& FStoryFlowReconcile::GetReport() const
 {
 	return Impl->Report;
+}
+
+const TMap<FName, FString>& FStoryFlowReconcile::GetRefusedImportPaths() const
+{
+	return Impl->RefusedImportPaths;
 }
 
 FString FStoryFlowReconcileReport::Summary() const

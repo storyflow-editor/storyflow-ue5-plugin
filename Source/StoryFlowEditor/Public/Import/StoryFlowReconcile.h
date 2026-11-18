@@ -35,8 +35,10 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
  * BeforeImport reads the build and checks the gates that need no import: not in Play In Editor, a build that lists its
  * contents with valid ids and paths inside it, not older than the last one reconciled, every listed script read and
  * parsed. Then it plans (StoryFlowPlanReconcile), moves aside each vacated character, Data Asset and media asset, and
- * moves the moved ones with IAssetTools::RenameAssets, so their references follow. Scripts are never renamed: the import
- * makes a moved script at its new path, its old asset goes with the removals, and an alias keeps its old path working.
+ * moves the moved ones with IAssetTools::RenameAssets, so their references follow. A vacated asset that can't be moved
+ * aside never goes to the item now at its path: it stays there, pending, and the import is refused at that path
+ * (GetRefusedImportPaths), so that item is not imported this sync. Scripts are never renamed: the import makes a moved
+ * script at its new path, its old asset goes with the removals, and an alias keeps its old path working.
  *
  * AfterImport removes, one asset at a time, what the plan removes, once the import made and saved every listed script and
  * every item of that kind, and only what nothing uses. Every error the import logs leaves that mark: an item it could not
@@ -66,6 +68,13 @@ public:
 	bool AfterImport();
 
 	const FStoryFlowReconcileReport& GetReport() const;
+
+	/**
+	 * The packages the import must not create at, set by BeforeImport, each with the reason the import's error gives: an
+	 * asset of another item could not be moved aside from there. Refusing the item counts as an error of its kind, so
+	 * that kind's removals wait.
+	 */
+	const TMap<FName, FString>& GetRefusedImportPaths() const;
 
 private:
 	struct FImpl;
