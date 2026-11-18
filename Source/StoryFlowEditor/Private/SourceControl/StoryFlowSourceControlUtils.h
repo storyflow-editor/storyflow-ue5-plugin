@@ -13,7 +13,8 @@
  * files land in the user's pending changelist to review and submit.
  *
  * Every function is a success no-op when no provider is enabled, so users
- * without source control see no behavior change.
+ * without source control see no behavior change. Filenames may be relative;
+ * the provider, and every test hook below, is given the full path.
  */
 namespace StoryFlowSourceControl
 {

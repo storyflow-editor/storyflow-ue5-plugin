@@ -47,8 +47,11 @@ void SetTestOverrides(const TOptional<FTestOverrides>& Overrides)
 	GTestOverrides = Overrides;
 }
 
-bool EnsureWritable(const FString& Filename, FString& OutError)
+bool EnsureWritable(const FString& InFilename, FString& OutError)
 {
+	// The provider knows a file by its full path. Given a relative one (a save's is relative to the editor's binaries
+	// folder), USourceControlHelpers qualifies a missing file against the engine's folder, where no provider has it.
+	const FString Filename = FPaths::ConvertRelativePathToFull(InFilename);
 	if (GTestOverrides.IsSet() && GTestOverrides->EnsureWritable)
 	{
 		return GTestOverrides->EnsureWritable(Filename, OutError);
@@ -110,8 +113,10 @@ bool EnsureWritable(const FString& Filename, FString& OutError)
 	return true;
 }
 
-bool MarkForAdd(const FString& Filename, FString& OutError)
+bool MarkForAdd(const FString& InFilename, FString& OutError)
 {
+	// Full path for the provider, as in EnsureWritable
+	const FString Filename = FPaths::ConvertRelativePathToFull(InFilename);
 	if (GTestOverrides.IsSet() && GTestOverrides->MarkForAdd)
 	{
 		return GTestOverrides->MarkForAdd(Filename, OutError);

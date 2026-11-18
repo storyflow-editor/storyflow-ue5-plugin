@@ -205,11 +205,18 @@ bool FStoryFlowSourceControlPendingDeleteTest::RunTest(const FString& Parameters
 	// The real EnsureWritable against a stand-in provider. The file at sc/recreated is in the depot, open for delete and
 	// gone locally, as an import leaves it after removing a redirector there under revision control (p4 delete takes
 	// the local copy). Reverting puts the depot's copy back, as p4 revert does. Any other file is new to the depot.
+	//
+	// Like a real provider, the stand-in knows a file only by its full path. Given the relative one the save starts
+	// from, USourceControlHelpers qualifies a missing file against the engine's folder, where no provider has it, so
+	// the pending delete would go unseen.
+	const FString RecreatedFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("StoryFlowSourceControlTests/sc/recreated.uasset"));
+	const FString FreshFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("StoryFlowSourceControlTests/sc/fresh.uasset"));
 	const FString DepotCopy = TEXT("the depot's copy");
 	bool bOpenForDelete = true;
 	bool bCheckedOut = false;
 	TArray<FString> Operations;
 	TArray<FString> MarkedForAdd;
+	TSet<FString> PathsGiven;
 
 	// What the file holds when an operation runs
 	auto Holding = [&DepotCopy](const FString& Filename) -> FString
@@ -231,11 +238,12 @@ bool FStoryFlowSourceControlPendingDeleteTest::RunTest(const FString& Parameters
 	};
 
 	StoryFlowSourceControl::FTestOverrides Overrides;
-	Overrides.QueryFileState = [&bOpenForDelete, &bCheckedOut](const FString& Filename)
+	Overrides.QueryFileState = [&](const FString& Filename)
 	{
+		PathsGiven.Add(Filename);
 		FSourceControlState State;
 		State.bIsValid = true;
-		if (Filename.EndsWith(TEXT("recreated.uasset")))
+		if (Filename == RecreatedFile)
 		{
 			State.bIsSourceControlled = true;
 			State.bIsDeleted = bOpenForDelete;
@@ -246,12 +254,14 @@ bool FStoryFlowSourceControlPendingDeleteTest::RunTest(const FString& Parameters
 	};
 	Overrides.RevertFile = [&](const FString& Filename)
 	{
+		PathsGiven.Add(Filename);
 		Operations.Add(TEXT("revert over ") + Holding(Filename));
 		bOpenForDelete = false;
 		return FFileHelper::SaveStringToFile(DepotCopy, *Filename);
 	};
 	Overrides.CheckOutFile = [&](const FString& Filename)
 	{
+		PathsGiven.Add(Filename);
 		Operations.Add(TEXT("check out over ") + Holding(Filename));
 		bCheckedOut = true;
 		return true;
@@ -271,12 +281,7 @@ bool FStoryFlowSourceControlPendingDeleteTest::RunTest(const FString& Parameters
 		TestEqual(TEXT("first the pending delete is reverted, while the file is gone"), Operations[0], FString(TEXT("revert over nothing")));
 		TestEqual(TEXT("then the copy it put back is checked out, before the write"), Operations[1], FString(TEXT("check out over the depot's copy")));
 	}
-	FString RecreatedFile;
-	if (TestTrue(TEXT("the script's package maps to a filename"),
-		FPackageName::TryConvertLongPackageNameToFilename(Recreated->GetOutermost()->GetName(), RecreatedFile, FPackageName::GetAssetPackageExtension())))
-	{
-		TestEqual(TEXT("then the script is written over it"), Holding(RecreatedFile), FString(TEXT("a package")));
-	}
+	TestEqual(TEXT("then the script is written over it"), Holding(RecreatedFile), FString(TEXT("a package")));
 	TestFalse(TEXT("the recreated file is not marked for add"),
 		MarkedForAdd.ContainsByPredicate([](const FString& Filename) { return Filename.EndsWith(TEXT("recreated.uasset")); }));
 
@@ -285,8 +290,13 @@ bool FStoryFlowSourceControlPendingDeleteTest::RunTest(const FString& Parameters
 	TestEqual(TEXT("no provider operation for a new file"), Operations.Num(), 2);
 	if (TestEqual(TEXT("one file is marked for add"), MarkedForAdd.Num(), 1))
 	{
-		TestTrue(TEXT("the new script's file"), MarkedForAdd[0].EndsWith(TEXT("fresh.uasset")));
+		TestEqual(TEXT("the new script's file, by its full path"), MarkedForAdd[0], FreshFile);
 	}
+
+	// Every path the provider was given is a full one: the recreated file's and the new file's, nothing else.
+	TestTrue(TEXT("the provider is given the recreated file's full path"), PathsGiven.Contains(RecreatedFile));
+	TestTrue(TEXT("the provider is given the new file's full path"), PathsGiven.Contains(FreshFile));
+	TestEqual(TEXT("the provider is given no other path"), PathsGiven.Num(), 2);
 
 	UEditorAssetLibrary::DeleteDirectory(TestRoot);
 	return true;
