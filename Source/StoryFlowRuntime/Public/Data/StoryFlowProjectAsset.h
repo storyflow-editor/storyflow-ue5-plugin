@@ -12,6 +12,49 @@ class UStoryFlowScriptAsset;
 class UStoryFlowCharacterAsset;
 class UStoryFlowDataAssetAsset;
 
+/** The kind of StoryFlow Editor item an ownership record entry stands for. */
+UENUM()
+enum class EStoryFlowOwnedKind : uint8
+{
+	Script,
+	Character,
+	DataAsset,
+	Media
+};
+
+/**
+ * One asset Live Sync made for this project, in the ownership record later syncs reconcile from: the identity finds
+ * the item in the next build, so a sync can move what moved and remove what was deleted.
+ */
+USTRUCT()
+struct STORYFLOWRUNTIME_API FStoryFlowOwnedEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	EStoryFlowOwnedKind Kind = EStoryFlowOwnedKind::Script;
+
+	/** The item's StoryFlow Editor identity: a script's id, a character's or Data Asset's `da_` id, a media path. */
+	UPROPERTY()
+	FString Identity;
+
+	/** Where the item was in the build the entry was last written from. */
+	UPROPERTY()
+	FString SourcePath;
+
+	/** The asset the sync made for it. */
+	UPROPERTY()
+	FSoftObjectPath Object;
+
+	/** Media only: the content hash of the file, which recognizes a renamed one. */
+	UPROPERTY()
+	FString ContentHash;
+
+	/** True while the asset could not be removed yet because something still uses it. */
+	UPROPERTY()
+	bool bPending = false;
+};
+
 /**
  * DataAsset containing a StoryFlow project with all its scripts
  */
@@ -121,12 +164,32 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	TMap<FString, TSoftObjectPtr<UObject>> ResolvedAssets;
 
+	/** A script's old path -> its path now, for scripts moved or renamed in StoryFlow Editor, kept so an old path can still find the script. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
+	TMap<FString, FString> ScriptAliases;
+
+	/** A character's old record key -> its record key now, for characters moved or renamed in StoryFlow Editor. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
+	TMap<FString, FString> CharacterAliases;
+
 #if WITH_EDITORONLY_DATA
 	/** Hash of the StoryFlow source this asset was last successfully imported
 	    and saved from; lets sync skip rewriting unchanged assets. Cleared when
 	    a save fails so the next sync retries. */
 	UPROPERTY()
 	FString ImportedSourceHash;
+
+	/** project.json's projectId of the project OwnedEntries belongs to: empty before its first reconciling sync. */
+	UPROPERTY()
+	FString SyncedProjectId;
+
+	/** metadata.modified of the last build reconciled, kept so an older build never moves or removes anything. */
+	UPROPERTY()
+	FString LastReconciledExport;
+
+	/** The ownership record: every asset this project's syncs made, by StoryFlow Editor identity. */
+	UPROPERTY()
+	TArray<FStoryFlowOwnedEntry> OwnedEntries;
 #endif
 
 public:
