@@ -252,15 +252,26 @@ FStoryFlowReconcilePlan StoryFlowPlanReconcile(
 		}
 	}
 
-	// Of the record's entries for one item, the first that is not pending carries it on, or the first when every one is
-	// pending. Any other is a kept copy, an asset the caller kept for that item, and goes as an item gone from the build.
+	// Of the record's entries for one item, the first that is not pending carries it on. When every one is pending, the
+	// one already at the item's path in this build carries it, so a restored item keeps the asset at its path, or the
+	// first when none is. Any other is a kept copy, an asset the caller kept for that item, and goes as an item gone from
+	// the build.
+	const auto CarryRank = [&Items](const FStoryFlowOwnedEntry& Entry)
+	{
+		if (!Entry.bPending)
+		{
+			return 2;
+		}
+		const FString* Path = Items.Of(Entry.Kind).PathById.Find(Entry.Identity);
+		return Path && Path->Equals(Entry.SourcePath) ? 1 : 0;
+	};
 	for (int32 Index = 0; Index < OldEntries.Num(); ++Index)
 	{
 		const FStoryFlowOwnedEntry& Entry = OldEntries[Index];
 		TMap<FString, int32>& Carriers = Items.Of(Entry.Kind).Carriers;
 		if (int32* Carrier = Carriers.Find(Entry.Identity))
 		{
-			if (OldEntries[*Carrier].bPending && !Entry.bPending)
+			if (CarryRank(Entry) > CarryRank(OldEntries[*Carrier]))
 			{
 				*Carrier = Index;
 			}

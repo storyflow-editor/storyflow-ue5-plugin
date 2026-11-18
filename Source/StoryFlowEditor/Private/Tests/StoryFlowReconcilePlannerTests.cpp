@@ -1031,25 +1031,6 @@ bool FStoryFlowReconcilePlanKeptCopyTest::RunTest(const FString& Parameters)
 		TestRecorded(*this, TEXT("moving back over the copy: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("scripts/x"), &Live);
 	}
 
-	// a deleted while in use and kept too, then restored at scripts/x: every entry for it is pending, the first carries
-	// it on and the copy is vacated from the path a moves to.
-	{
-		const FStoryFlowOwnedEntry Kept = Pending(Live);
-		const UStoryFlowProjectAsset* Record = NewRecord({ Kept, Copy });
-		FBuild Restored;
-		Restored.Script(TEXT("scripts/x.json"), IdA);
-		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Restored);
-		TestEqual(TEXT("restored with every entry pending: one move"), Plan.Moves.Num(), 1);
-		TestMove(*this, TEXT("restored with every entry pending: a"), Plan, Kept, TEXT("scripts/x"));
-		if (TestEqual(TEXT("restored with every entry pending: one vacate"), Plan.Vacate.Num(), 1))
-		{
-			TestTrue(TEXT("restored with every entry pending: the copy is vacated"), SameObject(Plan.Vacate[0].Key, Copy));
-		}
-		TestEqual(TEXT("restored with every entry pending: nothing removed"), Plan.Removals.Num(), 0);
-		TestEqual(TEXT("restored with every entry pending: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
-		TestRecorded(*this, TEXT("restored with every entry pending: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("scripts/x"), &Kept);
-	}
-
 	// Every kind: a character's copy and a media file's are removals, and the media copy stays as it is while media are
 	// held.
 	{
@@ -1083,6 +1064,54 @@ bool FStoryFlowReconcilePlanKeptCopyTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(TEXT("media held: the image's copy stays as it is"),
 			Held.NewEntries.ContainsByPredicate([&ImageCopy](const FStoryFlowOwnedEntry& Entry) { return Entry.bPending && SameObject(Entry, ImageCopy); }));
+	}
+	return true;
+}
+
+STORYFLOW_PLAN_TEST(FStoryFlowReconcilePlanRestoredKeptCopiesTest, "StoryFlow.Reconcile.Plan.RestoredKeptCopies")
+
+bool FStoryFlowReconcilePlanRestoredKeptCopiesTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcilePlannerTestHelpers;
+
+	// a moved from scripts/x to act1/x and its old asset was kept when its delete was refused; then a was deleted while
+	// in use and kept too. Every entry for a is pending, the old asset's listed first.
+	const FStoryFlowOwnedEntry Old = Pending(WithObject(ScriptEntry(IdA, TEXT("scripts/x")), TEXT("/Game/StoryFlowPlanTests/a_old.a_old")));
+	const FStoryFlowOwnedEntry Last = Pending(ScriptEntry(IdA, TEXT("act1/x")));
+	const UStoryFlowProjectAsset* Record = NewRecord({ Old, Last });
+
+	// Restored at act1/x: the entry already at a's path carries it, with no move and no vacate, though it is listed
+	// second. The other is a removal.
+	{
+		FBuild AtItsPath;
+		AtItsPath.Script(TEXT("act1/x.json"), IdA);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, AtItsPath);
+		TestReconciles(*this, TEXT("restored at an entry's path"), Plan);
+		TestEqual(TEXT("restored at an entry's path: nothing moves"), Plan.Moves.Num(), 0);
+		TestEqual(TEXT("restored at an entry's path: nothing vacated"), Plan.Vacate.Num(), 0);
+		if (TestEqual(TEXT("restored at an entry's path: one removal"), Plan.Removals.Num(), 1))
+		{
+			TestTrue(TEXT("restored at an entry's path: the old asset is removed"), SameObject(Plan.Removals[0], Old));
+		}
+		TestEqual(TEXT("restored at an entry's path: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, TEXT("restored at an entry's path: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("act1/x"), &Last);
+	}
+
+	// Restored at a path neither entry has: the first in record order carries a there, and the other is a removal.
+	{
+		FBuild AtANewPath;
+		AtANewPath.Script(TEXT("act2/x.json"), IdA);
+		const FStoryFlowReconcilePlan Plan = PlanFor(*Record, AtANewPath);
+		TestReconciles(*this, TEXT("restored at a new path"), Plan);
+		TestEqual(TEXT("restored at a new path: one move"), Plan.Moves.Num(), 1);
+		TestMove(*this, TEXT("restored at a new path: the first entry"), Plan, Old, TEXT("act2/x"));
+		TestEqual(TEXT("restored at a new path: nothing vacated"), Plan.Vacate.Num(), 0);
+		if (TestEqual(TEXT("restored at a new path: one removal"), Plan.Removals.Num(), 1))
+		{
+			TestTrue(TEXT("restored at a new path: the other is removed"), SameObject(Plan.Removals[0], Last));
+		}
+		TestEqual(TEXT("restored at a new path: one entry for a"), CountEntries(Plan.NewEntries, IdA), 1);
+		TestRecorded(*this, TEXT("restored at a new path: a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("act2/x"), &Old);
 	}
 	return true;
 }

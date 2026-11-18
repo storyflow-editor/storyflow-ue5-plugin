@@ -110,9 +110,10 @@ struct FStoryFlowReconcilePlan
  * other media entry of the record and no other media file of the build has that hash.
  * - An entry whose asset is Missing is dropped, and one whose asset is Outside is released. Neither is moved, vacated or
  *   removed, and an item of theirs still in the build gets a new entry.
- * - Of the record's entries for one item, the first that is not pending carries the item on, or the first when every
- *   one is pending. Any other is a kept copy: it goes as an item gone from the build would, so it is never moved,
- *   carried on or made not pending, and a media copy is never taken for a renamed file.
+ * - Of the record's entries for one item, the first that is not pending carries the item on. When every one is
+ *   pending, the one whose path is the item's path in this build carries it, or the first in record order when none
+ *   is. Any other is a kept copy: it goes as an item gone from the build would, so it is never moved, carried on or
+ *   made not pending, and a media copy is never taken for a renamed file.
  * - An item still in the build is carried on at its path now, no longer pending, a media file with the hash its file
  *   has now. Its asset moves there when its path changed or the asset is InsideElsewhere.
  * - An item gone from the build is vacated when its asset is Inside at a path an item of the build now takes, and
