@@ -9,6 +9,7 @@
 #include "Import/StoryFlowReconcile.h"
 #include "Data/StoryFlowCharacterAsset.h"
 #include "Data/StoryFlowProjectAsset.h"
+#include "Data/StoryFlowScriptAsset.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
 #include "Dom/JsonObject.h"
@@ -29,12 +30,12 @@
 #include "UObject/SavePackage.h"
 
 /**
- * Clean Up Leftovers, for the assets syncs left in the output folder before the ownership record. Each test syncs two
+ * Clean Up Leftovers, for the assets syncs left in the output folder before the ownership record. Most tests sync two
  * builds from an older StoryFlow Editor, which list no contents, so their syncs move and remove nothing, as the plugin did
  * before: what moved, was renamed or was deleted in between leaves its old asset behind. Then a build from a newer
- * StoryFlow Editor syncs, and adopts the project. The builds are written by hand under Saved/Temp, in the shape StoryFlow
- * Editor exports, and synced into /Game/StoryFlowLeftoversTests/StoryFlow. The user's own assets live beside it in
- * /Game/StoryFlowLeftoversTests/User.
+ * StoryFlow Editor syncs, and adopts the project. The others make what an older layout or another project left. The
+ * builds are written by hand under Saved/Temp, in the shape StoryFlow Editor exports, and synced into
+ * /Game/StoryFlowLeftoversTests/StoryFlow. The user's own assets live beside it in /Game/StoryFlowLeftoversTests/User.
  *
  * Run via: Session Frontend > Automation > "StoryFlow.Reconcile.Leftovers", or
  *   UnrealEditor-Cmd.exe StoryFlow.uproject -ExecCmds="Automation RunTests StoryFlow.Reconcile.Leftovers" -TestExit="Automation Test Queue Empty" -unattended -nullrhi
@@ -49,12 +50,15 @@ namespace StoryFlowLeftoversTestHelpers
 	const TCHAR* const UserRoot = TEXT("/Game/StoryFlowLeftoversTests/User");
 
 	const TCHAR* const ProjectId = TEXT("3c7d1e5a-9b2f-4d8e-a6c1-0f4b8e2d6a91");
+	/** Another StoryFlow Editor project, synced into the same output folder. */
+	const TCHAR* const OtherProjectId = TEXT("8e4b2c6d-1f3a-4b5c-9d7e-2a6f0c8b4e13");
 
 	/** Export times, oldest first. */
 	const TCHAR* const FirstExport = TEXT("2026-11-17T09:00:00.000Z");
 	const TCHAR* const SecondExport = TEXT("2026-11-18T10:30:00.000Z");
 	const TCHAR* const ThirdExport = TEXT("2026-11-19T11:45:00.000Z");
 	const TCHAR* const FourthExport = TEXT("2026-11-20T08:15:00.000Z");
+	const TCHAR* const FifthExport = TEXT("2026-11-21T14:20:00.000Z");
 
 	const TCHAR* const MainId = TEXT("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
 	const TCHAR* const IntroId = TEXT("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
@@ -151,6 +155,8 @@ namespace StoryFlowLeftoversTestHelpers
 	{
 		/** False: a build from a StoryFlow Editor older than the ownership record, with no project id and no contents. */
 		bool bManifest = true;
+		/** The project id the build names. */
+		FString ExportingProject = ProjectId;
 		FString Modified = FirstExport;
 		/** Build path, id and the ids of the nodes besides the start node "0". */
 		TArray<TTuple<FString, FString, TArray<FString>>> Scripts;
@@ -210,7 +216,7 @@ namespace StoryFlowLeftoversTestHelpers
 			}
 			if (bManifest)
 			{
-				Project->SetStringField(TEXT("projectId"), ProjectId);
+				Project->SetStringField(TEXT("projectId"), ExportingProject);
 				Project->SetBoolField(TEXT("dataOnly"), false);
 				TArray<TSharedPtr<FJsonValue>> ScriptList;
 				for (const TTuple<FString, FString, TArray<FString>>& Script : Scripts)
@@ -412,6 +418,19 @@ namespace StoryFlowLeftoversTestHelpers
 		return Lines.ContainsByPredicate([&Text](const FString& Line) { return Line.Contains(Text); });
 	}
 
+	/** The project as SyncWithLeftovers leaves it: the build of a newer StoryFlow Editor, export time still to set. */
+	FBuild CurrentBuild()
+	{
+		FBuild Build;
+		Build.Script(TEXT("scripts/main.json"), MainId, { TEXT("n_main") })
+			.Script(TEXT("act1/intro.json"), IntroId, { TEXT("n_intro") })
+			.Character(Hero, TEXT("characters\\heroes\\hero.sfc"))
+			.Character(Villain, TEXT("characters\\villain.sfc"))
+			.Character(Henchman, TEXT("characters\\henchmen\\henchman.sfc")).Named(Henchman, VillainName)
+			.Sound(TEXT("audio/theme2.wav"));
+		return Build;
+	}
+
 	/** The line Live Sync logs for 5 leftovers, naming the command. */
 	const TCHAR* const FiveLeftoversNote = TEXT("Earlier syncs left 5 assets that no sync tracks. To review them, choose Clean Up Leftovers");
 
@@ -444,25 +463,24 @@ namespace StoryFlowLeftoversTestHelpers
 			return nullptr;
 		}
 
-		FBuild Moved;
+		FBuild Moved = CurrentBuild();
 		Moved.bManifest = false;
-		Moved.Script(TEXT("scripts/main.json"), MainId, { TEXT("n_main") })
-			.Script(TEXT("act1/intro.json"), IntroId, { TEXT("n_intro") })
-			.Character(Hero, TEXT("characters\\heroes\\hero.sfc"))
-			.Character(Villain, TEXT("characters\\villain.sfc"))
-			.Character(Henchman, TEXT("characters\\henchmen\\henchman.sfc")).Named(Henchman, VillainName)
-			.Sound(TEXT("audio/theme2.wav"))
-			.At(SecondExport);
-		if (!Test.TestNotNull(TEXT("the second older build syncs"), Sync(Test, Moved, OutReport)))
+		if (!Test.TestNotNull(TEXT("the second older build syncs"), Sync(Test, Moved.At(SecondExport), OutReport)))
 		{
 			return nullptr;
 		}
 
-		FBuild Newer = Moved;
-		Newer.bManifest = true;
+		FBuild Newer = CurrentBuild();
 		Project = Sync(Test, Newer.At(ThirdExport), OutReport);
 		Test.TestNotNull(TEXT("the newer build syncs"), Project);
 		return Project;
+	}
+
+	/** The object path of the leftover at PackageName in Leftovers, or empty. */
+	FString LeftoverObject(const TArray<FStoryFlowLeftover>& Leftovers, const FString& PackageName)
+	{
+		const FStoryFlowLeftover* Leftover = FindLeftover(Leftovers, PackageName);
+		return Leftover ? Leftover->Asset.GetSoftObjectPath().ToString() : FString();
 	}
 }
 
@@ -504,7 +522,8 @@ bool FStoryFlowLeftoversFindByClassAndPathTest::RunTest(const FString& Parameter
 	TestTrue(TEXT("the record keeps the villain, pending"), Project->OwnedEntries.ContainsByPredicate([](const FStoryFlowOwnedEntry& Entry) { return Entry.Identity == Villain && Entry.bPending; }));
 	TestFalse(TEXT("and the project's maps no longer hold it"), Project->Characters.Contains(TEXT("characters\\villain.sfc")));
 
-	// A StoryFlow Editor class in the Lipsync folder and in a folder of the user's under the output folder
+	// A StoryFlow Editor class in the Lipsync folder and in another folder under the output folder, where the user may
+	// have put it or an earlier version of the import did
 	UStoryFlowCharacterAsset* Ghost = NewObject<UStoryFlowCharacterAsset>(CreatePackage(*Under(TEXT("Lipsync/LS_Ghost"))), TEXT("LS_Ghost"), RF_Public | RF_Standalone);
 	FAssetRegistryModule::AssetCreated(Ghost);
 	UStoryFlowCharacterAsset* Mine = NewObject<UStoryFlowCharacterAsset>(CreatePackage(*Under(TEXT("Mine/MyHero"))), TEXT("MyHero"), RF_Public | RF_Standalone);
@@ -530,8 +549,9 @@ bool FStoryFlowLeftoversFindByClassAndPathTest::RunTest(const FString& Parameter
 		{ Side, EStoryFlowOwnedKind::Script },
 		{ OldHero, EStoryFlowOwnedKind::Character },
 		{ OldHenchman, EStoryFlowOwnedKind::Character },
-		{ OldTheme, EStoryFlowOwnedKind::Media } };
-	TestEqual(TEXT("one leftover for each old asset"), Leftovers.Num(), Expected.Num());
+		{ OldTheme, EStoryFlowOwnedKind::Media },
+		{ Under(TEXT("Mine/MyHero")), EStoryFlowOwnedKind::Character } };
+	TestEqual(TEXT("one leftover for each old asset and the character elsewhere in the output folder"), Leftovers.Num(), Expected.Num());
 	for (const TPair<FString, EStoryFlowOwnedKind>& Old : Expected)
 	{
 		const FStoryFlowLeftover* Leftover = FindLeftover(Leftovers, Old.Key);
@@ -548,7 +568,6 @@ bool FStoryFlowLeftoversFindByClassAndPathTest::RunTest(const FString& Parameter
 	TestNull(TEXT("SF_Project is not a leftover"), FindLeftover(Leftovers, Under(TEXT("SF_Project"))));
 	TestNull(TEXT("the record's pending villain is not a leftover"), FindLeftover(Leftovers, VillainPackage));
 	TestNull(TEXT("nothing in the Lipsync folder is a leftover"), FindLeftover(Leftovers, Under(TEXT("Lipsync/LS_Ghost"))));
-	TestNull(TEXT("nothing outside the folders a sync makes assets in"), FindLeftover(Leftovers, Under(TEXT("Mine/MyHero"))));
 	TestNull(TEXT("a sound the user imported from elsewhere is not a leftover"), FindLeftover(Leftovers, MineSound));
 	return true;
 }
@@ -831,20 +850,228 @@ bool FStoryFlowLeftoversSyncCountsThemTest::RunTest(const FString& Parameters)
 	StoryFlowPairLeftovers(Leftovers, *Project);
 	TestEqual(TEXT("all five are cleaned up"), StoryFlowCleanUpLeftovers(Leftovers).Removed.Num(), 5);
 
-	FBuild Again;
-	Again.Script(TEXT("scripts/main.json"), MainId, { TEXT("n_main") })
-		.Script(TEXT("act1/intro.json"), IntroId, { TEXT("n_intro") })
-		.Character(Hero, TEXT("characters\\heroes\\hero.sfc"))
-		.Character(Villain, TEXT("characters\\villain.sfc"))
-		.Character(Henchman, TEXT("characters\\henchmen\\henchman.sfc")).Named(Henchman, VillainName)
-		.Sound(TEXT("audio/theme2.wav"))
-		.At(FourthExport);
-	if (!TestNotNull(TEXT("the next sync imports the project"), Sync(*this, Again, Report)))
+	FBuild Again = CurrentBuild();
+	if (!TestNotNull(TEXT("the next sync imports the project"), Sync(*this, Again.At(FourthExport), Report)))
 	{
 		return false;
 	}
 	TestEqual(TEXT("the next sync counts none"), Report.Leftovers, 0);
 	TestFalse(TEXT("and its summary says nothing of them"), Report.Summary().Contains(TEXT("Clean Up Leftovers")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLeftoversFindUnderOldLayoutTest,
+	"StoryFlow.Reconcile.Leftovers.FindUnderOldLayout",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowLeftoversFindUnderOldLayoutTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLeftoversTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild Current;
+	Current.Script(TEXT("scripts/main.json"), MainId, { TEXT("n_main") });
+	UStoryFlowProjectAsset* Project = Sync(*this, Current, Report);
+	if (!TestNotNull(TEXT("the project syncs"), Project))
+	{
+		return false;
+	}
+
+	// Before 1.0.5 the import put scripts in Scripts and media in Media, a medium named after its path in the build with
+	// its hyphens dropped: audio/old-tune.wav became Media/audio_oldtune
+	const FString OldScriptFile = FPaths::Combine(FixtureDir(), TEXT("old/intro.json"));
+	const FString OldSoundFile = FPaths::Combine(BuildDir(), TEXT("audio/old-tune.wav"));
+	if (!TestTrue(TEXT("the old script is written"), FFileHelper::SaveStringToFile(TEXT(R"JSON({"startNode":"0","nodes":{"0":{"type":"start","id":"0"}}})JSON"), *OldScriptFile))
+		|| !TestNotNull(TEXT("a script is made in the old Scripts folder"), UStoryFlowImporter::ImportScript(OldScriptFile, Under(TEXT("Scripts"))))
+		|| !TestTrue(TEXT("the old sound is written in the build"), WriteWav(OldSoundFile)))
+	{
+		return false;
+	}
+	IAssetTools& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
+	const TArray<UObject*> Imported = AssetTools.ImportAssets({ OldSoundFile }, Under(TEXT("Media")), nullptr, false);
+	const FString OldSound = Under(TEXT("Media/audio_oldtune"));
+	if (!TestEqual(TEXT("a sound is imported into the old Media folder"), Imported.Num(), 1)
+		|| !TestTrue(TEXT("and named as that import named it"), UEditorAssetLibrary::RenameAsset(Imported[0]->GetOutermost()->GetName(), OldSound)))
+	{
+		return false;
+	}
+
+	// Another project synced into a folder inside this one, with a script of its own
+	UStoryFlowProjectAsset* Inner = NewObject<UStoryFlowProjectAsset>(CreatePackage(*Under(TEXT("Chapter2/SF_Project"))), TEXT("SF_Project"), RF_Public | RF_Standalone);
+	FAssetRegistryModule::AssetCreated(Inner);
+	UStoryFlowScriptAsset* InnerScript = NewObject<UStoryFlowScriptAsset>(CreatePackage(*Under(TEXT("Chapter2/Data/inner"))), TEXT("inner"), RF_Public | RF_Standalone);
+	FAssetRegistryModule::AssetCreated(InnerScript);
+	if (!TestTrue(TEXT("the other project is saved"), Save(Inner)) || !TestTrue(TEXT("its script is saved"), Save(InnerScript)))
+	{
+		return false;
+	}
+
+	const TArray<FStoryFlowLeftover> Leftovers = StoryFlowFindLeftovers(ContentRoot, *Project);
+	const FStoryFlowLeftover* OldScriptLeftover = FindLeftover(Leftovers, Under(TEXT("Scripts/intro")));
+	if (TestNotNull(TEXT("a script in the old Scripts folder is a leftover"), OldScriptLeftover))
+	{
+		TestTrue(TEXT("found as a script"), OldScriptLeftover->Kind == EStoryFlowOwnedKind::Script);
+	}
+	const FStoryFlowLeftover* OldSoundLeftover = FindLeftover(Leftovers, OldSound);
+	if (TestNotNull(TEXT("a sound in the old Media folder, named as the import named it then, is a leftover"), OldSoundLeftover))
+	{
+		TestTrue(TEXT("found as media"), OldSoundLeftover->Kind == EStoryFlowOwnedKind::Media);
+	}
+	TestNull(TEXT("the folder of another project inside the output folder holds no leftover"), FindLeftover(Leftovers, Under(TEXT("Chapter2/Data/inner"))));
+	TestEqual(TEXT("nothing else"), Leftovers.Num(), 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLeftoversProjectSwitchTest,
+	"StoryFlow.Reconcile.Leftovers.ProjectSwitch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowLeftoversProjectSwitchTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLeftoversTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	const auto ObjectsOf = [](const UStoryFlowProjectAsset& Project)
+	{
+		TArray<FString> Objects;
+		for (const FStoryFlowOwnedEntry& Entry : Project.OwnedEntries)
+		{
+			Objects.Add(Entry.Object);
+		}
+		return Objects;
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild A;
+	A.Script(TEXT("a/one.json"), IntroId, { TEXT("n_one") }).Character(Hero, TEXT("characters\\a.sfc")).Sound(TEXT("audio/a.wav"));
+	UStoryFlowProjectAsset* Project = Sync(*this, A, Report);
+	if (!TestNotNull(TEXT("project A syncs"), Project))
+	{
+		return false;
+	}
+	const TArray<FString> ObjectsOfA = ObjectsOf(*Project);
+	TestEqual(TEXT("project A records its three items"), ObjectsOfA.Num(), 3);
+
+	// Project B syncs into the same folder: the record switches to B and forgets A's assets, which stay
+	FBuild B;
+	B.ExportingProject = OtherProjectId;
+	B.Script(TEXT("b/two.json"), SideId, { TEXT("n_two") }).Character(Villain, TEXT("characters\\b.sfc")).Sound(TEXT("audio/b.wav"));
+	Project = Sync(*this, B.At(SecondExport), Report);
+	if (!TestNotNull(TEXT("project B syncs"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the folder switched projects"), Report.NotReconciledReason.Contains(TEXT("switched")));
+	for (const FString& Object : ObjectsOfA)
+	{
+		TestTrue(*FString::Printf(TEXT("A's %s stays"), *Object), HasAssetAt(FPackageName::ObjectPathToPackageName(Object)));
+		TestTrue(*FString::Printf(TEXT("A's %s is left alone"), *Object), Project->IgnoredLeftovers.Contains(Object));
+	}
+	TestFalse(TEXT("the list is saved with the record"), Project->GetOutermost()->IsDirty());
+
+	// B's next sync reconciles, and neither its count nor the command offers A's assets
+	Project = Sync(*this, B.At(ThirdExport), Report);
+	if (!TestNotNull(TEXT("project B syncs again"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("B's next sync reconciles"), Report.NotReconciledReason.IsEmpty());
+	TestEqual(TEXT("it counts none of A's assets"), Report.Leftovers, 0);
+	TestEqual(TEXT("and the command lists none"), StoryFlowFindLeftovers(ContentRoot, *Project).Num(), 0);
+
+	// Back to A: the record owns A's assets again, so the list lets go of them, and B's are left alone instead
+	const TArray<FString> ObjectsOfB = ObjectsOf(*Project);
+	Project = Sync(*this, A.At(FourthExport), Report);
+	if (!TestNotNull(TEXT("project A syncs again"), Project))
+	{
+		return false;
+	}
+	for (const FString& Object : ObjectsOfA)
+	{
+		TestFalse(*FString::Printf(TEXT("A's %s, owned again, is no longer left alone"), *Object), Project->IgnoredLeftovers.Contains(Object));
+	}
+	for (const FString& Object : ObjectsOfB)
+	{
+		TestTrue(*FString::Printf(TEXT("B's %s is left alone"), *Object), Project->IgnoredLeftovers.Contains(Object));
+	}
+	Project = Sync(*this, A.At(FifthExport), Report);
+	if (TestNotNull(TEXT("project A syncs once more"), Project))
+	{
+		TestEqual(TEXT("A's next sync counts none of B's assets"), Report.Leftovers, 0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLeftoversUntickedStaysTest,
+	"StoryFlow.Reconcile.Leftovers.UntickedStays",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowLeftoversUntickedStaysTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLeftoversTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	UStoryFlowProjectAsset* Project = SyncWithLeftovers(*this, Report);
+	if (!Project)
+	{
+		return false;
+	}
+	TArray<FStoryFlowLeftover> Ticked = StoryFlowFindLeftovers(ContentRoot, *Project);
+	StoryFlowPairLeftovers(Ticked, *Project);
+	const FString SideObject = LeftoverObject(Ticked, Side);
+	if (!TestFalse(TEXT("side is a leftover"), SideObject.IsEmpty()))
+	{
+		return false;
+	}
+
+	// The user leaves side unticked and presses Remove, as the dialog then does
+	const TArray<FStoryFlowLeftover> Unticked = Ticked.FilterByPredicate([](const FStoryFlowLeftover& Leftover) { return Leftover.Asset.PackageName == FName(*Side); });
+	Ticked.RemoveAll([](const FStoryFlowLeftover& Leftover) { return Leftover.Asset.PackageName == FName(*Side); });
+	Report = StoryFlowCleanUpLeftovers(Ticked);
+	StoryFlowLeaveLeftoversAlone(*Project, Unticked);
+
+	TestEqual(TEXT("the four ticked ones are removed"), Report.Removed.Num(), 4);
+	TestFalse(TEXT("the unticked one is not among them"), AnyLineContains(Report.Removed, Side));
+	TestTrue(TEXT("it stays"), HasAssetAt(Side));
+	TestTrue(TEXT("SF_Project leaves it alone"), Project->IgnoredLeftovers.Contains(SideObject));
+	TestFalse(TEXT("and is saved"), Project->GetOutermost()->IsDirty());
+
+	// The next sync stops counting it, and the command no longer lists it
+	FBuild Again = CurrentBuild();
+	Project = Sync(*this, Again.At(FourthExport), Report);
+	if (!TestNotNull(TEXT("the next sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the next sync counts no leftover"), Report.Leftovers, 0);
+	TestEqual(TEXT("the command lists none"), StoryFlowFindLeftovers(ContentRoot, *Project).Num(), 0);
+	TestTrue(TEXT("side is still left alone"), Project->IgnoredLeftovers.Contains(SideObject));
+
+	// Once the user deletes it, the next sync's list forgets it
+	if (!TestTrue(TEXT("the user deletes side"), UEditorAssetLibrary::DeleteAsset(Side)))
+	{
+		return false;
+	}
+	Project = Sync(*this, Again.At(FifthExport), Report);
+	if (TestNotNull(TEXT("the sync after imports the project"), Project))
+	{
+		TestFalse(TEXT("the list forgets what is gone"), Project->IgnoredLeftovers.Contains(SideObject));
+		TestFalse(TEXT("and is saved with the record"), Project->GetOutermost()->IsDirty());
+	}
 	return true;
 }
 

@@ -47,4 +47,10 @@ namespace StoryFlowReconcilePrivate
 	 * the same way. Only folders under the output folder ContentPath, never that folder itself or its Lipsync folder.
 	 */
 	void PruneFolders(const TSet<FString>& Folders, const FString& ContentPath);
+
+	/**
+	 * Drop from Project's IgnoredLeftovers each object its ownership record owns again and each one gone, following a
+	 * redirector a move by hand left. True when the list changed.
+	 */
+	bool DropStaleIgnoredLeftovers(UStoryFlowProjectAsset& Project);
 }

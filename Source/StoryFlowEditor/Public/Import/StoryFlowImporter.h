@@ -66,6 +66,9 @@ public:
 	 */
 	static FString ItemPackageName(EStoryFlowOwnedKind Kind, const FString& SourcePath, const FString& ContentPath);
 
+	/** Save SF_Project the way a sync saves it, through revision control and with its errors logged. True when written. */
+	static bool SaveProjectAsset(UStoryFlowProjectAsset& Project);
+
 	/**
 	 * Import a StoryFlow script from JSON data
 	 *

@@ -198,6 +198,15 @@ public:
 	/** The shape the ownership record was written in: 1 from the first reconciling sync, 0 before it. */
 	UPROPERTY()
 	int32 RecordVersion = 0;
+
+	/**
+	 * Object paths Clean Up Leftovers leaves alone, plain strings as the record's objects are: what the record forgot when
+	 * this folder switched to another project, so two projects sharing it never offer each other's assets, and what the
+	 * user chose to keep. Neither a sync's count nor the command offers them. One goes once the record owns its object
+	 * again or the asset is gone.
+	 */
+	UPROPERTY()
+	TArray<FString> IgnoredLeftovers;
 #endif
 
 public:

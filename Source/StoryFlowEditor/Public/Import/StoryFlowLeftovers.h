@@ -25,11 +25,11 @@ struct FStoryFlowLeftover
 
 /**
  * The leftovers in the output folder ContentPath, which Project is synced into: the scripts, characters, Data Assets,
- * textures and sounds in the folders a sync makes each kind in (Data, Characters, DataAssets, Textures and Audio) that
- * neither Project's ownership record nor its maps hold. A texture or sound counts only when it was imported from a file
- * inside a build folder, as a sync imports one, so the user's own stay out, as do SF_Project, the Lipsync folder and
- * everything outside those folders. Asset registry queries only, nothing is loaded, so every sync can count them. Not
- * paired yet.
+ * textures and sounds anywhere under it, where every version of the import has put them, that neither Project's
+ * ownership record nor its maps hold and that Project does not leave alone (IgnoredLeftovers). A texture or sound counts
+ * only when it was imported from a file in a StoryFlow Editor build folder, as a sync imports one, so the user's own stay
+ * out. So do SF_Project, the Lipsync folder, the folder of any other project synced inside this one and everything
+ * outside the output folder. Asset registry queries only, nothing is loaded, so every sync can count them. Not paired yet.
  */
 STORYFLOWEDITOR_API TArray<FStoryFlowLeftover> StoryFlowFindLeftovers(const FString& ContentPath, const UStoryFlowProjectAsset& Project);
 
@@ -49,10 +49,17 @@ STORYFLOWEDITOR_API void StoryFlowPairLeftovers(TArray<FStoryFlowLeftover>& Left
  * the editor's own Replace References (UEditorAssetLibrary::ConsolidateAssets), which leaves a redirector to the pair in
  * its place. Only when the editor can do that without asking anything: no C++ class default refers to it and revision
  * control or a read-only file stops neither its file nor one that uses it. Any other one is kept, and the report says
- * why and what uses it. A leftover gone since it was found, or no longer where a sync makes its kind, is left alone.
+ * why and what uses it. A leftover gone since it was found, or no longer where a leftover can be, is left alone.
  * Nothing is done during Play In Editor. Logs the report.
  */
 STORYFLOWEDITOR_API FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TArray<FStoryFlowLeftover>& Chosen);
+
+/**
+ * Leave these leftovers alone from now on, as the user chose in Clean Up Leftovers: Project's IgnoredLeftovers lists them,
+ * so neither a sync's count nor the command offers them again. The list forgets what the record owns again or is gone,
+ * and Project is saved the way a sync saves it when the list changed.
+ */
+STORYFLOWEDITOR_API void StoryFlowLeaveLeftoversAlone(UStoryFlowProjectAsset& Project, const TArray<FStoryFlowLeftover>& LeftAlone);
 
 /** The SF_Project syncs keep in the output folder ContentPath, loaded, or null when there is none. */
 STORYFLOWEDITOR_API UStoryFlowProjectAsset* StoryFlowSyncedProject(const FString& ContentPath);

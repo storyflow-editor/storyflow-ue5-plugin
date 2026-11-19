@@ -2584,6 +2584,11 @@ FString UStoryFlowImporter::ItemPackageName(EStoryFlowOwnedKind Kind, const FStr
 	return TypeFolder ? FPaths::Combine(ContentPath, TypeFolder, NormalizeAssetPath(SourcePath)) : FString();
 }
 
+bool UStoryFlowImporter::SaveProjectAsset(UStoryFlowProjectAsset& Project)
+{
+	return SavePackageSafe(Project.GetOutermost(), &Project);
+}
+
 FString UStoryFlowImporter::NormalizeAssetPath(const FString& Path)
 {
 	// Convert path to valid Unreal asset name

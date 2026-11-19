@@ -26,25 +26,28 @@ namespace StoryFlowLeftoversPrivate
 	/** Why a leftover is one, in the report's lines. */
 	const TCHAR* const LeftBehind = TEXT("an earlier sync left it behind");
 
-	/** The folders under the output folder ContentPath that the import makes Kind's assets in, taken from the import itself. */
-	TArray<FString> KindFolders(const FString& ContentPath, EStoryFlowOwnedKind Kind)
+	/**
+	 * True for a package a leftover may be at: anywhere under the output folder ContentPath, where every version of the
+	 * import has put what it makes, but not in its Lipsync folder.
+	 */
+	bool IsLeftoverPlace(const FString& PackageName, const FString& ContentPath)
 	{
-		// An image and a sound for media, which go to a folder each
-		const TArray<FString> Items = Kind == EStoryFlowOwnedKind::Media ? TArray<FString>{ TEXT("a.png"), TEXT("a.wav") } : TArray<FString>{ TEXT("a") };
-		TArray<FString> Folders;
-		for (const FString& Item : Items)
-		{
-			Folders.Add(FPaths::GetPath(UStoryFlowImporter::ItemPackageName(Kind, Item, ContentPath)));
-		}
-		return Folders;
+		return PackageName.StartsWith(ContentPath + TEXT("/"), ESearchCase::IgnoreCase)
+			&& !PackageName.StartsWith(ContentPath / TEXT("Lipsync/"), ESearchCase::IgnoreCase);
 	}
 
-	bool IsInKindFolder(const FString& PackageName, const FString& ContentPath, EStoryFlowOwnedKind Kind)
+	/** The ASCII letters and digits of Text, lowercase: what every version of the import keeps of a path in a name. */
+	FString Spelling(const FString& Text)
 	{
-		return KindFolders(ContentPath, Kind).ContainsByPredicate([&PackageName](const FString& Folder)
+		FString Letters;
+		for (const TCHAR Char : Text)
 		{
-			return PackageName.StartsWith(Folder + TEXT("/"), ESearchCase::IgnoreCase);
-		});
+			if (Char < 128 && FChar::IsAlnum(Char))
+			{
+				Letters.AppendChar(FChar::ToLower(Char));
+			}
+		}
+		return Letters;
 	}
 
 	/** The kind of item the import makes an asset of the asset's class for, if any. */
@@ -61,11 +64,12 @@ namespace StoryFlowLeftoversPrivate
 	}
 
 	/**
-	 * True for a texture or sound imported, as a sync imports one, from a file in a build folder: one whose path in the
-	 * build names this very asset, or the WAV the import writes beside an MP3 to import it through. The user's own media
-	 * in the sync's folders are never imported so.
+	 * True for a texture or sound imported, as a sync imports one, from a file in a StoryFlow Editor build folder: one
+	 * whose path in the build the asset is named after, as every version of the import names it ("images/my-bg.png"
+	 * became images_mybg before 1.0.5 and images_my_bg since), or the WAV the import writes beside an MP3 to import it
+	 * through. The user's own media in the output folder are never imported so.
 	 */
-	bool ImportedFromBuild(const FAssetData& Asset, const FString& ContentPath)
+	bool ImportedFromBuild(const FAssetData& Asset)
 	{
 		FString Json;
 		if (!Asset.GetTagValue(UObject::SourceFileTagName(), Json))
@@ -86,7 +90,7 @@ namespace StoryFlowLeftoversPrivate
 			{
 				InBuild = InBuild.IsEmpty() ? Segments[Index] : Segments[Index] / InBuild;
 				if (Segments[Index - 1].Equals(TEXT("build"), ESearchCase::IgnoreCase)
-					&& (UStoryFlowImporter::ItemPackageName(EStoryFlowOwnedKind::Media, InBuild, ContentPath).Equals(Asset.PackageName.ToString(), ESearchCase::IgnoreCase)
+					&& (Spelling(FPaths::GetBaseFilename(InBuild, /*bRemovePath*/ false)) == Spelling(Asset.AssetName.ToString())
 						|| FPaths::GetCleanFilename(InBuild).StartsWith(TEXT("sf_mp3_"))))
 				{
 					return true;
@@ -96,19 +100,30 @@ namespace StoryFlowLeftoversPrivate
 		return false;
 	}
 
-	/** The packages Project holds: what its ownership record lists, where a move by hand took that and what its maps hold. */
+	/**
+	 * The packages that are no leftovers of Project: what its ownership record lists and what it leaves alone
+	 * (IgnoredLeftovers), each also where a move by hand took it, and what its maps hold.
+	 */
 	TSet<FName> ProjectPackages(const UStoryFlowProjectAsset& Project)
 	{
 		IAssetRegistry& Registry = IAssetRegistry::GetChecked();
 		TSet<FName> Packages;
+		const auto AddObject = [&Registry, &Packages](const FString& Object)
+		{
+			const FSoftObjectPath Path(Object);
+			if (!Path.IsNull())
+			{
+				Packages.Add(Path.GetLongPackageFName());
+				Packages.Add(Registry.GetRedirectedObjectPath(Path).GetLongPackageFName());
+			}
+		};
 		for (const FStoryFlowOwnedEntry& Entry : Project.OwnedEntries)
 		{
-			const FSoftObjectPath Recorded(Entry.Object);
-			if (!Recorded.IsNull())
-			{
-				Packages.Add(Recorded.GetLongPackageFName());
-				Packages.Add(Registry.GetRedirectedObjectPath(Recorded).GetLongPackageFName());
-			}
+			AddObject(Entry.Object);
+		}
+		for (const FString& Object : Project.IgnoredLeftovers)
+		{
+			AddObject(Object);
 		}
 		const auto AddMedia = [&Packages](const TMap<FString, TSoftObjectPtr<UObject>>& Resolved)
 		{
@@ -347,33 +362,44 @@ TArray<FStoryFlowLeftover> StoryFlowFindLeftovers(const FString& InContentPath, 
 
 	const FString ContentPath = InContentPath.EndsWith(TEXT("/")) ? InContentPath.LeftChop(1) : InContentPath;
 	IAssetRegistry& Registry = IAssetRegistry::GetChecked();
-
-	// The classes the import makes, in the folders it makes them in, which leaves out SF_Project and the Lipsync folder
-	FARFilter Filter;
-	for (const UClass* Class : { UStoryFlowScriptAsset::StaticClass(), UStoryFlowCharacterAsset::StaticClass(), UStoryFlowDataAssetAsset::StaticClass(), UTexture::StaticClass(), USoundBase::StaticClass() })
+	const auto FindUnder = [&Registry, &ContentPath](const TArray<const UClass*>& Classes)
 	{
-		Filter.ClassPaths.Add(Class->GetClassPathName());
-	}
-	Filter.bRecursiveClasses = true;
-	for (const EStoryFlowOwnedKind Kind : Kinds)
-	{
-		for (const FString& Folder : KindFolders(ContentPath, Kind))
+		FARFilter Filter;
+		for (const UClass* Class : Classes)
 		{
-			Filter.PackagePaths.Add(FName(*Folder));
+			Filter.ClassPaths.Add(Class->GetClassPathName());
+		}
+		Filter.bRecursiveClasses = true;
+		Filter.PackagePaths.Add(FName(*ContentPath));
+		Filter.bRecursivePaths = true;
+		TArray<FAssetData> Found;
+		Registry.GetAssets(Filter, Found);
+		return Found;
+	};
+
+	// Another project synced into a folder inside this one keeps its assets there
+	TArray<FString> OtherOutputFolders;
+	for (const FAssetData& Other : FindUnder({ UStoryFlowProjectAsset::StaticClass() }))
+	{
+		const FString Folder = Other.PackagePath.ToString();
+		if (Other.AssetName == TEXT("SF_Project") && !Folder.Equals(ContentPath, ESearchCase::IgnoreCase))
+		{
+			OtherOutputFolders.Add(Folder + TEXT("/"));
 		}
 	}
-	Filter.bRecursivePaths = true;
-	TArray<FAssetData> Assets;
-	Registry.GetAssets(Filter, Assets);
 
+	// The classes the import makes, anywhere under the output folder: earlier versions put them in other folders
+	const TArray<FAssetData> Assets = FindUnder({ UStoryFlowScriptAsset::StaticClass(), UStoryFlowCharacterAsset::StaticClass(), UStoryFlowDataAssetAsset::StaticClass(), UTexture::StaticClass(), USoundBase::StaticClass() });
 	const TSet<FName> Held = ProjectPackages(Project);
 	const FName ProjectPackage = Project.GetOutermost()->GetFName();
 	TArray<FStoryFlowLeftover> Leftovers;
 	for (const FAssetData& Asset : Assets)
 	{
+		const FString PackageName = Asset.PackageName.ToString();
 		const TOptional<EStoryFlowOwnedKind> Kind = KindOf(Asset);
-		if (!Kind || Held.Contains(Asset.PackageName) || !IsInKindFolder(Asset.PackageName.ToString(), ContentPath, *Kind)
-			|| (*Kind == EStoryFlowOwnedKind::Media && !ImportedFromBuild(Asset, ContentPath)))
+		if (!Kind || Held.Contains(Asset.PackageName) || !IsLeftoverPlace(PackageName, ContentPath)
+			|| OtherOutputFolders.ContainsByPredicate([&PackageName](const FString& Folder) { return PackageName.StartsWith(Folder, ESearchCase::IgnoreCase); })
+			|| (*Kind == EStoryFlowOwnedKind::Media && !ImportedFromBuild(Asset)))
 		{
 			continue;
 		}
@@ -431,9 +457,9 @@ FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TArray<FStoryFlowLefto
 	for (const FStoryFlowLeftover& Leftover : Chosen)
 	{
 		FTarget Target{ Leftover, Registry.GetAssetByObjectPath(Leftover.Asset.GetSoftObjectPath()), OutputFolderOf(Leftover.Asset.PackageName.ToString()) };
-		// One gone since it was found, or no longer where a sync makes its kind of asset, is left as it is
+		// One gone since it was found, or no longer where a leftover can be, is left as it is
 		if (!Target.Asset.IsValid() || Target.Asset.IsRedirector() || !IsOfKind(Target.Asset, Leftover.Kind)
-			|| Target.ContentPath.IsEmpty() || !IsInKindFolder(Target.Asset.PackageName.ToString(), Target.ContentPath, Leftover.Kind))
+			|| Target.ContentPath.IsEmpty() || !IsLeftoverPlace(Target.Asset.PackageName.ToString(), Target.ContentPath))
 		{
 			continue;
 		}
@@ -484,6 +510,22 @@ FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TArray<FStoryFlowLefto
 	}
 	LogCleanUp(Report);
 	return Report;
+}
+
+void StoryFlowLeaveLeftoversAlone(UStoryFlowProjectAsset& Project, const TArray<FStoryFlowLeftover>& LeftAlone)
+{
+	const TArray<FString> Before = Project.IgnoredLeftovers;
+	for (const FStoryFlowLeftover& Leftover : LeftAlone)
+	{
+		Project.IgnoredLeftovers.AddUnique(Leftover.Asset.GetSoftObjectPath().ToString());
+	}
+	StoryFlowReconcilePrivate::DropStaleIgnoredLeftovers(Project);
+	if (!(Project.IgnoredLeftovers == Before))
+	{
+		// Dirty, so a save that fails here leaves it for the next save to write, as the record does
+		Project.MarkPackageDirty();
+		UStoryFlowImporter::SaveProjectAsset(Project);
+	}
 }
 
 UStoryFlowProjectAsset* StoryFlowSyncedProject(const FString& ContentPath)

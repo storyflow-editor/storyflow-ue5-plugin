@@ -57,7 +57,8 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
  * every item of that kind, and only what nothing uses. Every error the import logs leaves that mark: an item it could not
  * make is missing, and one it could not save has lost its ImportedSourceHash. It prunes the folders that emptied, writes
  * the record and the aliases, counts the leftovers of syncs from before the record and logs the report. An asset it keeps
- * goes back in the record pending, and the report says why.
+ * goes back in the record pending, and the report says why. After a switch to another project, what the previous
+ * project's record held is left alone by Clean Up Leftovers from then on (SF_Project's IgnoredLeftovers).
  *
  * No dialog ever opens: anything the editor would ask about first is left as it is and listed as kept. Nothing is ever
  * done during Play In Editor, to SF_Project or to anything under the output folder's Lipsync folder.

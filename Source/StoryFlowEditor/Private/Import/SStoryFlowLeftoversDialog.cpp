@@ -131,7 +131,7 @@ void SStoryFlowLeftoversDialog::Construct(const FArguments& InArgs)
 			[
 				SNew(STextBlock)
 				.AutoWrapText(true)
-				.Text(FText::Format(LOCTEXT("Explanation", "Earlier syncs left these assets in {0}, and no sync tracks them. Remove takes away each checked one that nothing uses. A checked one in use goes only when it has a pair, and what uses it then uses the pair; moving those references closes any open asset editors. The rest stay, and the Output Log says why."),
+				.Text(FText::Format(LOCTEXT("Explanation", "Earlier syncs left these assets in {0}, and no sync tracks them. Remove takes away each ticked one that nothing uses. A ticked one in use goes only when it has a pair, and what uses it then uses the pair. Unticked ones stay, and syncs stop counting them. Anything that can't go stays, and the Output Log says why."),
 					FText::FromString(InArgs._ContentPath)))
 			]
 			+ SVerticalBox::Slot()
@@ -157,6 +157,23 @@ void SStoryFlowLeftoversDialog::Construct(const FArguments& InArgs)
 			.Padding(0.0f, 12.0f, 0.0f, 0.0f)
 			[
 				SNew(SHorizontalBox)
+				// The editor's Replace References closes every asset editor before it moves a reference
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(0.0f, 0.0f, 12.0f, 0.0f)
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("ClosesEditors", "Replacing references closes any open asset editors."))
+					.Visibility_Lambda([this]()
+					{
+						return Rows.ContainsByPredicate([](const TSharedPtr<FRow>& Row)
+						{
+							return Row->bChosen && !Row->Leftover.PairedWith.IsEmpty() && Row->Leftover.UsedBy.Num() > 0;
+						}) ? EVisibility::Visible : EVisibility::Collapsed;
+					})
+				]
+				// With nothing ticked, Remove only leaves every leftover alone
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
 				.Padding(0.0f, 0.0f, 8.0f, 0.0f)
@@ -164,7 +181,6 @@ void SStoryFlowLeftoversDialog::Construct(const FArguments& InArgs)
 					SNew(SButton)
 					.ButtonStyle(FAppStyle::Get(), "PrimaryButton")
 					.Text(LOCTEXT("Remove", "Remove"))
-					.IsEnabled_Lambda([this]() { return Rows.ContainsByPredicate([](const TSharedPtr<FRow>& Row) { return Row->bChosen; }); })
 					.OnClicked(this, &SStoryFlowLeftoversDialog::Close, true)
 				]
 				+ SHorizontalBox::Slot()
@@ -207,8 +223,8 @@ void SStoryFlowLeftoversDialog::Open(const FString& ContentPath)
 		Notify(TEXT("Clean Up Leftovers can't run during Play In Editor. Stop playing, then try again."));
 		return;
 	}
-	UStoryFlowProjectAsset* Project = StoryFlowSyncedProject(ContentPath);
-	if (!Project)
+	const TWeakObjectPtr<UStoryFlowProjectAsset> Project = StoryFlowSyncedProject(ContentPath);
+	if (!Project.IsValid())
 	{
 		Notify(FString::Printf(TEXT("Nothing to clean up: no project has been synced to %s yet."), *ContentPath));
 		return;
@@ -233,19 +249,32 @@ void SStoryFlowLeftoversDialog::Open(const FString& ContentPath)
 	DialogWindow->SetContent(Dialog);
 	GEditor->EditorAddModalWindow(DialogWindow);
 
-	// Only the Remove button cleans up, and only the leftovers still checked
-	TArray<FStoryFlowLeftover> Chosen;
+	// Only the Remove button does anything: it cleans up the ticked leftovers and leaves the unticked ones alone from now on
+	if (!Dialog->bRemove)
+	{
+		return;
+	}
+	TArray<FStoryFlowLeftover> Ticked;
+	TArray<FStoryFlowLeftover> Unticked;
 	for (const TSharedPtr<FRow>& Row : Dialog->Rows)
 	{
-		if (Dialog->bRemove && Row->bChosen)
-		{
-			Chosen.Add(Row->Leftover);
-		}
+		(Row->bChosen ? Ticked : Unticked).Add(Row->Leftover);
 	}
-	if (Chosen.Num() > 0)
+	FString Summary;
+	if (Ticked.Num() > 0)
 	{
-		Notify(StoryFlowCleanUpLeftovers(Chosen).Summary());
+		Summary = StoryFlowCleanUpLeftovers(Ticked).Summary();
 	}
+	if (Project.IsValid())
+	{
+		StoryFlowLeaveLeftoversAlone(*Project, Unticked);
+	}
+	if (Unticked.Num() > 0)
+	{
+		Summary += FString::Printf(TEXT("%sLeft %d %s alone, and syncs no longer count %s."), Summary.IsEmpty() ? TEXT("") : TEXT(" "),
+			Unticked.Num(), Unticked.Num() == 1 ? TEXT("asset") : TEXT("assets"), Unticked.Num() == 1 ? TEXT("it") : TEXT("them"));
+	}
+	Notify(Summary);
 }
 
 #undef LOCTEXT_NAMESPACE

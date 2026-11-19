@@ -390,6 +390,30 @@ namespace StoryFlowReconcilePrivate
 		}
 	}
 
+	bool DropStaleIgnoredLeftovers(UStoryFlowProjectAsset& Project)
+	{
+		IAssetRegistry& Registry = IAssetRegistry::GetChecked();
+		TSet<FName> Owned;
+		for (const FStoryFlowOwnedEntry& Entry : Project.OwnedEntries)
+		{
+			const FSoftObjectPath Recorded(Entry.Object);
+			if (!Recorded.IsNull())
+			{
+				Owned.Add(Recorded.GetLongPackageFName());
+				Owned.Add(Registry.GetRedirectedObjectPath(Recorded).GetLongPackageFName());
+			}
+		}
+		const int32 Before = Project.IgnoredLeftovers.Num();
+		Project.IgnoredLeftovers.RemoveAll([&Registry, &Owned](const FString& Path)
+		{
+			const FSoftObjectPath Ignored(Path);
+			const FSoftObjectPath Now = Registry.GetRedirectedObjectPath(Ignored);
+			const FAssetData Asset = Registry.GetAssetByObjectPath(Now);
+			return !Asset.IsValid() || Asset.IsRedirector() || Owned.Contains(Ignored.GetLongPackageFName()) || Owned.Contains(Now.GetLongPackageFName());
+		});
+		return Project.IgnoredLeftovers.Num() != Before;
+	}
+
 	/** What a reconciling sync says of the leftovers it counts, naming the command that cleans them up. */
 	FString LeftoversNote(int32 Count)
 	{
@@ -1441,12 +1465,15 @@ struct FStoryFlowReconcile::FImpl
 
 	/**
 	 * The record after this sync: the plan's entries with the asset each item has now, and every owned asset the sync
-	 * kept, pending. True when it differs from the record the sync found.
+	 * kept, pending. After a switch to another project, what the previous project's record held is left alone by Clean Up
+	 * Leftovers from now on (IgnoredLeftovers), and that list forgets what the record owns again or is gone. True when the
+	 * record or that list differs from what the sync found.
 	 */
 	bool WriteRecord()
 	{
 		using namespace StoryFlowReconcilePrivate;
 
+		const TArray<FString> IgnoredBefore = Project.IgnoredLeftovers;
 		TArray<FStoryFlowOwnedEntry> Entries;
 		for (FStoryFlowOwnedEntry Entry : Plan.NewEntries)
 		{
@@ -1479,7 +1506,7 @@ struct FStoryFlowReconcile::FImpl
 		}
 		Entries.Append(KeptEntries);
 
-		const bool bChanged = !SameEntries(Entries, PreviousEntries)
+		bool bChanged = !SameEntries(Entries, PreviousEntries)
 			|| !SameAliases(Plan.ScriptAliases, PreviousScriptAliases)
 			|| !SameAliases(Plan.CharacterAliases, PreviousCharacterAliases)
 			|| !PreviousProjectId.Equals(Build.ProjectId, ESearchCase::CaseSensitive)
@@ -1491,6 +1518,19 @@ struct FStoryFlowReconcile::FImpl
 		Project.SyncedProjectId = Build.ProjectId;
 		Project.LastReconciledExport = Build.Modified;
 		Project.RecordVersion = 1;
+		// The previous project's assets stay where they are, and this project never offers them as its leftovers
+		if (Plan.bSwitchedProject)
+		{
+			for (const FStoryFlowOwnedEntry& Entry : PreviousEntries)
+			{
+				if (!Entry.Object.IsEmpty())
+				{
+					Project.IgnoredLeftovers.AddUnique(Entry.Object);
+				}
+			}
+		}
+		DropStaleIgnoredLeftovers(Project);
+		bChanged |= !(Project.IgnoredLeftovers == IgnoredBefore);
 		if (bChanged)
 		{
 			// Dirty, so a save that fails here leaves it for the next save to write
