@@ -1,0 +1,51 @@
+// Copyright 2026 StoryFlow. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Import/StoryFlowLeftovers.h"
+#include "Widgets/DeclarativeSyntaxSupport.h"
+#include "Widgets/SCompoundWidget.h"
+#include "Widgets/Views/STableViewBase.h"
+
+class ITableRow;
+class SWindow;
+
+/**
+ * The Clean Up Leftovers dialog: what earlier syncs left in the output folder, each with its path, kind, what uses it and
+ * its pair, checked to go. Nothing is removed unless its Remove button is pressed.
+ */
+class SStoryFlowLeftoversDialog : public SCompoundWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SStoryFlowLeftoversDialog) {}
+		SLATE_ARGUMENT(FString, ContentPath)
+		SLATE_ARGUMENT(TArray<FStoryFlowLeftover>, Leftovers)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs);
+
+	/**
+	 * Clean Up Leftovers..., the toolbar command, for the output folder ContentPath: find and pair what earlier syncs left
+	 * there, list it in the dialog and clean up the checked leftovers once Remove is pressed. During Play In Editor, or
+	 * with nothing to clean up, it only says so.
+	 */
+	static void Open(const FString& ContentPath);
+
+	/** A leftover the dialog lists, and whether it is checked to go. */
+	struct FRow
+	{
+		FStoryFlowLeftover Leftover;
+		bool bChosen = true;
+	};
+
+private:
+	TSharedRef<ITableRow> MakeRow(TSharedPtr<FRow> Row, const TSharedRef<STableViewBase>& Owner);
+
+	/** Close the dialog, removing the checked leftovers after or not. */
+	FReply Close(bool bRemove);
+
+	TArray<TSharedPtr<FRow>> Rows;
+	TWeakPtr<SWindow> Window;
+	bool bRemove = false;
+};

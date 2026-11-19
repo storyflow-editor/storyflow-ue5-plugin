@@ -27,7 +27,10 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
 	 */
 	bool bReasonAlreadyShown = false;
 
-	/** Assets earlier syncs left behind that the record does not list. */
+	/**
+	 * Assets earlier syncs left behind that the record does not list, as a sync that reconciled counts them
+	 * (StoryFlowFindLeftovers). Summary() and the log then name Clean Up Leftovers.
+	 */
 	int32 Leftovers = 0;
 
 	/** One short line for the sync notification, or empty when there is nothing new to say. */
@@ -53,8 +56,8 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
  * AfterImport removes, one asset at a time, what the plan removes, once the import made and saved every listed script and
  * every item of that kind, and only what nothing uses. Every error the import logs leaves that mark: an item it could not
  * make is missing, and one it could not save has lost its ImportedSourceHash. It prunes the folders that emptied, writes
- * the record and the aliases, and logs the report. An asset it keeps goes back in the record pending, and the report
- * says why.
+ * the record and the aliases, counts the leftovers of syncs from before the record and logs the report. An asset it keeps
+ * goes back in the record pending, and the report says why.
  *
  * No dialog ever opens: anything the editor would ask about first is left as it is and listed as kept. Nothing is ever
  * done during Play In Editor, to SF_Project or to anything under the output folder's Lipsync folder.

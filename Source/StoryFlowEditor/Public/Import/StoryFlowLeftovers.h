@@ -1,0 +1,58 @@
+// Copyright 2026 StoryFlow. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AssetRegistry/AssetData.h"
+#include "Data/StoryFlowProjectAsset.h"
+#include "Import/StoryFlowReconcile.h"
+
+/**
+ * An asset an earlier sync made that no sync can attribute: syncs from before the ownership record left it in the output
+ * folder, and neither the record nor the project's maps list it.
+ */
+struct FStoryFlowLeftover
+{
+	FAssetData Asset;
+	EStoryFlowOwnedKind Kind = EStoryFlowOwnedKind::Script;
+
+	/** The package of the current asset it is an older copy of (StoryFlowPairLeftovers), or empty when it has none. */
+	FString PairedWith;
+
+	/** The packages that use it, by the asset registry. */
+	TArray<FName> UsedBy;
+};
+
+/**
+ * The leftovers in the output folder ContentPath, which Project is synced into: the scripts, characters, Data Assets,
+ * textures and sounds in the folders a sync makes each kind in (Data, Characters, DataAssets, Textures and Audio) that
+ * neither Project's ownership record nor its maps hold. A texture or sound counts only when it was imported from a file
+ * inside a build folder, as a sync imports one, so the user's own stay out, as do SF_Project, the Lipsync folder and
+ * everything outside those folders. Asset registry queries only, nothing is loaded, so every sync can count them. Not
+ * paired yet.
+ */
+STORYFLOWEDITOR_API TArray<FStoryFlowLeftover> StoryFlowFindLeftovers(const FString& ContentPath, const UStoryFlowProjectAsset& Project);
+
+/**
+ * Pair each leftover with the current asset it is an older copy of, where that can be told. A script pairs with the one
+ * current script it shares a node id other than the start's "0" with, since a moved script keeps its node ids. A
+ * character pairs with the current character whose da_ id its name's string key names ("<da_ id>.cf_name"), unless
+ * another current character has that name too: the name is then inherited, and the id may not be the leftover's own.
+ * Loads the leftovers, so only Clean Up Leftovers runs it, never a sync.
+ */
+STORYFLOWEDITOR_API void StoryFlowPairLeftovers(TArray<FStoryFlowLeftover>& Leftovers, const UStoryFlowProjectAsset& Project);
+
+/**
+ * Clean up the leftovers chosen, one at a time, scripts, characters and Data Assets before media. Once the output
+ * folder's SF_Project is read again, so the registry no longer counts it as a user, a leftover nothing uses is removed as
+ * a sync removes an asset and its emptied folders are pruned. One something uses moves those references to its pair with
+ * the editor's own Replace References (UEditorAssetLibrary::ConsolidateAssets), which leaves a redirector to the pair in
+ * its place. Only when the editor can do that without asking anything: no C++ class default refers to it and revision
+ * control or a read-only file stops neither its file nor one that uses it. Any other one is kept, and the report says
+ * why and what uses it. A leftover gone since it was found, or no longer where a sync makes its kind, is left alone.
+ * Nothing is done during Play In Editor. Logs the report.
+ */
+STORYFLOWEDITOR_API FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TArray<FStoryFlowLeftover>& Chosen);
+
+/** The SF_Project syncs keep in the output folder ContentPath, loaded, or null when there is none. */
+STORYFLOWEDITOR_API UStoryFlowProjectAsset* StoryFlowSyncedProject(const FString& ContentPath);

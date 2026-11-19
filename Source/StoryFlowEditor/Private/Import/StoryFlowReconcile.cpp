@@ -3,7 +3,9 @@
 #include "Import/StoryFlowReconcile.h"
 #include "Import/StoryFlowBuildInfo.h"
 #include "Import/StoryFlowImporter.h"
+#include "Import/StoryFlowLeftovers.h"
 #include "Import/StoryFlowReconcilePlanner.h"
+#include "Import/StoryFlowReconcilePrivate.h"
 #include "StoryFlowRuntime.h"
 #include "Data/StoryFlowCharacterAsset.h"
 #include "Data/StoryFlowDataAssetAsset.h"
@@ -259,6 +261,141 @@ namespace StoryFlowReconcilePrivate
 		}
 		return Found;
 	}
+
+	TArray<FString> UsersOf(FName PackageName)
+	{
+		TArray<FName> Referencers;
+		IAssetRegistry::GetChecked().GetReferencers(PackageName, Referencers);
+		TArray<FString> Users;
+		for (const FName& Referencer : Referencers)
+		{
+			if (Referencer != PackageName)
+			{
+				Users.Add(Referencer.ToString());
+			}
+		}
+		return Users;
+	}
+
+	/** True when nothing uses the asset, by the asset registry and by native class defaults; else OutBlocker says what. */
+	bool IsUnused(const FAssetData& Asset, const TMap<FName, FString>& CodeUses, FString& OutBlocker)
+	{
+		const TArray<FString> Users = UsersOf(Asset.PackageName);
+		if (Users.Num() > 0)
+		{
+			OutBlocker = StillUse(Users);
+			return false;
+		}
+		if (const FString* ClassName = CodeUses.Find(Asset.PackageName))
+		{
+			OutBlocker = CodeUseReason(*ClassName);
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Delete the asset the way the Content Browser does, alone, through ObjectTools::DeleteObjects, which refuses
+	 * anything referenced and handles revision control. False, with OutBlocker, when it stays.
+	 */
+	bool Delete(const FAssetData& Asset, FString& OutBlocker)
+	{
+		UObject* Object = Asset.GetAsset();
+		if (!Object)
+		{
+			OutBlocker = TEXT("it could not be loaded to remove it");
+			return false;
+		}
+		UPackage* Package = Object->GetOutermost();
+		// A package not fully loaded makes the delete ask to load it
+		Package->FullyLoad();
+
+		bool bReferenced = false;
+		bool bReferencedByUndo = false;
+		FReferencerInformationList InMemory;
+		ObjectTools::GatherObjectReferencersForDeletion(Object, bReferenced, bReferencedByUndo, &InMemory);
+		TArray<FString> Users;
+		for (const FReferencerInformation& Reference : InMemory.ExternalReferences)
+		{
+			if (Reference.Referencer && Reference.Referencer->GetOutermost() != Package)
+			{
+				Users.AddUnique(Reference.Referencer->GetOutermost()->GetName());
+			}
+		}
+		if (Users.Num() > 0)
+		{
+			OutBlocker = StillUse(Users) + TEXT(" in memory");
+			return false;
+		}
+		FCanDeleteAssetResult CanDelete;
+		FEditorDelegates::OnAssetsCanDelete.Broadcast({ Object }, CanDelete);
+		if (!CanDelete.Get())
+		{
+			OutBlocker = TEXT("the editor does not allow removing it right now");
+			return false;
+		}
+
+		const FName PackageName = Package->GetFName();
+		{
+			// Anything the editor still asks takes its default answer, which never goes ahead
+			TGuardValue<bool> NoDialogs(GIsRunningUnattendedScript, true);
+			ObjectTools::DeleteObjects({ Object }, /*bShowConfirmation*/ false);
+		}
+		// What is left decides, not the call: a file still on disk would load the asset straight back in
+		TArray<FAssetData> Left;
+		IAssetRegistry::GetChecked().GetAssetsByPackageName(PackageName, Left);
+		if (Left.Num() > 0 || FPackageName::DoesPackageExist(PackageName.ToString()))
+		{
+			OutBlocker = TEXT("the editor could not remove it");
+			return false;
+		}
+		return true;
+	}
+
+	bool RemoveAsset(const FAssetData& Asset, const TMap<FName, FString>& CodeUses, FString& OutBlocker)
+	{
+		return IsUnused(Asset, CodeUses, OutBlocker)
+			&& StoryFlowSourceControl::CanDelete(PackageFilename(Asset.PackageName.ToString()), OutBlocker)
+			&& Delete(Asset, OutBlocker);
+	}
+
+	void PruneFolders(const TSet<FString>& Folders, const FString& ContentPath)
+	{
+		IAssetRegistry& Registry = IAssetRegistry::GetChecked();
+		const FString LipsyncFolder = ContentPath / TEXT("Lipsync");
+		// Under the output folder but neither that folder itself nor in its Lipsync folder
+		const auto IsPrunable = [&ContentPath, &LipsyncFolder](const FString& Folder)
+		{
+			return Folder.StartsWith(ContentPath + TEXT("/"), ESearchCase::IgnoreCase)
+				&& !Folder.Equals(LipsyncFolder, ESearchCase::IgnoreCase)
+				&& !Folder.StartsWith(LipsyncFolder + TEXT("/"), ESearchCase::IgnoreCase);
+		};
+		TArray<FString> Deepest = Folders.Array();
+		Deepest.Sort([](const FString& A, const FString& B) { return A.Len() > B.Len(); });
+		TSet<FString> Pruned;
+		for (FString Folder : Deepest)
+		{
+			while (IsPrunable(Folder) && !Pruned.Contains(Folder) && !Registry.HasAssets(FName(*Folder), /*bRecursive*/ true))
+			{
+				const FString Directory = FPaths::ConvertRelativePathToFull(FPackageName::LongPackageNameToFilename(Folder + TEXT("/")));
+				// Not a tree delete: a directory holding any file, an asset's or not, stays
+				if (IFileManager::Get().DirectoryExists(*Directory) && !IFileManager::Get().DeleteDirectory(*Directory, /*RequireExists*/ false, /*Tree*/ false))
+				{
+					break;
+				}
+				Registry.RemovePath(Folder);
+				Pruned.Add(Folder);
+				Folder = FPaths::GetPath(Folder);
+			}
+		}
+	}
+
+	/** What a reconciling sync says of the leftovers it counts, naming the command that cleans them up. */
+	FString LeftoversNote(int32 Count)
+	{
+		return FString::Printf(TEXT("Earlier syncs left %d %s that no sync tracks. To review %s, choose Clean Up Leftovers... in the StoryFlow Editor menu on the toolbar."),
+			Count, Count == 1 ? TEXT("asset") : TEXT("assets"), Count == 1 ? TEXT("it") : TEXT("them"));
+	}
 }
 
 struct FStoryFlowReconcile::FImpl
@@ -411,14 +548,6 @@ struct FStoryFlowReconcile::FImpl
 		return PackageName.StartsWith(ContentPath + TEXT("/"), ESearchCase::IgnoreCase)
 			&& FName(*PackageName) != ProjectPackage
 			&& !PackageName.StartsWith(LipsyncFolder + TEXT("/"), ESearchCase::IgnoreCase);
-	}
-
-	/** A folder pruning may remove: under the output folder, never that folder itself, and outside its Lipsync folder. */
-	bool IsPrunable(const FString& Folder) const
-	{
-		return Folder.StartsWith(ContentPath + TEXT("/"), ESearchCase::IgnoreCase)
-			&& !Folder.Equals(LipsyncFolder, ESearchCase::IgnoreCase)
-			&& !Folder.StartsWith(LipsyncFolder + TEXT("/"), ESearchCase::IgnoreCase);
 	}
 
 	FString ItemPackage(EStoryFlowOwnedKind Kind, const FString& SourcePath) const
@@ -639,22 +768,6 @@ struct FStoryFlowReconcile::FImpl
 		bRenamed = true;
 		bRewritesUnread = true;
 		return Object;
-	}
-
-	/** What the asset registry says uses the package, itself aside. */
-	TArray<FString> UsersOf(FName PackageName) const
-	{
-		TArray<FName> Referencers;
-		Registry.GetReferencers(PackageName, Referencers);
-		TArray<FString> Users;
-		for (const FName& Referencer : Referencers)
-		{
-			if (Referencer != PackageName)
-			{
-				Users.Add(Referencer.ToString());
-			}
-		}
-		return Users;
 	}
 
 	/**
@@ -1201,81 +1314,6 @@ struct FStoryFlowReconcile::FImpl
 		Registry.ScanFilesSynchronous(Files, /*bForceRescan*/ true);
 	}
 
-	/** True when nothing uses the asset, by the asset registry and by native class defaults; else OutBlocker says what. */
-	bool IsUnused(const FAssetData& Asset, const TMap<FName, FString>& CodeUses, FString& OutBlocker) const
-	{
-		const TArray<FString> Users = UsersOf(Asset.PackageName);
-		if (Users.Num() > 0)
-		{
-			OutBlocker = StoryFlowReconcilePrivate::StillUse(Users);
-			return false;
-		}
-		if (const FString* ClassName = CodeUses.Find(Asset.PackageName))
-		{
-			OutBlocker = StoryFlowReconcilePrivate::CodeUseReason(*ClassName);
-			return false;
-		}
-		return true;
-	}
-
-	/**
-	 * Delete the asset the way the Content Browser does, alone, through ObjectTools::DeleteObjects, which refuses
-	 * anything referenced and handles revision control. False, with OutBlocker, when it stays.
-	 */
-	bool Delete(const FAssetData& Asset, FString& OutBlocker) const
-	{
-		UObject* Object = Asset.GetAsset();
-		if (!Object)
-		{
-			OutBlocker = TEXT("it could not be loaded to remove it");
-			return false;
-		}
-		UPackage* Package = Object->GetOutermost();
-		// A package not fully loaded makes the delete ask to load it
-		Package->FullyLoad();
-
-		bool bReferenced = false;
-		bool bReferencedByUndo = false;
-		FReferencerInformationList InMemory;
-		ObjectTools::GatherObjectReferencersForDeletion(Object, bReferenced, bReferencedByUndo, &InMemory);
-		TArray<FString> Users;
-		for (const FReferencerInformation& Reference : InMemory.ExternalReferences)
-		{
-			if (Reference.Referencer && Reference.Referencer->GetOutermost() != Package)
-			{
-				Users.AddUnique(Reference.Referencer->GetOutermost()->GetName());
-			}
-		}
-		if (Users.Num() > 0)
-		{
-			OutBlocker = StoryFlowReconcilePrivate::StillUse(Users) + TEXT(" in memory");
-			return false;
-		}
-		FCanDeleteAssetResult CanDelete;
-		FEditorDelegates::OnAssetsCanDelete.Broadcast({ Object }, CanDelete);
-		if (!CanDelete.Get())
-		{
-			OutBlocker = TEXT("the editor does not allow removing it right now");
-			return false;
-		}
-
-		const FName PackageName = Package->GetFName();
-		{
-			// Anything the editor still asks takes its default answer, which never goes ahead
-			TGuardValue<bool> NoDialogs(GIsRunningUnattendedScript, true);
-			ObjectTools::DeleteObjects({ Object }, /*bShowConfirmation*/ false);
-		}
-		// What is left decides, not the call: a file still on disk would load the asset straight back in
-		TArray<FAssetData> Left;
-		Registry.GetAssetsByPackageName(PackageName, Left);
-		if (Left.Num() > 0 || FPackageName::DoesPackageExist(PackageName.ToString()))
-		{
-			OutBlocker = TEXT("the editor could not remove it");
-			return false;
-		}
-		return true;
-	}
-
 	void Keep(const FCandidate& Candidate, const FString& PackageName, const FString& Blocker)
 	{
 		FStoryFlowOwnedEntry& Kept = KeptEntries.Add_GetRef(Candidate.Entry);
@@ -1358,9 +1396,7 @@ struct FStoryFlowReconcile::FImpl
 			{
 				Keep(Candidate, PackageName, Blocker);
 			}
-			else if (!IsUnused(Asset, CodeUses, Blocker)
-				|| !StoryFlowSourceControl::CanDelete(PackageFilename(PackageName), Blocker)
-				|| !Delete(Asset, Blocker))
+			else if (!RemoveAsset(Asset, CodeUses, Blocker))
 			{
 				Keep(Candidate, PackageName, Blocker);
 			}
@@ -1371,32 +1407,6 @@ struct FStoryFlowReconcile::FImpl
 					ReportRemoved(Candidate, PackageName);
 				}
 				TouchedFolders.Add(FPackageName::GetLongPackagePath(PackageName));
-			}
-		}
-	}
-
-	/**
-	 * Prune, deepest first, each folder that held an asset this sync moved or removed once no asset is left in it, a
-	 * StoryFlow Editor one or not, then its parents the same way. Never the output folder itself or its Lipsync folder.
-	 */
-	void PruneFolders() const
-	{
-		TArray<FString> Folders = TouchedFolders.Array();
-		Folders.Sort([](const FString& A, const FString& B) { return A.Len() > B.Len(); });
-		TSet<FString> Pruned;
-		for (FString Folder : Folders)
-		{
-			while (IsPrunable(Folder) && !Pruned.Contains(Folder) && !Registry.HasAssets(FName(*Folder), /*bRecursive*/ true))
-			{
-				const FString Directory = FPaths::ConvertRelativePathToFull(FPackageName::LongPackageNameToFilename(Folder + TEXT("/")));
-				// Not a tree delete: a directory holding any file, an asset's or not, stays
-				if (IFileManager::Get().DirectoryExists(*Directory) && !IFileManager::Get().DeleteDirectory(*Directory, /*RequireExists*/ false, /*Tree*/ false))
-				{
-					break;
-				}
-				Registry.RemovePath(Folder);
-				Pruned.Add(Folder);
-				Folder = FPaths::GetPath(Folder);
 			}
 		}
 	}
@@ -1517,6 +1527,10 @@ struct FStoryFlowReconcile::FImpl
 		{
 			UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: %s"), *Line);
 		}
+		if (Report.Leftovers > 0)
+		{
+			UE_LOG(LogStoryFlow, Display, TEXT("StoryFlow: %s"), *LeftoversNote(Report.Leftovers));
+		}
 	}
 };
 
@@ -1596,11 +1610,17 @@ bool FStoryFlowReconcile::AfterImport()
 				}
 			}
 			Sync.Remove();
-			Sync.PruneFolders();
+			// Each folder that held an asset this sync moved or removed
+			StoryFlowReconcilePrivate::PruneFolders(Sync.TouchedFolders, Sync.ContentPath);
 			Sync.ReleaseLines();
 		}
 		bChanged = Sync.WriteRecord();
 		Sync.AliasLines();
+		if (!Sync.Plan.bSwitchedProject)
+		{
+			// Once the record lists what this sync keeps
+			Sync.Report.Leftovers = StoryFlowFindLeftovers(Sync.ContentPath, Sync.Project).Num();
+		}
 	}
 	Sync.LogReport();
 	return bChanged;
@@ -1644,13 +1664,18 @@ FString FStoryFlowReconcileReport::Summary() const
 	{
 		Parts.Add(FString::Printf(TEXT("released %d"), Released.Num()));
 	}
-	if (Parts.Num() == 0)
+	FString Line = TEXT("Nothing to move or remove.");
+	if (Parts.Num() > 0)
 	{
-		return TEXT("Nothing to move or remove.");
+		Line = StoryFlowReconcilePrivate::JoinNames(Parts);
+		Line[0] = FChar::ToUpper(Line[0]);
+		Line += (Kept.Num() + Released.Num() > 0 ? TEXT(". See the Output Log for details.") : TEXT("."));
 	}
-	FString Line = StoryFlowReconcilePrivate::JoinNames(Parts);
-	Line[0] = FChar::ToUpper(Line[0]);
-	return Line + (Kept.Num() + Released.Num() > 0 ? TEXT(". See the Output Log for details.") : TEXT("."));
+	if (Leftovers > 0)
+	{
+		Line += TEXT(" ") + StoryFlowReconcilePrivate::LeftoversNote(Leftovers);
+	}
+	return Line;
 }
 
 void StoryFlowResetOlderEditorNote()

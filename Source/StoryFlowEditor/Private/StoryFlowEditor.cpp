@@ -1,6 +1,7 @@
 // Copyright 2026 StoryFlow. All Rights Reserved.
 
 #include "StoryFlowEditor.h"
+#include "Import/SStoryFlowLeftoversDialog.h"
 #include "MetaHuman/StoryFlowMetaHumanDetails.h"
 #include "StoryFlowRuntime.h"
 #include "StoryFlowEditorSettings.h"
@@ -420,6 +421,30 @@ TSharedRef<SWidget> FStoryFlowEditorModule::GenerateToolbarMenu()
 			[
 				SNew(STextBlock)
 				.Text(LOCTEXT("StoryFlowMenu_ImportFolder", "Import from Folder..."))
+			]
+		]
+
+		// Clean Up Leftovers button
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(ButtonPadding)
+		[
+			SNew(SButton)
+			.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+			.ContentPadding(ContentPadding)
+			.OnClicked_Lambda([]()
+			{
+				FSlateApplication::Get().DismissAllMenus();
+				UStoryFlowEditorSubsystem* Subsystem = GetEditorSubsystem();
+				if (Subsystem)
+				{
+					SStoryFlowLeftoversDialog::Open(Subsystem->GetContentPath());
+				}
+				return FReply::Handled();
+			})
+			[
+				SNew(STextBlock)
+				.Text(LOCTEXT("StoryFlowMenu_CleanUpLeftovers", "Clean Up Leftovers..."))
 			]
 		]
 

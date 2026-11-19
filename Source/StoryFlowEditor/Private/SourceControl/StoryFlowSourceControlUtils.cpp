@@ -270,4 +270,25 @@ bool CanDelete(const FString& InFilename, FString& OutReason)
 	return IsFreeInRevisionControl(Filename, /*bAssetsOwnFile*/ true, State, OutReason);
 }
 
+bool CanReplaceReferences(const FString& InFilename, const TArray<FString>& ReferencerFilenames, FString& OutReason)
+{
+	// Full paths for the provider, as in EnsureWritable
+	TArray<FString> Filenames = { FPaths::ConvertRelativePathToFull(InFilename) };
+	for (const FString& Referencer : ReferencerFilenames)
+	{
+		Filenames.Add(FPaths::ConvertRelativePathToFull(Referencer));
+	}
+	const bool bRevisionControlOn = IsRevisionControlOn();
+	for (int32 Index = 0; Index < Filenames.Num(); ++Index)
+	{
+		const bool bAssetsOwnFile = Index == 0;
+		FSourceControlState State;
+		if (bRevisionControlOn ? !IsFreeInRevisionControl(Filenames[Index], bAssetsOwnFile, State, OutReason) : !IsWritableOrAbsent(Filenames[Index], bAssetsOwnFile, OutReason))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 }

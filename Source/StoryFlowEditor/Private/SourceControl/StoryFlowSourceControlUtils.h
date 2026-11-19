@@ -68,4 +68,11 @@ namespace StoryFlowSourceControl
 	 * Filename. With revision control off a read-only file is refused, where the delete would ask to make it writable.
 	 */
 	bool CanDelete(const FString& Filename, FString& OutReason);
+
+	/**
+	 * Whether the editor can point what uses the asset saved in Filename at another asset without stopping or asking
+	 * anything. Replace References saves the asset's file as a redirector and each file in ReferencerFilenames it has
+	 * loaded, checking them out under revision control, so each counts as CanMove counts a new asset's.
+	 */
+	bool CanReplaceReferences(const FString& Filename, const TArray<FString>& ReferencerFilenames, FString& OutReason);
 }
