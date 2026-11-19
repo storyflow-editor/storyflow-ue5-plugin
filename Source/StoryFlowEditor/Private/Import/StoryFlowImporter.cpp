@@ -2431,7 +2431,8 @@ UTexture2D* UStoryFlowImporter::ImportImageAsset(const FString& SourcePath, cons
 			if (CurrentName != AssetName)
 			{
 				FString NewPackagePath = FPaths::Combine(TargetDirectory, AssetName);
-				UEditorAssetLibrary::RenameAsset(Texture->GetPathName(), NewPackagePath);
+				// By its package name: given an object path, the editor's path conversion warns that it will stop taking one
+				UEditorAssetLibrary::RenameAsset(Texture->GetOutermost()->GetName(), NewPackagePath);
 			}
 
 			return Texture;
@@ -2530,7 +2531,8 @@ USoundWave* UStoryFlowImporter::ImportAudioAsset(const FString& SourcePath, cons
 			if (CurrentName != AssetName)
 			{
 				FString NewPackagePath = FPaths::Combine(TargetDirectory, AssetName);
-				UEditorAssetLibrary::RenameAsset(Sound->GetPathName(), NewPackagePath);
+				// By its package name, as the texture above
+				UEditorAssetLibrary::RenameAsset(Sound->GetOutermost()->GetName(), NewPackagePath);
 			}
 
 			UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Successfully imported audio: %s"), *AssetName);
