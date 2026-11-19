@@ -1,6 +1,7 @@
 // Copyright 2026 StoryFlow. All Rights Reserved.
 
 #include "Import/SStoryFlowLeftoversDialog.h"
+#include "Import/StoryFlowReconcilePrivate.h"
 #include "StoryFlowRuntime.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
@@ -223,6 +224,8 @@ void SStoryFlowLeftoversDialog::Open(const FString& ContentPath)
 		Notify(TEXT("Clean Up Leftovers can't run during Play In Editor. Stop playing, then try again."));
 		return;
 	}
+	// Until the registry has found every asset, a leftover can be missing and an asset left alone can look gone
+	StoryFlowReconcilePrivate::WaitForAssetRegistry();
 	const TWeakObjectPtr<UStoryFlowProjectAsset> Project = StoryFlowSyncedProject(ContentPath);
 	if (!Project.IsValid())
 	{

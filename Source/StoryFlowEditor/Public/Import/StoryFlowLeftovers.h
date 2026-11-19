@@ -47,9 +47,9 @@ STORYFLOWEDITOR_API void StoryFlowPairLeftovers(TArray<FStoryFlowLeftover>& Left
  * folder's SF_Project is read again, so the registry no longer counts it as a user, a leftover nothing uses is removed as
  * a sync removes an asset and its emptied folders are pruned. One something uses moves those references to its pair with
  * the editor's own Replace References (UEditorAssetLibrary::ConsolidateAssets), which leaves a redirector to the pair in
- * its place. Only when the editor can do that without asking anything: no C++ class default refers to it and revision
- * control or a read-only file stops neither its file nor one that uses it. Any other one is kept, and the report says
- * why and what uses it. A leftover gone since it was found, or no longer where a leftover can be, is left alone.
+ * its place. Only when the editor can do that without asking anything: no C++ class default refers to it, revision
+ * control or a read-only file stops neither its file nor one that uses it, and no loaded user has unsaved changes, which
+ * that would save. Any other one is kept, and the report says why and what uses it. A leftover gone since it was found, or no longer where a leftover can be, is left alone.
  * Nothing is done during Play In Editor. Logs the report.
  */
 STORYFLOWEDITOR_API FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TArray<FStoryFlowLeftover>& Chosen);
@@ -57,7 +57,8 @@ STORYFLOWEDITOR_API FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TA
 /**
  * Leave these leftovers alone from now on, as the user chose in Clean Up Leftovers: Project's IgnoredLeftovers lists them,
  * so neither a sync's count nor the command offers them again. The list forgets what the record owns again or is gone,
- * and Project is saved the way a sync saves it when the list changed.
+ * but nothing while the asset registry is still discovering assets, and Project is saved the way a sync saves it when the
+ * list changed.
  */
 STORYFLOWEDITOR_API void StoryFlowLeaveLeftoversAlone(UStoryFlowProjectAsset& Project, const TArray<FStoryFlowLeftover>& LeftAlone);
 

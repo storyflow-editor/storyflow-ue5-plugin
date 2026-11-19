@@ -15,6 +15,15 @@ namespace StoryFlowReconcilePrivate
 	/** True when the asset is of a class the import makes for Kind. */
 	bool IsOfKind(const FAssetData& Asset, EStoryFlowOwnedKind Kind);
 
+	/**
+	 * Whether the asset registry is still discovering assets, as it does after the editor starts: until it is done, an
+	 * asset it can't find may only be one it has not found yet.
+	 */
+	bool IsAssetRegistryLoading();
+
+	/** Wait until the asset registry has discovered every asset, as an import does before it judges where any asset is. */
+	void WaitForAssetRegistry();
+
 	/** "A", "A and B", "A, B and C". */
 	FString JoinNames(const TArray<FString>& Names);
 
@@ -50,7 +59,8 @@ namespace StoryFlowReconcilePrivate
 
 	/**
 	 * Drop from Project's IgnoredLeftovers each object its ownership record owns again and each one gone, following a
-	 * redirector a move by hand left. True when the list changed.
+	 * redirector a move by hand left. Nothing while the asset registry is still discovering assets, when one not found
+	 * yet would look gone. True when the list changed.
 	 */
 	bool DropStaleIgnoredLeftovers(UStoryFlowProjectAsset& Project);
 }

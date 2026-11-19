@@ -17,6 +17,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/RedirectCollector.h"
+#include "ObjectTools.h"
 #include "Sound/SoundBase.h"
 
 namespace StoryFlowLeftoversPrivate
@@ -274,8 +275,9 @@ namespace StoryFlowLeftoversPrivate
 	 * Point what uses the leftover at its pair with the editor's own Replace References, UEditorAssetLibrary::
 	 * ConsolidateAssets, which saves every loaded user and leaves in the leftover's place a redirector to the pair, for the
 	 * users it did not load. Only when the editor asks nothing on the way: no C++ class default refers to the leftover, and
-	 * revision control or a read-only file stops neither its file nor a user's. False, with OutBlocker saying what keeps
-	 * the leftover, when it stays.
+	 * revision control or a read-only file stops neither its file nor a user's. Never when a loaded user has unsaved
+	 * changes, which that save would write without asking. False, with OutBlocker saying what keeps the leftover, when it
+	 * stays.
 	 */
 	bool MoveReferencesToPair(const FTarget& Target, const TArray<FString>& Users, const TMap<FName, FString>& CodeUses, FString& OutBlocker)
 	{
@@ -316,6 +318,35 @@ namespace StoryFlowLeftoversPrivate
 		if (!Leftover || !Current)
 		{
 			OutBlocker += TEXT(", and it or its pair could not be loaded");
+			return false;
+		}
+		// Replace References saves every package it points at the pair, so the user's unsaved changes there would be saved
+		// with it. A user loaded with such changes keeps the leftover, as does one only in memory.
+		TArray<FString> Unsaved;
+		for (const FString& User : Users)
+		{
+			const UPackage* Loaded = FindPackage(nullptr, *User);
+			if (Loaded && Loaded->IsDirty())
+			{
+				Unsaved.AddUnique(User);
+			}
+		}
+		bool bReferenced = false;
+		bool bReferencedByUndo = false;
+		FReferencerInformationList InMemory;
+		ObjectTools::GatherObjectReferencersForDeletion(Leftover, bReferenced, bReferencedByUndo, &InMemory);
+		for (const FReferencerInformation& Reference : InMemory.ExternalReferences)
+		{
+			const UPackage* Loaded = Reference.Referencer ? Reference.Referencer->GetOutermost() : nullptr;
+			if (Loaded && Loaded != Leftover->GetOutermost() && Loaded->IsDirty())
+			{
+				Unsaved.AddUnique(Loaded->GetName());
+			}
+		}
+		if (Unsaved.Num() > 0)
+		{
+			OutBlocker += FString::Printf(TEXT(", and %s %s unsaved changes. Save or discard them, then run Clean Up Leftovers again"),
+				*JoinNames(Unsaved), Unsaved.Num() == 1 ? TEXT("has") : TEXT("have"));
 			return false;
 		}
 		// A package not fully loaded makes the editor ask to load it

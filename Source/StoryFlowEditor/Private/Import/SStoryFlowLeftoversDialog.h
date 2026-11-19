@@ -27,9 +27,10 @@ public:
 	void Construct(const FArguments& InArgs);
 
 	/**
-	 * Clean Up Leftovers..., the toolbar command, for the output folder ContentPath: find and pair what earlier syncs left
-	 * there and list it in the dialog. Once Remove is pressed, clean up the ticked leftovers and leave the unticked ones
-	 * alone, so syncs stop counting them. During Play In Editor, or with nothing to clean up, it only says so.
+	 * Clean Up Leftovers..., the toolbar command, for the output folder ContentPath: once the asset registry has found
+	 * every asset, find and pair what earlier syncs left there and list it in the dialog. Once Remove is pressed, clean up
+	 * the ticked leftovers and leave the unticked ones alone, so syncs stop counting them. During Play In Editor, or with
+	 * nothing to clean up, it only says so.
 	 */
 	static void Open(const FString& ContentPath);
 

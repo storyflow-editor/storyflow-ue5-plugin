@@ -108,3 +108,9 @@ private:
 
 /** Tests only: the next sync of a build from an older StoryFlow Editor logs its once-a-session note again. */
 void StoryFlowResetOlderEditorNote();
+
+/**
+ * Tests only: while bLoading is set, the asset registry counts as still discovering assets (true) or as done (false), as
+ * it does after the editor starts. Unset, it counts as it is.
+ */
+void StoryFlowSetAssetRegistryLoadingForTests(const TOptional<bool>& bLoading);

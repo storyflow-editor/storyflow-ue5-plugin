@@ -23,6 +23,7 @@
 #include "Misc/Paths.h"
 #include "Misc/RedirectCollector.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/SecureHash.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -844,7 +845,8 @@ bool FStoryFlowLeftoversSyncCountsThemTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("the sync reconciled"), Report.NotReconciledReason.IsEmpty());
 	TestEqual(TEXT("it counts the leftovers"), Report.Leftovers, 5);
-	TestTrue(TEXT("its summary names the command"), Report.Summary().Contains(TEXT("Earlier syncs left 5 assets that no sync tracks. To review them, choose Clean Up Leftovers...")));
+	TestTrue(TEXT("its summary names the command and where it is"),
+		Report.Summary().Contains(TEXT("Earlier syncs left 5 assets that no sync tracks. To review them, choose Clean Up Leftovers... in the menu beside the Sync button on the toolbar.")));
 
 	TArray<FStoryFlowLeftover> Leftovers = StoryFlowFindLeftovers(ContentRoot, *Project);
 	StoryFlowPairLeftovers(Leftovers, *Project);
@@ -1072,6 +1074,144 @@ bool FStoryFlowLeftoversUntickedStaysTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("the list forgets what is gone"), Project->IgnoredLeftovers.Contains(SideObject));
 		TestFalse(TEXT("and is saved with the record"), Project->GetOutermost()->IsDirty());
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLeftoversRemoveWhileRegistryLoadsTest,
+	"StoryFlow.Reconcile.Leftovers.RemoveWhileRegistryLoads",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowLeftoversRemoveWhileRegistryLoadsTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLeftoversTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		StoryFlowSetAssetRegistryLoadingForTests({});
+		CleanUp();
+	};
+
+	// Project A, then project B into the same folder: B's record leaves A's assets alone
+	FStoryFlowReconcileReport Report;
+	FBuild A;
+	A.Script(TEXT("a/one.json"), IntroId, { TEXT("n_one") }).Character(Hero, TEXT("characters\\a.sfc")).Sound(TEXT("audio/a.wav"));
+	UStoryFlowProjectAsset* Project = Sync(*this, A, Report);
+	if (!TestNotNull(TEXT("project A syncs"), Project))
+	{
+		return false;
+	}
+	TArray<FString> ObjectsOfA;
+	for (const FStoryFlowOwnedEntry& Entry : Project->OwnedEntries)
+	{
+		ObjectsOfA.Add(Entry.Object);
+	}
+	FBuild B;
+	B.ExportingProject = OtherProjectId;
+	B.Script(TEXT("b/two.json"), SideId, { TEXT("n_two") }).Character(Villain, TEXT("characters\\b.sfc")).Sound(TEXT("audio/b.wav"));
+	Project = Sync(*this, B.At(SecondExport), Report);
+	if (!TestNotNull(TEXT("project B syncs"), Project)
+		|| !TestTrue(TEXT("A's three assets are left alone"), ObjectsOfA.Num() == 3 && !ObjectsOfA.ContainsByPredicate([Project](const FString& Object) { return !Project->IgnoredLeftovers.Contains(Object); })))
+	{
+		return false;
+	}
+	// One more A left, whose asset the registry has not found yet, as just after the editor starts
+	const FString Undiscovered = Under(TEXT("Data/a/later.later"));
+	Project->IgnoredLeftovers.Add(Undiscovered);
+
+	// A character the user keeps in the output folder, the one leftover, which the user leaves unticked
+	UStoryFlowCharacterAsset* Mine = NewObject<UStoryFlowCharacterAsset>(CreatePackage(*Under(TEXT("Mine/MyHero"))), TEXT("MyHero"), RF_Public | RF_Standalone);
+	FAssetRegistryModule::AssetCreated(Mine);
+	if (!TestTrue(TEXT("the user's character is saved"), Save(Mine)))
+	{
+		return false;
+	}
+	const TArray<FStoryFlowLeftover> Unticked = StoryFlowFindLeftovers(ContentRoot, *Project);
+	if (!TestTrue(TEXT("the user's character is the one leftover"), Unticked.Num() == 1 && FindLeftover(Unticked, Under(TEXT("Mine/MyHero")))))
+	{
+		return false;
+	}
+
+	// Remove is pressed while the registry still discovers assets
+	StoryFlowSetAssetRegistryLoadingForTests(true);
+	StoryFlowLeaveLeftoversAlone(*Project, Unticked);
+	TestTrue(TEXT("the unticked character is left alone"), Project->IgnoredLeftovers.Contains(LeftoverObject(Unticked, Under(TEXT("Mine/MyHero")))));
+	for (const FString& Object : ObjectsOfA)
+	{
+		TestTrue(*FString::Printf(TEXT("A's %s is still left alone"), *Object), Project->IgnoredLeftovers.Contains(Object));
+	}
+	TestTrue(TEXT("so is the one the registry has not found yet"), Project->IgnoredLeftovers.Contains(Undiscovered));
+	TestFalse(TEXT("the list is saved"), Project->GetOutermost()->IsDirty());
+
+	// Once the registry has found every asset, only what is really gone leaves the list
+	StoryFlowSetAssetRegistryLoadingForTests(false);
+	StoryFlowLeaveLeftoversAlone(*Project, {});
+	TestFalse(TEXT("an asset still missing once the registry is done is gone"), Project->IgnoredLeftovers.Contains(Undiscovered));
+	for (const FString& Object : ObjectsOfA)
+	{
+		TestTrue(*FString::Printf(TEXT("A's %s, still there, stays left alone"), *Object), Project->IgnoredLeftovers.Contains(Object));
+	}
+	TestFalse(TEXT("and the list is saved"), Project->GetOutermost()->IsDirty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLeftoversKeepWhenUserUnsavedTest,
+	"StoryFlow.Reconcile.Leftovers.KeepWhenUserUnsaved",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowLeftoversKeepWhenUserUnsavedTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLeftoversTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	TWeakObjectPtr<UStoryFlowProjectAsset> UserHero;
+	FStoryFlowReconcileReport Report;
+	UStoryFlowProjectAsset* Project = SyncWithLeftovers(*this, Report, [this, &UserHero](UStoryFlowProjectAsset& First)
+	{
+		UStoryFlowCharacterAsset* HeroAsset = First.Characters.FindRef(TEXT("characters\\hero.sfc"));
+		UserHero = HeroAsset ? SaveUserAssetHolding(HeroAsset, TEXT("UserHero")) : nullptr;
+		return TestTrue(TEXT("an asset of the user's holds the hero"), UserHero.IsValid());
+	});
+	if (!Project)
+	{
+		return false;
+	}
+	const FString UserHeroPackage = UserHero->GetOutermost()->GetName();
+	TWeakObjectPtr<UStoryFlowCharacterAsset> OldHeroAsset = Cast<UStoryFlowCharacterAsset>(UserHero->Characters.FindRef(TEXT("held")));
+
+	// The user has an edit of that asset they have not saved
+	UserHero->StartupScript = TEXT("an edit not saved yet");
+	UserHero->MarkPackageDirty();
+	const FMD5Hash UserFileBefore = FMD5Hash::HashFile(*PackageFile(UserHeroPackage));
+	const FMD5Hash OldHeroFileBefore = FMD5Hash::HashFile(*PackageFile(OldHero));
+
+	TArray<FStoryFlowLeftover> Leftovers = StoryFlowFindLeftovers(ContentRoot, *Project);
+	StoryFlowPairLeftovers(Leftovers, *Project);
+	const FStoryFlowLeftover* OldHeroLeftover = FindLeftover(Leftovers, OldHero);
+	if (!TestNotNull(TEXT("the old hero is a leftover"), OldHeroLeftover) || !TestEqual(TEXT("paired with the hero now"), OldHeroLeftover->PairedWith, NewHero))
+	{
+		return false;
+	}
+	AddExpectedMessage(FString::Printf(TEXT("Kept %s: an earlier sync left it behind, but %s still uses it, and %s has unsaved changes. Save or discard them, then run Clean Up Leftovers again"),
+		*OldHero, *UserHeroPackage, *UserHeroPackage), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	Report = StoryFlowCleanUpLeftovers({ *OldHeroLeftover });
+
+	TestTrue(TEXT("the old hero stays"), HasAssetAt(OldHero));
+	if (TestTrue(TEXT("the user's asset is still there"), UserHero.IsValid()))
+	{
+		TestTrue(TEXT("and still holds the old hero"), OldHeroAsset.IsValid() && UserHero->Characters.FindRef(TEXT("held")) == OldHeroAsset.Get());
+		TestTrue(TEXT("its edit is still unsaved"), UserHero->GetOutermost()->IsDirty());
+	}
+	TestTrue(TEXT("nothing saved the user's file"), FMD5Hash::HashFile(*PackageFile(UserHeroPackage)) == UserFileBefore);
+	TestTrue(TEXT("nor the old hero's"), FMD5Hash::HashFile(*PackageFile(OldHero)) == OldHeroFileBefore);
+	if (TestEqual(TEXT("one kept"), Report.Kept.Num(), 1))
+	{
+		TestTrue(TEXT("saying to save or discard the changes first"), Report.Kept[0].Contains(TEXT("Save or discard them, then run Clean Up Leftovers again")));
+	}
+	TestEqual(TEXT("nothing removed"), Report.Removed.Num(), 0);
 	return true;
 }
 

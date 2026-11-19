@@ -35,6 +35,30 @@ namespace StoryFlowReconcilePrivate
 	/** Whether this session has logged that a newer StoryFlow Editor enables cleanup. */
 	bool bOlderEditorNoteLogged = false;
 
+	/** Tests only: when set, whether the asset registry counts as still discovering assets. */
+	TOptional<bool> RegistryLoadingForTests;
+
+	bool IsAssetRegistryLoading()
+	{
+		return RegistryLoadingForTests.IsSet() ? RegistryLoadingForTests.GetValue() : IAssetRegistry::GetChecked().IsLoadingAssets();
+	}
+
+	void WaitForAssetRegistry()
+	{
+		IAssetRegistry& Registry = IAssetRegistry::GetChecked();
+		if (Registry.IsLoadingAssets())
+		{
+			if (Registry.IsSearchAsync() && Registry.IsSearchAllAssets())
+			{
+				Registry.WaitForCompletion();
+			}
+			else
+			{
+				Registry.SearchAllAssets(/*bSynchronousSearch*/ true);
+			}
+		}
+	}
+
 	constexpr int32 KindCount = 4;
 
 	int32 KindIndex(EStoryFlowOwnedKind Kind)
@@ -392,6 +416,12 @@ namespace StoryFlowReconcilePrivate
 
 	bool DropStaleIgnoredLeftovers(UStoryFlowProjectAsset& Project)
 	{
+		// An asset the registry has not found yet is not gone: dropping it would end for good what keeps another project's
+		// assets out of the leftovers
+		if (IsAssetRegistryLoading())
+		{
+			return false;
+		}
 		IAssetRegistry& Registry = IAssetRegistry::GetChecked();
 		TSet<FName> Owned;
 		for (const FStoryFlowOwnedEntry& Entry : Project.OwnedEntries)
@@ -417,7 +447,7 @@ namespace StoryFlowReconcilePrivate
 	/** What a reconciling sync says of the leftovers it counts, naming the command that cleans them up. */
 	FString LeftoversNote(int32 Count)
 	{
-		return FString::Printf(TEXT("Earlier syncs left %d %s that no sync tracks. To review %s, choose Clean Up Leftovers... in the StoryFlow Editor menu on the toolbar."),
+		return FString::Printf(TEXT("Earlier syncs left %d %s that no sync tracks. To review %s, choose Clean Up Leftovers... in the menu beside the Sync button on the toolbar."),
 			Count, Count == 1 ? TEXT("asset") : TEXT("assets"), Count == 1 ? TEXT("it") : TEXT("them"));
 	}
 }
@@ -627,22 +657,6 @@ struct FStoryFlowReconcile::FImpl
 			return EStoryFlowEntryLocation::Outside;
 		}
 		return Asset.PackageName == FSoftObjectPath(Entry.Object).GetLongPackageFName() ? EStoryFlowEntryLocation::Inside : EStoryFlowEntryLocation::InsideElsewhere;
-	}
-
-	/** Where an entry's asset is depends on every asset being known, so wait for the registry's first scan as the import does. */
-	void WaitForAssetRegistry() const
-	{
-		if (Registry.IsLoadingAssets())
-		{
-			if (Registry.IsSearchAsync() && Registry.IsSearchAllAssets())
-			{
-				Registry.WaitForCompletion();
-			}
-			else
-			{
-				Registry.SearchAllAssets(/*bSynchronousSearch*/ true);
-			}
-		}
 	}
 
 	/** The content hash of each media file the build holds, by its contents.media path. */
@@ -1605,7 +1619,8 @@ void FStoryFlowReconcile::BeforeImport(TFunction<bool()> SaveProject)
 		return;
 	}
 
-	Sync.WaitForAssetRegistry();
+	// Where an entry's asset is depends on every asset being known
+	StoryFlowReconcilePrivate::WaitForAssetRegistry();
 	Sync.Plan = StoryFlowPlanReconcile(Sync.Project, Sync.Build, [&Sync](const FStoryFlowOwnedEntry& Entry) { return Sync.Locate(Entry); }, Sync.HashBuildMedia());
 	if (!Sync.Plan.Skip.IsEmpty())
 	{
@@ -1721,4 +1736,9 @@ FString FStoryFlowReconcileReport::Summary() const
 void StoryFlowResetOlderEditorNote()
 {
 	StoryFlowReconcilePrivate::bOlderEditorNoteLogged = false;
+}
+
+void StoryFlowSetAssetRegistryLoadingForTests(const TOptional<bool>& bLoading)
+{
+	StoryFlowReconcilePrivate::RegistryLoadingForTests = bLoading;
 }
