@@ -444,11 +444,26 @@ namespace StoryFlowReconcilePrivate
 		return Project.IgnoredLeftovers.Num() != Before;
 	}
 
-	/** What a reconciling sync says of the leftovers it counts, naming the command that cleans them up. */
+	/**
+	 * What a reconciling sync says of the leftovers it counts, naming the command that cleans them up where the toolbar
+	 * shows it: its main button reads Sync while connected and Connect while not.
+	 */
 	FString LeftoversNote(int32 Count)
 	{
-		return FString::Printf(TEXT("Earlier syncs left %d %s that no sync tracks. To review %s, choose Clean Up Leftovers... in the menu beside the Sync button on the toolbar."),
-			Count, Count == 1 ? TEXT("asset") : TEXT("assets"), Count == 1 ? TEXT("it") : TEXT("them"));
+		const TCHAR* const Where = TEXT("choose Clean Up Leftovers... in the menu beside the Sync or Connect button on the toolbar.");
+		return Count == 1
+			? FString::Printf(TEXT("1 asset in the output folder is tracked by no sync: an earlier sync left it or it was imported on its own. To review it, %s"), Where)
+			: FString::Printf(TEXT("%d assets in the output folder are tracked by no sync: earlier syncs left them or they were imported on their own. To review them, %s"), Count, Where);
+	}
+
+	/** "A" for one item, "A and 2 more" for three: the first of Names and how many more. */
+	FString FirstAndMore(const TArray<FString>& Names, const TCHAR* MoreNoun = TEXT(""))
+	{
+		if (Names.Num() <= 1)
+		{
+			return Names.Num() == 1 ? Names[0] : FString();
+		}
+		return FString::Printf(TEXT("%s and %d more%s"), *Names[0], Names.Num() - 1, MoreNoun);
 	}
 }
 

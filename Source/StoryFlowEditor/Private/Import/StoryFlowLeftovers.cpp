@@ -24,8 +24,8 @@ namespace StoryFlowLeftoversPrivate
 {
 	constexpr EStoryFlowOwnedKind Kinds[] = { EStoryFlowOwnedKind::Script, EStoryFlowOwnedKind::Character, EStoryFlowOwnedKind::DataAsset, EStoryFlowOwnedKind::Media };
 
-	/** Why a leftover is one, in the report's lines. */
-	const TCHAR* const LeftBehind = TEXT("an earlier sync left it behind");
+	/** Why a leftover is one, in the report's lines: an earlier sync left it, or it was imported on its own. */
+	const TCHAR* const LeftBehind = TEXT("no sync tracks it");
 
 	/**
 	 * True for a package a leftover may be at: anywhere under the output folder ContentPath, where every version of the
@@ -423,6 +423,9 @@ TArray<FStoryFlowLeftover> StoryFlowFindLeftovers(const FString& InContentPath, 
 	const TArray<FAssetData> Assets = FindUnder({ UStoryFlowScriptAsset::StaticClass(), UStoryFlowCharacterAsset::StaticClass(), UStoryFlowDataAssetAsset::StaticClass(), UTexture::StaticClass(), USoundBase::StaticClass() });
 	const TSet<FName> Held = ProjectPackages(Project);
 	const FName ProjectPackage = Project.GetOutermost()->GetFName();
+	// With the output folder at the root of the content (/Game), a texture or sound from any build folder anywhere in the
+	// project could be the user's own art: media are offered only from an output folder of their own
+	const bool bOutputIsContentRoot = !ContentPath.RightChop(1).Contains(TEXT("/"));
 	TArray<FStoryFlowLeftover> Leftovers;
 	for (const FAssetData& Asset : Assets)
 	{
@@ -430,7 +433,7 @@ TArray<FStoryFlowLeftover> StoryFlowFindLeftovers(const FString& InContentPath, 
 		const TOptional<EStoryFlowOwnedKind> Kind = KindOf(Asset);
 		if (!Kind || Held.Contains(Asset.PackageName) || !IsLeftoverPlace(PackageName, ContentPath)
 			|| OtherOutputFolders.ContainsByPredicate([&PackageName](const FString& Folder) { return PackageName.StartsWith(Folder, ESearchCase::IgnoreCase); })
-			|| (*Kind == EStoryFlowOwnedKind::Media && !ImportedFromBuild(Asset)))
+			|| (*Kind == EStoryFlowOwnedKind::Media && (bOutputIsContentRoot || !ImportedFromBuild(Asset))))
 		{
 			continue;
 		}
@@ -514,9 +517,21 @@ FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TArray<FStoryFlowLefto
 	// Scripts, characters and Data Assets before media, which they hold
 	Targets.StableSort([](const FTarget& A, const FTarget& B) { return A.Leftover.Kind < B.Leftover.Kind; });
 	TMap<FString, TSet<FString>> TouchedFolders;
+	// What each output folder's project holds now: a sync may have taken a leftover on since the list was made
+	TMap<FString, TSet<FName>> HeldNow;
 	for (const FTarget& Target : Targets)
 	{
 		const FString PackageName = Target.Asset.PackageName.ToString();
+		if (!HeldNow.Contains(Target.ContentPath))
+		{
+			const UStoryFlowProjectAsset* Project = Cast<UStoryFlowProjectAsset>(ProjectAssetAt(Target.ContentPath).GetAsset());
+			HeldNow.Add(Target.ContentPath, Project ? ProjectPackages(*Project) : TSet<FName>());
+		}
+		if (HeldNow.FindChecked(Target.ContentPath).Contains(Target.Asset.PackageName))
+		{
+			Report.Kept.Add(FString::Printf(TEXT("Kept %s: a sync tracks it now, so it is no leftover."), *PackageName));
+			continue;
+		}
 		const TArray<FString> Users = UsersOf(Target.Asset.PackageName);
 		FString Blocker;
 		if (Users.Num() > 0 && !Target.Leftover.PairedWith.IsEmpty())

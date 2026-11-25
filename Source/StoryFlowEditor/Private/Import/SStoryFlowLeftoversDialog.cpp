@@ -132,7 +132,7 @@ void SStoryFlowLeftoversDialog::Construct(const FArguments& InArgs)
 			[
 				SNew(STextBlock)
 				.AutoWrapText(true)
-				.Text(FText::Format(LOCTEXT("Explanation", "Earlier syncs left these assets in {0}, and no sync tracks them. Remove takes away each ticked one that nothing uses. A ticked one in use goes only when it has a pair, and what uses it then uses the pair. Unticked ones stay, and syncs stop counting them. Anything that can't go stays, and the Output Log says why."),
+				.Text(FText::Format(LOCTEXT("Explanation", "No sync tracks these assets in {0}: earlier syncs left them or they were imported on their own. Remove takes away each ticked one that nothing uses. A ticked one in use goes only when it has a pair, and what uses it then uses the pair. Unticked ones stay, and syncs stop counting them. Anything that can't go stays, and the Output Log says why."),
 					FText::FromString(InArgs._ContentPath)))
 			]
 			+ SVerticalBox::Slot()
@@ -235,7 +235,7 @@ void SStoryFlowLeftoversDialog::Open(const FString& ContentPath)
 	TArray<FStoryFlowLeftover> Leftovers = StoryFlowFindLeftovers(ContentPath, *Project);
 	if (Leftovers.Num() == 0)
 	{
-		Notify(FString::Printf(TEXT("Nothing to clean up: earlier syncs left nothing in %s."), *ContentPath));
+		Notify(FString::Printf(TEXT("Nothing to clean up in %s."), *ContentPath));
 		return;
 	}
 	StoryFlowPairLeftovers(Leftovers, *Project);

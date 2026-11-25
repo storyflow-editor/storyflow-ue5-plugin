@@ -12,9 +12,9 @@ class ITableRow;
 class SWindow;
 
 /**
- * The Clean Up Leftovers dialog: what earlier syncs left in the output folder, each with its path, kind, what uses it and
- * its pair, ticked to go. Nothing happens unless its Remove button is pressed, which cleans up the ticked leftovers and
- * leaves the unticked ones alone from now on.
+ * The Clean Up Leftovers dialog: what no sync tracks in the output folder (what earlier syncs left and scripts imported
+ * on their own), each with its path, kind, what uses it and its pair, ticked to go. Nothing happens unless its Remove
+ * button is pressed, which cleans up the ticked leftovers and leaves the unticked ones alone from now on.
  */
 class SStoryFlowLeftoversDialog : public SCompoundWidget
 {
@@ -28,7 +28,7 @@ public:
 
 	/**
 	 * Clean Up Leftovers..., the toolbar command, for the output folder ContentPath: once the asset registry has found
-	 * every asset, find and pair what earlier syncs left there and list it in the dialog. Once Remove is pressed, clean up
+	 * every asset, find and pair the leftovers there and list them in the dialog. Once Remove is pressed, clean up
 	 * the ticked leftovers and leave the unticked ones alone, so syncs stop counting them. During Play In Editor, or with
 	 * nothing to clean up, it only says so.
 	 */

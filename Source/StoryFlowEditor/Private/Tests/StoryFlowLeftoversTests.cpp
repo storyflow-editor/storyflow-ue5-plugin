@@ -433,7 +433,7 @@ namespace StoryFlowLeftoversTestHelpers
 	}
 
 	/** The line Live Sync logs for 5 leftovers, naming the command. */
-	const TCHAR* const FiveLeftoversNote = TEXT("Earlier syncs left 5 assets that no sync tracks. To review them, choose Clean Up Leftovers");
+	const TCHAR* const FiveLeftoversNote = TEXT("5 assets in the output folder are tracked by no sync: earlier syncs left them or they were imported on their own. To review them, choose Clean Up Leftovers");
 
 	/**
 	 * Sync a project as a writer did before and after updating StoryFlow Editor: two builds from the older one, then one
@@ -747,7 +747,7 @@ bool FStoryFlowLeftoversConsolidateUsedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("its pair is the hero now"), OldHeroLeftover->PairedWith, NewHero);
 
 	// The theme has no pair, so it stays while the user's asset holds it
-	AddExpectedMessage(FString::Printf(TEXT("Kept %s: an earlier sync left it behind, but %s still uses it"), *OldTheme, *UserThemePackage),
+	AddExpectedMessage(FString::Printf(TEXT("Kept %s: no sync tracks it, but %s still uses it"), *OldTheme, *UserThemePackage),
 		ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	Report = StoryFlowCleanUpLeftovers(Leftovers);
 
@@ -759,7 +759,7 @@ bool FStoryFlowLeftoversConsolidateUsedTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("its file names the hero now, as the registry reads it"), ReferencersOf(NewHero).Contains(FName(*UserHeroPackage)));
 	TestEqual(TEXT("a soft path to the old hero leads to the hero now"),
 		GRedirectCollector.GetAssetPathRedirection(FSoftObjectPath(OldHero + TEXT(".") + FPackageName::GetShortName(OldHero))).ToString(), FSoftObjectPath(CurrentHero).ToString());
-	TestTrue(TEXT("listed as removed, naming its pair"), AnyLineContains(Report.Removed, FString::Printf(TEXT("Removed %s: an earlier sync left it behind, and what used it now uses %s."), *OldHero, *NewHero)));
+	TestTrue(TEXT("listed as removed, naming its pair"), AnyLineContains(Report.Removed, FString::Printf(TEXT("Removed %s: no sync tracks it, and what used it now uses %s."), *OldHero, *NewHero)));
 
 	TestTrue(TEXT("the old theme stays"), HasAssetAt(OldTheme));
 	TestTrue(TEXT("listed as kept, naming what uses it"), AnyLineContains(Report.Kept, UserThemePackage));
@@ -805,7 +805,7 @@ bool FStoryFlowLeftoversKeepWhenReferencesCantMoveTest::RunTest(const FString& P
 	{
 		return false;
 	}
-	AddExpectedMessage(FString::Printf(TEXT("Kept %s: an earlier sync left it behind, but %s still uses it, and its references can't move to %s because"), *OldHero, *UserHeroPackage, *NewHero),
+	AddExpectedMessage(FString::Printf(TEXT("Kept %s: no sync tracks it, but %s still uses it, and its references can't move to %s because"), *OldHero, *UserHeroPackage, *NewHero),
 		ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	Report = StoryFlowCleanUpLeftovers({ *OldHeroLeftover });
 
@@ -846,7 +846,7 @@ bool FStoryFlowLeftoversSyncCountsThemTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the sync reconciled"), Report.NotReconciledReason.IsEmpty());
 	TestEqual(TEXT("it counts the leftovers"), Report.Leftovers, 5);
 	TestTrue(TEXT("its summary names the command and where it is"),
-		Report.Summary().Contains(TEXT("Earlier syncs left 5 assets that no sync tracks. To review them, choose Clean Up Leftovers... in the menu beside the Sync button on the toolbar.")));
+		Report.Summary().Contains(TEXT("5 assets in the output folder are tracked by no sync: earlier syncs left them or they were imported on their own. To review them, choose Clean Up Leftovers... in the menu beside the Sync or Connect button on the toolbar.")));
 
 	TArray<FStoryFlowLeftover> Leftovers = StoryFlowFindLeftovers(ContentRoot, *Project);
 	StoryFlowPairLeftovers(Leftovers, *Project);
@@ -1195,7 +1195,7 @@ bool FStoryFlowLeftoversKeepWhenUserUnsavedTest::RunTest(const FString& Paramete
 	{
 		return false;
 	}
-	AddExpectedMessage(FString::Printf(TEXT("Kept %s: an earlier sync left it behind, but %s still uses it, and %s has unsaved changes. Save or discard them, then run Clean Up Leftovers again"),
+	AddExpectedMessage(FString::Printf(TEXT("Kept %s: no sync tracks it, but %s still uses it, and %s has unsaved changes. Save or discard them, then run Clean Up Leftovers again"),
 		*OldHero, *UserHeroPackage, *UserHeroPackage), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	Report = StoryFlowCleanUpLeftovers({ *OldHeroLeftover });
 
@@ -1212,6 +1212,96 @@ bool FStoryFlowLeftoversKeepWhenUserUnsavedTest::RunTest(const FString& Paramete
 		TestTrue(TEXT("saying to save or discard the changes first"), Report.Kept[0].Contains(TEXT("Save or discard them, then run Clean Up Leftovers again")));
 	}
 	TestEqual(TEXT("nothing removed"), Report.Removed.Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLeftoversRemoveRechecksOwnershipTest,
+	"StoryFlow.Reconcile.Leftovers.RemoveRechecksOwnership",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowLeftoversRemoveRechecksOwnershipTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLeftoversTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	UStoryFlowProjectAsset* Project = SyncWithLeftovers(*this, Report);
+	if (!Project)
+	{
+		return false;
+	}
+	TArray<FStoryFlowLeftover> Leftovers = StoryFlowFindLeftovers(ContentRoot, *Project);
+	StoryFlowPairLeftovers(Leftovers, *Project);
+	const FString SideObject = LeftoverObject(Leftovers, Side);
+	if (!TestEqual(TEXT("five leftovers listed"), Leftovers.Num(), 5) || !TestFalse(TEXT("side is one"), SideObject.IsEmpty()))
+	{
+		return false;
+	}
+
+	// While the list is open, a sync takes side on again: the record owns it by the time Remove is pressed
+	FStoryFlowOwnedEntry& Entry = Project->OwnedEntries.AddDefaulted_GetRef();
+	Entry.Kind = EStoryFlowOwnedKind::Script;
+	Entry.Identity = SideId;
+	Entry.SourcePath = TEXT("old/side");
+	Entry.Object = SideObject;
+	Report = StoryFlowCleanUpLeftovers(Leftovers);
+
+	TestTrue(TEXT("side, which a sync tracks now, stays"), HasAssetAt(Side));
+	TestFalse(TEXT("and is not listed as removed"), AnyLineContains(Report.Removed, Side));
+	TestTrue(TEXT("its line says a sync tracks it now"), AnyLineContains(Report.Kept, Side) && AnyLineContains(Report.Kept, TEXT("a sync tracks it now")));
+	for (const FString& Old : { OldIntro, OldHero, OldHenchman, OldTheme })
+	{
+		TestFalse(*FString::Printf(TEXT("%s, still a leftover, is removed"), *Old), HasAnythingAt(Old));
+	}
+	TestEqual(TEXT("four removals"), Report.Removed.Num(), 4);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowLeftoversNoMediaAtContentRootTest,
+	"StoryFlow.Reconcile.Leftovers.NoMediaAtContentRoot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowLeftoversNoMediaAtContentRootTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLeftoversTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild Current;
+	Current.Script(TEXT("scripts/main.json"), MainId, { TEXT("n_main") });
+	UStoryFlowProjectAsset* Project = Sync(*this, Current, Report);
+	if (!TestNotNull(TEXT("the project syncs"), Project))
+	{
+		return false;
+	}
+
+	// A sound imported from a StoryFlow Editor build folder into a folder of its own, outside any synced output folder
+	const FString LooseFile = FPaths::Combine(FixtureDir(), TEXT("other/build/theme.wav"));
+	const FString LooseFolder = FString(TestRoot) / TEXT("Loose");
+	IAssetTools& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
+	if (!TestTrue(TEXT("the sound file is written"), WriteWav(LooseFile))
+		|| !TestEqual(TEXT("the sound is imported"), AssetTools.ImportAssets({ LooseFile }, LooseFolder, nullptr, false).Num(), 1))
+	{
+		return false;
+	}
+	const FString LooseSound = LooseFolder / TEXT("theme");
+
+	// With a folder of its own as the output folder, the sound counts as one a sync imported
+	TestNotNull(TEXT("in a folder of the project's own, it is a leftover"), FindLeftover(StoryFlowFindLeftovers(TestRoot, *Project), LooseSound));
+
+	// With the output folder at the root of the content, any texture or sound from any build folder could be the user's
+	// own art: none is offered
+	const TArray<FStoryFlowLeftover> AtRoot = StoryFlowFindLeftovers(TEXT("/Game"), *Project);
+	TestNull(TEXT("at /Game, it is not a leftover"), FindLeftover(AtRoot, LooseSound));
+	TestFalse(TEXT("nor is any other texture or sound"), AtRoot.ContainsByPredicate([](const FStoryFlowLeftover& Leftover) { return Leftover.Kind == EStoryFlowOwnedKind::Media; }));
 	return true;
 }
 

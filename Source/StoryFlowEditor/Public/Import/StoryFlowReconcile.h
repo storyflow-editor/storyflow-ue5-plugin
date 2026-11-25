@@ -28,8 +28,9 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
 	bool bReasonAlreadyShown = false;
 
 	/**
-	 * Assets earlier syncs left behind that the record does not list, as a sync that reconciled counts them
-	 * (StoryFlowFindLeftovers). Summary() and the log then name Clean Up Leftovers.
+	 * Assets in the output folder that the record does not list, as a sync that reconciled counts them
+	 * (StoryFlowFindLeftovers): what syncs from before the record left and scripts imported on their own. Summary() and
+	 * the log then name Clean Up Leftovers.
 	 */
 	int32 Leftovers = 0;
 
