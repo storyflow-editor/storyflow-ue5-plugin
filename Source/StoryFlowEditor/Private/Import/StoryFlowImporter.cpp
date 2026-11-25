@@ -266,6 +266,21 @@ namespace
 	}
 
 	/**
+	 * True for one of the build's own files: project.json and the sidecars beside it, at the build's root only. A script
+	 * in a folder may have the same name (act1/characters.json) and is imported as any other.
+	 */
+	bool IsBuildSidecar(const FString& BuildRelativePath)
+	{
+		const FString Path = BuildRelativePath.Replace(TEXT("\\"), TEXT("/"));
+		return Path == TEXT("project.json")
+			|| Path == TEXT("global-variables.json")
+			|| Path == TEXT("characters.json")
+			|| Path == TEXT("character-index.json")
+			|| Path == TEXT("localization.json")
+			|| Path == TEXT("data-assets.json");
+	}
+
+	/**
 	 * While a project import runs, its reconcile, which refuses it paths where an asset of another item could not be
 	 * moved aside (GetRefusedImportPaths) and items another moved item claimed the path of (RefusalOf).
 	 */
@@ -1091,22 +1106,15 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 
 	for (const FString& ScriptFile : ScriptFiles)
 	{
-		FString Filename = FPaths::GetCleanFilename(ScriptFile);
-
-		// Skip non-script files
-		if (Filename == TEXT("project.json") ||
-			Filename == TEXT("global-variables.json") ||
-			Filename == TEXT("characters.json") ||
-			Filename == TEXT("character-index.json") ||
-			Filename == TEXT("localization.json") ||
-			Filename == TEXT("data-assets.json"))
-		{
-			continue;
-		}
-
 		// Calculate relative path without .json extension
 		FString RelativePath = ScriptFile;
 		FPaths::MakePathRelativeTo(RelativePath, *(BuildDirectory + TEXT("/")));
+
+		// Skip the build's own files, at its root only
+		if (IsBuildSidecar(RelativePath))
+		{
+			continue;
+		}
 		RelativePath = NormalizeScriptPath(RelativePath);
 
 		// Import script

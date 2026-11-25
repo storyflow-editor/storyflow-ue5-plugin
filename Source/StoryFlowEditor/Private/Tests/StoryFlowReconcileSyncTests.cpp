@@ -2244,4 +2244,45 @@ bool FStoryFlowReconcileSyncSkippedSourcesTest::RunTest(const FString& Parameter
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncScriptNamedLikeASidecarTest,
+	"StoryFlow.Reconcile.Sync.ScriptNamedLikeASidecar",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncScriptNamedLikeASidecarTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	// A script in a folder, named like one of the build's own files at its root
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("act1/characters.json"), IdB).Script(TEXT("scripts/side.json"), IdC);
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	if (!TestNotNull(TEXT("the first sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the script is imported"), Project->Scripts.Contains(TEXT("act1/characters")));
+	const FStoryFlowOwnedEntry* Recorded = FindEntry(Project, IdB);
+	TestTrue(TEXT("and recorded with its asset"), Recorded && Recorded->Object == ObjectPathOf(Under(TEXT("Data/act1/characters"))));
+
+	// side is deleted: the import read and saved every listed script, so it goes
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("act1/characters.json"), IdB).At(SecondExport);
+	Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the script is still imported"), Project->Scripts.Contains(TEXT("act1/characters")));
+	TestTrue(TEXT("the sync reconciles"), Report.NotReconciledReason.IsEmpty());
+	TestFalse(TEXT("the deleted script is removed"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
+	TestEqual(TEXT("nothing kept"), Report.Kept.Num(), 0);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
