@@ -47,10 +47,12 @@ namespace StoryFlowReconcilePrivate
 	 * nothing uses it by the asset registry, by a native class default (CodeUses, from NativeDefaultsReferring) or in
 	 * memory, revision control or a read-only file does not stop its delete and the editor allows it. A redirector in
 	 * the output folder ContentPath that leads to the asset, as a move leaves one where the asset was (always under
-	 * revision control), uses it only to lead to it: it is removed first, as RemoveRedirector removes one, when nothing
-	 * uses it in turn, and otherwise OutBlocker names what still uses it. Nothing asks anything. False, with OutBlocker
-	 * saying what keeps the asset, when it stays. The registry must have read again the files that may still name it, or
-	 * a stale one counts as a user.
+	 * revision control), uses it only to lead to it. So does one there that leads to it through such a redirector, as
+	 * an earlier move's does once the asset moves again: that move loads nothing that uses a submitted asset. The chain
+	 * of them is removed first, the outermost first, each as RemoveRedirector removes one, when nothing else uses any of
+	 * them, and otherwise OutBlocker names what uses which. Nothing asks anything. False, with OutBlocker saying what
+	 * keeps the asset, when it stays. The registry must have read again the files that may still name it, or a stale one
+	 * counts as a user.
 	 */
 	bool RemoveAsset(const FAssetData& Asset, const FString& ContentPath, const TMap<FName, FString>& CodeUses, FString& OutBlocker);
 

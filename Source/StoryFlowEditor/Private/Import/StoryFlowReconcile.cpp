@@ -304,7 +304,8 @@ namespace StoryFlowReconcilePrivate
 
 	/**
 	 * The redirector alone in the package User, in the output folder ContentPath but not its Lipsync folder, that leads to
-	 * the asset, as a move leaves one where the asset was. Invalid when User is anything else.
+	 * the asset, straight or through other redirectors, as a move leaves one where the asset was. Invalid when User is
+	 * anything else.
 	 */
 	FAssetData RedirectorTo(const FAssetData& Asset, const FString& User, const FString& ContentPath)
 	{
@@ -404,19 +405,46 @@ namespace StoryFlowReconcilePrivate
 
 	bool RemoveAsset(const FAssetData& Asset, const FString& ContentPath, const TMap<FName, FString>& CodeUses, FString& OutBlocker)
 	{
-		// A redirector a move left where the asset was uses it only to lead to it
-		TArray<FAssetData> Redirectors;
-		TArray<FString> Users;
-		for (const FString& User : UsersOf(Asset.PackageName))
+		// A redirector a move left where the asset was uses it only to lead to it, and so does one an earlier move left that
+		// leads to it through that redirector: the chain of them, found from the asset outward. A package joins the chain
+		// once, so the search ends even where redirectors lead in a circle.
+		TArray<FAssetData> Chain;
+		TSet<FName> InChain;
+		// What uses the package other than the chain's redirectors, each of which joins the chain
+		const auto OthersUsing = [&Asset, &ContentPath, &Chain, &InChain](FName Package)
 		{
-			const FAssetData Redirector = RedirectorTo(Asset, User, ContentPath);
-			if (Redirector.IsValid())
+			TArray<FString> Others;
+			for (const FString& User : UsersOf(Package))
 			{
-				Redirectors.Add(Redirector);
+				if (InChain.Contains(FName(*User)))
+				{
+					continue;
+				}
+				const FAssetData Redirector = RedirectorTo(Asset, User, ContentPath);
+				if (Redirector.IsValid())
+				{
+					InChain.Add(Redirector.PackageName);
+					Chain.Add(Redirector);
+				}
+				else
+				{
+					Others.Add(User);
+				}
 			}
-			else
+			return Others;
+		};
+		const TArray<FString> Users = OthersUsing(Asset.PackageName);
+		// The first redirector of the chain something else uses, and what uses it
+		FString UsedRedirector;
+		TArray<FString> RedirectorUsers;
+		for (int32 Index = 0; Index < Chain.Num(); ++Index)
+		{
+			const FName Package = Chain[Index].PackageName;
+			TArray<FString> Others = OthersUsing(Package);
+			if (RedirectorUsers.Num() == 0 && Others.Num() > 0)
 			{
-				Users.Add(User);
+				UsedRedirector = Package.ToString();
+				RedirectorUsers = MoveTemp(Others);
 			}
 		}
 		if (Users.Num() > 0)
@@ -429,24 +457,21 @@ namespace StoryFlowReconcilePrivate
 			OutBlocker = CodeUseReason(*ClassName);
 			return false;
 		}
-		for (const FAssetData& Redirector : Redirectors)
+		if (RedirectorUsers.Num() > 0)
 		{
-			const TArray<FString> RedirectorUsers = UsersOf(Redirector.PackageName);
-			if (RedirectorUsers.Num() > 0)
-			{
-				OutBlocker = FString::Printf(TEXT("%s still %s the redirector at %s, which leads to it"), *JoinNames(RedirectorUsers),
-					RedirectorUsers.Num() == 1 ? TEXT("uses") : TEXT("use"), *Redirector.PackageName.ToString());
-				return false;
-			}
+			OutBlocker = FString::Printf(TEXT("%s still %s the redirector at %s, which leads to it"), *JoinNames(RedirectorUsers),
+				RedirectorUsers.Num() == 1 ? TEXT("uses") : TEXT("use"), *UsedRedirector);
+			return false;
 		}
 		if (!StoryFlowSourceControl::CanDelete(PackageFilename(Asset.PackageName.ToString()), OutBlocker))
 		{
 			return false;
 		}
 		// Only once no other user, class default or revision control keeps the asset, so a redirector goes only for an asset
-		// that can go
-		for (const FAssetData& Redirector : Redirectors)
+		// that can go. The outermost first: each was found after the one it leads through, and goes once nothing uses it.
+		for (int32 Index = Chain.Num() - 1; Index >= 0; --Index)
 		{
+			const FAssetData& Redirector = Chain[Index];
 			FString Why;
 			if (!RemoveRedirector(Redirector, Why))
 			{

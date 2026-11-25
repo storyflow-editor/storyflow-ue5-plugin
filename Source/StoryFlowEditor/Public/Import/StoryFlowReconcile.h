@@ -68,11 +68,11 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
  * AfterImport removes, one asset at a time, what the plan removes, once the import made and saved every listed script and
  * every item of that kind, and only what nothing uses. Every error the import logs leaves that mark: an item it could not
  * make is missing, and one it could not save has lost its ImportedSourceHash. A redirector a move left where the asset
- * was does not count as a user: it goes first when nothing uses it in turn. It prunes the folders that emptied, writes
- * the record and the aliases, counts the leftovers in the output folder and logs the report, which says why when media
- * were held. An asset it keeps goes back in the record pending, and the report says why. After a switch to another
- * project, what the previous project's record held is left alone by Clean Up Leftovers from then on (SF_Project's
- * IgnoredLeftovers).
+ * was does not count as a user, nor does one an earlier move left that leads to it through such redirectors: they go
+ * first, the outermost first, when nothing else uses them. It prunes the folders that emptied, writes the record and
+ * the aliases, counts the leftovers in the output folder and logs the report, which says why when media were held. An
+ * asset it keeps goes back in the record pending, and the report says why. After a switch to another project, what the
+ * previous project's record held is left alone by Clean Up Leftovers from then on (SF_Project's IgnoredLeftovers).
  *
  * No dialog ever opens: anything the editor would ask about first is left as it is and listed as kept. Nothing is ever
  * done during Play In Editor, to SF_Project or to anything under the output folder's Lipsync folder.
