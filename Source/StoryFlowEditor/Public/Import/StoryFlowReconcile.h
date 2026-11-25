@@ -22,6 +22,12 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
 	FString NotReconciledReason;
 
 	/**
+	 * Empty unless the sync reconciled but held its media: why it neither moved nor removed any, a data-only sync or a
+	 * media file the build lists without its file, which it names.
+	 */
+	FString MediaHeld;
+
+	/**
 	 * True when the reason was already shown this editor session: a build from an older StoryFlow Editor says so once a
 	 * session. Summary() and the log leave it out then.
 	 */
@@ -34,7 +40,11 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
 	 */
 	int32 Leftovers = 0;
 
-	/** One short line for the sync notification, or empty when there is nothing new to say. */
+	/**
+	 * A short text for the sync notification: why nothing was moved or removed, or else what was moved, removed, kept and
+	 * released ("Nothing to move or remove." when nothing was), then why media were held and the leftovers note, when
+	 * there are any. Empty only when the reason nothing was moved or removed was already shown this editor session.
+	 */
 	FString Summary() const;
 };
 
@@ -43,8 +53,9 @@ struct STORYFLOWEDITOR_API FStoryFlowReconcileReport
  * before the import changes anything, AfterImport once the import has saved what it made.
  *
  * BeforeImport reads the build and checks the gates that need no import: not in Play In Editor, a build that lists its
- * contents with valid ids and paths inside it, not older than the last one reconciled, every listed script read and
- * parsed. Then it plans (StoryFlowPlanReconcile), moves aside each vacated character, Data Asset and media asset, and
+ * contents with both sidecars beside it, valid ids and paths inside it, an export that left out no source it could not
+ * read (skippedSources), not older than the last one reconciled, every listed script read and parsed. Then it plans
+ * (StoryFlowPlanReconcile), moves aside each vacated character, Data Asset and media asset, and
  * moves the moved ones with IAssetTools::RenameAssets, so their references follow. What a refused move leaves at a path
  * the build gives to another item is moved aside last, as a vacated asset is. One that can't be moved aside never goes to
  * the item now at its path: it stays there, pending, and the import is refused at that path (GetRefusedImportPaths), so

@@ -336,7 +336,8 @@ namespace StoryFlowSourceControlTestHelpers
 		return FFileHelper::SaveStringToFile(Project, *FPaths::Combine(BuildDir, TEXT("project.json")))
 			&& FFileHelper::SaveStringToFile(TEXT(R"JSON({"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","startNode":"0","nodes":{"0":{"type":"start","id":"0"}}})JSON"), *FPaths::Combine(BuildDir, TEXT("main.json")))
 			&& FFileHelper::SaveStringToFile(Characters, *FPaths::Combine(BuildDir, TEXT("characters.json")))
-			&& FFileHelper::SaveStringToFile(Index, *FPaths::Combine(BuildDir, TEXT("character-index.json")));
+			&& FFileHelper::SaveStringToFile(Index, *FPaths::Combine(BuildDir, TEXT("character-index.json")))
+			&& FFileHelper::SaveStringToFile(TEXT(R"JSON({"dataAssets":{}})JSON"), *FPaths::Combine(BuildDir, TEXT("data-assets.json")));
 	}
 }
 

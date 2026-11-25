@@ -99,9 +99,38 @@ bool StoryFlowReadBuildInfo(const FString& BuildDir, FStoryFlowBuildInfo& Out, F
 		}
 	}
 
-	// The sidecars, read where the importer reads them. Absent is an export from before them, as the importer takes it.
-	// There but unreadable refuses, where the importer goes on without the file: a reconcile would take every
-	// character or Data Asset for deleted.
+	// The sources the export could not read and left out, written only when there are any: absent or null skipped none.
+	// Read whole or not at all: a list read in part could pass for a build that left nothing out.
+	const TSharedPtr<FJsonValue> SkippedField = Project->TryGetField(TEXT("skippedSources"));
+	if (SkippedField.IsValid() && SkippedField->Type != EJson::Null)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* SkippedValues = nullptr;
+		if (!SkippedField->TryGetArray(SkippedValues))
+		{
+			return Refuse(TEXT("The build's project.json lists its skipped sources in a shape this plugin can't read."));
+		}
+		for (const TSharedPtr<FJsonValue>& SkippedValue : *SkippedValues)
+		{
+			FString Skipped;
+			if (!SkippedValue.IsValid() || SkippedValue->Type != EJson::String || !SkippedValue->TryGetString(Skipped) || Skipped.IsEmpty())
+			{
+				return Refuse(TEXT("The build's project.json lists a skipped source that is not a path."));
+			}
+			Out.SkippedSources.Add(MoveTemp(Skipped));
+		}
+	}
+
+	// The sidecars, read where the importer reads them. Absent from a build that lists no contents is an export from
+	// before them, as the importer takes it. An export that lists its contents writes both first, so one missing then is
+	// a damaged build. There but unreadable refuses too, where the importer goes on without the file: a reconcile would
+	// take every character or Data Asset for deleted.
+	for (const TCHAR* Sidecar : { TEXT("character-index.json"), TEXT("data-assets.json") })
+	{
+		if (Out.bHasContents && !FPaths::FileExists(FPaths::Combine(BuildDir, Sidecar)))
+		{
+			return Refuse(FString::Printf(TEXT("The build is incomplete: %s is missing. Export it again from StoryFlow Editor."), Sidecar));
+		}
+	}
 	const FString CharacterIndexPath = FPaths::Combine(BuildDir, TEXT("character-index.json"));
 	if (FPaths::FileExists(CharacterIndexPath))
 	{

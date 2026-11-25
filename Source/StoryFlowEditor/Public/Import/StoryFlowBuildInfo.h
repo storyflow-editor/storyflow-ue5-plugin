@@ -44,18 +44,26 @@ struct FStoryFlowBuildInfo
 
 	/** The keys of data-assets.json's dataAssets. */
 	TSet<FString> DataAssetIds;
+
+	/**
+	 * project.json's skippedSources: the files of the StoryFlow Editor project its export could not read and left out
+	 * (an unreadable global-variables.json, character, Data Asset or UI document), project-relative as written. Empty
+	 * when the key is absent, null or empty: the export skipped nothing.
+	 */
+	TArray<FString> SkippedSources;
 };
 
 /**
  * Read the build info of the build folder BuildDir.
  *
- * A build from an older StoryFlow Editor reads with bHasContents false, and an absent character-index.json or
+ * A build from an older StoryFlow Editor reads with bHasContents false, and its absent character-index.json or
  * data-assets.json reads as empty, as the importer reads them. Script entries are kept as written, a missing or
  * malformed id included: the reconcile refuses such a build by its ids, where a dropped entry would read as a
  * deleted script.
  *
- * Returns false, with OutError naming the file and Out left empty, when project.json is missing or is not JSON, or
- * when its contents list or a sidecar is there but can't be read whole: a reconcile that saw half a build would take
- * the other half for deleted.
+ * Returns false, with OutError naming the file and Out left empty, when project.json is missing or is not JSON, when
+ * its contents list, its skippedSources list or a sidecar is there but can't be read whole, or when a build that lists
+ * its contents lacks a sidecar, which every such export writes first: a reconcile that saw half a build would take the
+ * other half for deleted.
  */
 STORYFLOWEDITOR_API bool StoryFlowReadBuildInfo(const FString& BuildDir, FStoryFlowBuildInfo& Out, FString& OutError);

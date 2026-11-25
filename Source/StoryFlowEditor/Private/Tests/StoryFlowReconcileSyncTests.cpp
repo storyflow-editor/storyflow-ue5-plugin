@@ -181,6 +181,12 @@ namespace StoryFlowReconcileSyncTestHelpers
 		TMap<FString, FString> ScriptSounds;
 		TSet<FString> MissingScripts;
 		TSet<FString> BrokenScripts;
+		/** Images listed and used whose file the build lacks, as when StoryFlow Editor can't find the file to copy. */
+		TSet<FString> MissingMedia;
+		/** The build's own files left out, as in a damaged build: "character-index.json", "data-assets.json". */
+		TSet<FString> MissingSidecars;
+		/** The sources the export could not read and left out, as project.json lists them. */
+		TArray<FString> SkippedSources;
 
 		FBuild& Script(const FString& Path, const FString& Id)
 		{
@@ -263,6 +269,16 @@ namespace StoryFlowReconcileSyncTestHelpers
 				Contents->SetArrayField(TEXT("scripts"), ScriptList);
 				Contents->SetArrayField(TEXT("media"), MediaList);
 				Project->SetObjectField(TEXT("contents"), Contents);
+				// Written only when the export skipped something, as StoryFlow Editor writes it
+				if (SkippedSources.Num() > 0)
+				{
+					TArray<TSharedPtr<FJsonValue>> SkippedList;
+					for (const FString& Source : SkippedSources)
+					{
+						SkippedList.Add(MakeShared<FJsonValueString>(Source));
+					}
+					Project->SetArrayField(TEXT("skippedSources"), SkippedList);
+				}
 			}
 			if (!WriteJson(Project, FPaths::Combine(Dir, TEXT("project.json"))))
 			{
@@ -316,7 +332,7 @@ namespace StoryFlowReconcileSyncTestHelpers
 				Entry->SetStringField(TEXT("path"), Path);
 				Registry->SetObjectField(Id, Entry);
 				// A data-only export copies no media
-				if (!bDataOnly && !WriteBmp(FPaths::Combine(Dir, Path), Shades.FindRef(Path)))
+				if (!bDataOnly && !MissingMedia.Contains(Path) && !WriteBmp(FPaths::Combine(Dir, Path), Shades.FindRef(Path)))
 				{
 					return false;
 				}
@@ -324,9 +340,12 @@ namespace StoryFlowReconcileSyncTestHelpers
 			const TSharedRef<FJsonObject> Globals = MakeShared<FJsonObject>();
 			Globals->SetObjectField(TEXT("variables"), MakeShared<FJsonObject>());
 			Globals->SetObjectField(TEXT("assets"), Registry);
+			const TSharedRef<FJsonObject> DataAssets = MakeShared<FJsonObject>();
+			DataAssets->SetObjectField(TEXT("dataAssets"), MakeShared<FJsonObject>());
 
 			return WriteJson(CharactersJson, FPaths::Combine(Dir, TEXT("characters.json")))
-				&& WriteJson(Index, FPaths::Combine(Dir, TEXT("character-index.json")))
+				&& (MissingSidecars.Contains(TEXT("character-index.json")) || WriteJson(Index, FPaths::Combine(Dir, TEXT("character-index.json"))))
+				&& (MissingSidecars.Contains(TEXT("data-assets.json")) || WriteJson(DataAssets, FPaths::Combine(Dir, TEXT("data-assets.json"))))
 				&& WriteJson(Globals, FPaths::Combine(Dir, TEXT("global-variables.json")));
 		}
 	};
@@ -1427,6 +1446,13 @@ bool FStoryFlowReconcileSyncRemoveScriptAndItsMediumTest::RunTest(const FString&
 	TestEqual(TEXT("nothing kept"), Report.Kept.Num(), 0);
 	TestEqual(TEXT("the record forgets the script"), CountEntries(Project, IdB), 0);
 	TestEqual(TEXT("and the sound"), CountEntries(Project, TEXT("sounds/side.wav")), 0);
+
+	// The script was deleted, but its sound's file may still be in the project: the sound goes because nothing uses it
+	const FString* ScriptLine = Report.Removed.FindByPredicate([&ScriptPackage](const FString& Line) { return Line.Contains(ScriptPackage); });
+	const FString* SoundLine = Report.Removed.FindByPredicate([&MediumPackage](const FString& Line) { return Line.Contains(MediumPackage); });
+	TestTrue(TEXT("the script's line says it was deleted in StoryFlow Editor"), ScriptLine && ScriptLine->Contains(TEXT("it was deleted in StoryFlow Editor")));
+	TestTrue(TEXT("the sound's line says nothing in StoryFlow Editor uses it any more"), SoundLine && SoundLine->Contains(TEXT("nothing in StoryFlow Editor uses it any more")));
+	TestFalse(TEXT("and never that it was deleted"), SoundLine && SoundLine->Contains(TEXT("deleted")));
 	return true;
 }
 
@@ -1624,6 +1650,10 @@ bool FStoryFlowReconcileSyncDataOnlyTest::RunTest(const FString& Parameters)
 	}
 	TestNotNull(TEXT("the record keeps the image it no longer lists"), FindEntry(Project, TEXT("images/old.bmp")));
 	TestNotNull(TEXT("and the listed one"), FindEntry(Project, TEXT("images/hero.bmp")));
+	// In the words the Unity and Godot plugins use
+	TestEqual(TEXT("the report says media were neither moved nor removed, because the build holds none"), Report.MediaHeld,
+		FString(TEXT("Media were neither moved nor removed: the build was exported with Data Only (Skip Assets), so it holds no media.")));
+	TestTrue(TEXT("and so does the notification"), !Report.MediaHeld.IsEmpty() && Report.Summary().Contains(Report.MediaHeld));
 	return true;
 }
 
@@ -1667,6 +1697,28 @@ bool FStoryFlowReconcileSyncTornBuildTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("%s: nothing removed"), What), Report.Removed.Num(), 0);
 		TestEqual(FString::Printf(TEXT("%s: the record is untouched"), What), Project->OwnedEntries.Num(), 3);
 		TestEqual(FString::Printf(TEXT("%s: and still dated from the first build"), What), Project->LastReconciledExport, FString(FirstExport));
+	}
+
+	// Lists its contents but lacks one of the build's own files, which every such export writes: side and the hero are
+	// deleted, and still nothing is removed, though the import reads the missing file as empty
+	for (const TCHAR* Sidecar : { TEXT("character-index.json"), TEXT("data-assets.json") })
+	{
+		const FString What = FString::Printf(TEXT("a build without %s"), Sidecar);
+		FBuild Torn;
+		Torn.Script(TEXT("scripts/main.json"), IdA).At(SecondExport);
+		Torn.MissingSidecars.Add(Sidecar);
+		UStoryFlowProjectAsset* Project = Sync(*this, Torn, Report);
+		if (!TestNotNull(What + TEXT(": the build still imports"), Project))
+		{
+			return false;
+		}
+		TestTrue(What + TEXT(": side's asset stays"), HasAssetAt(Under(TEXT("Data/scripts/side"))));
+		TestTrue(What + TEXT(": the hero stays"), HasAssetAt(Under(TEXT("Characters/characters_hero"))));
+		TestEqual(What + TEXT(": the reason names the missing file"), Report.NotReconciledReason,
+			FString::Printf(TEXT("The build is incomplete: %s is missing. Export it again from StoryFlow Editor."), Sidecar));
+		TestEqual(What + TEXT(": nothing removed"), Report.Removed.Num(), 0);
+		TestEqual(What + TEXT(": the record is untouched"), Project->OwnedEntries.Num(), 3);
+		TestEqual(What + TEXT(": and still dated from the first build"), Project->LastReconciledExport, FString(FirstExport));
 	}
 	return true;
 }
@@ -2067,6 +2119,128 @@ bool FStoryFlowReconcileSyncOldEditorBuildTest::RunTest(const FString& Parameter
 	TestEqual(TEXT("the record is untouched"), Project->OwnedEntries.Num(), 2);
 	TestEqual(TEXT("still project A's"), Project->SyncedProjectId, FString(ProjectA));
 	TestEqual(TEXT("still dated from the first build"), Project->LastReconciledExport, FString(FirstExport));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncMediaFileMissingTest,
+	"StoryFlow.Reconcile.Sync.MediaFileMissing",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncMediaFileMissingTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("scripts/side.json"), IdB).ScriptSound(TEXT("scripts/side.json"), TEXT("sounds/side.wav"));
+	if (!TestNotNull(TEXT("the first sync imports the project"), Sync(*this, First, Report)))
+	{
+		return false;
+	}
+
+	// side and its sound are deleted, while the build lists two images whose files StoryFlow Editor could not find
+	const FString SideSound = Under(TEXT("Audio/sounds_side"));
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).Image(TEXT("images/gone.bmp")).Image(TEXT("images/lost.bmp")).At(SecondExport);
+	Second.MissingMedia.Add(TEXT("images/gone.bmp"));
+	Second.MissingMedia.Add(TEXT("images/lost.bmp"));
+	UStoryFlowProjectAsset* Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestFalse(TEXT("the deleted script is removed"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
+	TestTrue(TEXT("its sound stays: media are held"), HasAssetAt(SideSound));
+	TestNotNull(TEXT("the record keeps the sound as it is"), FindEntry(Project, TEXT("sounds/side.wav")));
+	// Naming the first file missing and how many more, with where to fix it, in the words the Unity and Godot plugins use
+	TestEqual(TEXT("the report says media were neither moved nor removed, and why"), Report.MediaHeld,
+		FString(TEXT("Media were neither moved nor removed: images/gone.bmp and 1 more media file are listed in the build but aren't in it, as happens when their files are missing from the StoryFlow Editor project. Fix those references in StoryFlow Editor, then sync again.")));
+	TestTrue(TEXT("and so does the notification"), !Report.MediaHeld.IsEmpty() && Report.Summary().Contains(Report.MediaHeld));
+
+	// One file still missing: still held, and named alone
+	FBuild Third = Second;
+	Third.MissingMedia.Remove(TEXT("images/gone.bmp"));
+	Project = Sync(*this, Third.At(ThirdExport), Report);
+	if (!TestNotNull(TEXT("the third sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("one missing: the sound stays"), HasAssetAt(SideSound));
+	TestEqual(TEXT("one missing: named alone"), Report.MediaHeld,
+		FString(TEXT("Media were neither moved nor removed: images/lost.bmp is listed in the build but isn't in it, as happens when its file is missing from the StoryFlow Editor project. Fix that reference in StoryFlow Editor, then sync again.")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncSkippedSourcesTest,
+	"StoryFlow.Reconcile.Sync.SkippedSources",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncSkippedSourcesTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("scripts/side.json"), IdB).Character(Hero, TEXT("characters\\hero.sfc"));
+	if (!TestNotNull(TEXT("the first sync imports the project"), Sync(*this, First, Report)))
+	{
+		return false;
+	}
+
+	// side and the hero are deleted, but the export could not read two of the project's files and left them out: the
+	// build may lack what they hold, so nothing is moved or removed
+	FBuild Second;
+	Second.Script(TEXT("scripts/main.json"), IdA).At(SecondExport);
+	Second.SkippedSources = { TEXT("characters/villain.sfc"), TEXT("global-variables.json") };
+	UStoryFlowProjectAsset* Project = Sync(*this, Second, Report);
+	if (!TestNotNull(TEXT("the build still imports"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("main is imported"), Project->Scripts.Contains(TEXT("scripts/main")));
+	TestTrue(TEXT("side stays"), HasAssetAt(Under(TEXT("Data/scripts/side"))));
+	TestTrue(TEXT("the hero stays"), HasAssetAt(Under(TEXT("Characters/characters_hero"))));
+	TestEqual(TEXT("nothing removed"), Report.Removed.Num(), 0);
+	// Naming the first file skipped and how many more, and saying to fix it in StoryFlow Editor and sync again, in the
+	// words the Unity plugin uses
+	TestEqual(TEXT("the reason names the first file skipped and how many more"), Report.NotReconciledReason,
+		FString(TEXT("StoryFlow Editor could not read characters/villain.sfc and 1 more file when it exported this build. Fix them in StoryFlow Editor, then sync again.")));
+	TestEqual(TEXT("the record is untouched"), Project->OwnedEntries.Num(), 3);
+	TestEqual(TEXT("and still dated from the first build"), Project->LastReconciledExport, FString(FirstExport));
+
+	// One file skipped: still nothing moved or removed, and the file named alone
+	FBuild OneSkipped = Second;
+	OneSkipped.SkippedSources = { TEXT("global-variables.json") };
+	Project = Sync(*this, OneSkipped, Report);
+	if (!TestNotNull(TEXT("one skipped: the build still imports"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("one skipped: side stays"), HasAssetAt(Under(TEXT("Data/scripts/side"))));
+	TestEqual(TEXT("one skipped: named alone"), Report.NotReconciledReason,
+		FString(TEXT("StoryFlow Editor could not read global-variables.json when it exported this build. Fix it in StoryFlow Editor, then sync again.")));
+	TestEqual(TEXT("one skipped: the record is untouched"), Project->OwnedEntries.Num(), 3);
+
+	// Once the export skips nothing, the next sync reconciles
+	FBuild Third = Second;
+	Third.SkippedSources.Reset();
+	Project = Sync(*this, Third.At(ThirdExport), Report);
+	if (!TestNotNull(TEXT("the third sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the third sync reconciles"), Report.NotReconciledReason.IsEmpty());
+	TestFalse(TEXT("side is removed then"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
 	return true;
 }
 

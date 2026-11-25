@@ -120,7 +120,24 @@ namespace StoryFlowReconcileBuildInfoTestHelpers
 			TEXT(R"JSON({"schemaVersion":"1","characters":{"da_hero0001":{}}})JSON"), EmptyDataAssets },
 		{ TEXT("data-assets.json is not JSON"), TEXT("data-assets.json"), SmallProject, EmptyCharacterIndex, TEXT(R"JSON({"dataAssets":)JSON") },
 		{ TEXT("data-assets.json has no dataAssets object"), TEXT("data-assets.json"), SmallProject, EmptyCharacterIndex, TEXT(R"JSON({"localizationVersion":2})JSON") },
+		// Every export that lists its contents writes both sidecars first, so one missing is a damaged build
+		{ TEXT("contents listed without character-index.json"), TEXT("character-index.json"), SmallProject, nullptr, EmptyDataAssets },
+		{ TEXT("contents listed without data-assets.json"), TEXT("data-assets.json"), SmallProject, EmptyCharacterIndex, nullptr },
+		{ TEXT("skippedSources is not a list"), TEXT("project.json"),
+			TEXT(R"JSON({"projectId":"6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f","contents":{"scripts":[],"media":[]},"skippedSources":"global-variables.json"})JSON"), EmptyCharacterIndex, EmptyDataAssets },
+		{ TEXT("skippedSources lists something other than a path"), TEXT("project.json"),
+			TEXT(R"JSON({"projectId":"6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f","contents":{"scripts":[],"media":[]},"skippedSources":[{}]})JSON"), EmptyCharacterIndex, EmptyDataAssets },
+		{ TEXT("skippedSources lists a number"), TEXT("project.json"),
+			TEXT(R"JSON({"projectId":"6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f","contents":{"scripts":[],"media":[]},"skippedSources":[42]})JSON"), EmptyCharacterIndex, EmptyDataAssets },
+		{ TEXT("skippedSources lists an empty path"), TEXT("project.json"),
+			TEXT(R"JSON({"projectId":"6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f","contents":{"scripts":[],"media":[]},"skippedSources":[""]})JSON"), EmptyCharacterIndex, EmptyDataAssets },
 	};
+
+	// A build whose export skipped sources it could not read, listed as the editor's file index names them.
+	const TCHAR* const ProjectWithSkippedSources = TEXT(R"JSON({"projectId":"6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f","contents":{"scripts":[],"media":[]},"skippedSources":["characters/hero.sfc","global-variables.json"]})JSON");
+	const TCHAR* const ProjectWithNoSkippedSources = TEXT(R"JSON({"projectId":"6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f","contents":{"scripts":[],"media":[]},"skippedSources":[]})JSON");
+	// The export never writes null, but the Unity and Godot plugins read it as the key absent too
+	const TCHAR* const ProjectWithNullSkippedSources = TEXT(R"JSON({"projectId":"6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f","contents":{"scripts":[],"media":[]},"skippedSources":null})JSON");
 
 	FString FixtureBuildDir()
 	{
@@ -158,7 +175,8 @@ namespace StoryFlowReconcileBuildInfoTestHelpers
 	bool IsEmpty(const FStoryFlowBuildInfo& Info)
 	{
 		return Info.ProjectId.IsEmpty() && Info.Modified.IsEmpty() && !Info.bDataOnly && !Info.bHasContents
-			&& Info.Scripts.Num() == 0 && Info.Media.Num() == 0 && Info.CharacterIdToKey.Num() == 0 && Info.DataAssetIds.Num() == 0;
+			&& Info.Scripts.Num() == 0 && Info.Media.Num() == 0 && Info.CharacterIdToKey.Num() == 0 && Info.DataAssetIds.Num() == 0
+			&& Info.SkippedSources.Num() == 0;
 	}
 }
 
@@ -214,6 +232,32 @@ bool FStoryFlowReconcileBuildInfoTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("both Data Assets"), Info.DataAssetIds.Num(), 2);
 	TestTrue(TEXT("the sword's id"), Info.DataAssetIds.Contains(TEXT("da_sword0001")));
 	TestTrue(TEXT("the blade's id"), Info.DataAssetIds.Contains(TEXT("da_blade0002")));
+	TestEqual(TEXT("an export that skipped nothing lists no skipped sources"), Info.SkippedSources.Num(), 0);
+
+	// The sources an export skipped, as written, in order. An empty list skipped nothing.
+	if (!TestTrue(TEXT("the build with skipped sources is written"), WriteBuild(ProjectWithSkippedSources, EmptyCharacterIndex, EmptyDataAssets)))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a build with skipped sources reads"), StoryFlowReadBuildInfo(FixtureBuildDir(), Info, Error));
+	if (TestEqual(TEXT("both skipped sources"), Info.SkippedSources.Num(), 2))
+	{
+		TestEqual(TEXT("the first skipped source, as written"), Info.SkippedSources[0], TEXT("characters/hero.sfc"));
+		TestEqual(TEXT("the second skipped source, as written"), Info.SkippedSources[1], TEXT("global-variables.json"));
+	}
+	if (!TestTrue(TEXT("the build with an empty skipped list is written"), WriteBuild(ProjectWithNoSkippedSources, EmptyCharacterIndex, EmptyDataAssets)))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a build with an empty skipped list reads"), StoryFlowReadBuildInfo(FixtureBuildDir(), Info, Error));
+	TestEqual(TEXT("an empty skipped list skips nothing"), Info.SkippedSources.Num(), 0);
+	if (!TestTrue(TEXT("the build with a null skipped list is written"), WriteBuild(ProjectWithNullSkippedSources, EmptyCharacterIndex, EmptyDataAssets)))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a build with a null skipped list reads"), StoryFlowReadBuildInfo(FixtureBuildDir(), Info, Error));
+	TestEqual(TEXT("a build with a null skipped list reads without an error"), Error, TEXT(""));
+	TestEqual(TEXT("a null skipped list skips nothing"), Info.SkippedSources.Num(), 0);
 
 	// An older build reads, it just lists nothing. Read into the same Info: nothing of the build above may survive.
 	if (!TestTrue(TEXT("the older build is written"), WriteBuild(OlderProject, nullptr, nullptr)))

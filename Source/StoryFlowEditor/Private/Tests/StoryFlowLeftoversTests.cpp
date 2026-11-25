@@ -304,9 +304,12 @@ namespace StoryFlowLeftoversTestHelpers
 			const TSharedRef<FJsonObject> Globals = MakeShared<FJsonObject>();
 			Globals->SetObjectField(TEXT("variables"), MakeShared<FJsonObject>());
 			Globals->SetObjectField(TEXT("assets"), Registry);
+			const TSharedRef<FJsonObject> DataAssets = MakeShared<FJsonObject>();
+			DataAssets->SetObjectField(TEXT("dataAssets"), MakeShared<FJsonObject>());
 
 			return WriteJson(CharactersJson, FPaths::Combine(Dir, TEXT("characters.json")))
 				&& WriteJson(Index, FPaths::Combine(Dir, TEXT("character-index.json")))
+				&& WriteJson(DataAssets, FPaths::Combine(Dir, TEXT("data-assets.json")))
 				&& WriteJson(Globals, FPaths::Combine(Dir, TEXT("global-variables.json")));
 		}
 	};

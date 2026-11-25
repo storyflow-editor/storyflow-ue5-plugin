@@ -480,6 +480,9 @@ struct FStoryFlowReconcile::FImpl
 	FStoryFlowReconcilePlan Plan;
 	FStoryFlowReconcileReport Report;
 
+	/** The content hash of each media file the build holds, by its contents.media path: none for one not in it. */
+	TMap<FString, FString> BuildMediaHashes;
+
 	/** True once the sync acts on the plan, which ends with writing the record. */
 	bool bWritesRecord = false;
 
@@ -609,6 +612,47 @@ struct FStoryFlowReconcile::FImpl
 			return TEXT("The build lists a file outside its build folder.");
 		}
 		return TEXT("The build is older than the last one synced, so it removes nothing newer.");
+	}
+
+	/**
+	 * Why a build whose export left out sources it could not read reconciles nothing: it may lack what they hold, which a
+	 * sync would take for deleted. Names the first and how many more, in the words the other engines' plugins use.
+	 */
+	FString SkippedSourcesSentence() const
+	{
+		const TArray<FString>& Skipped = Build.SkippedSources;
+		return Skipped.Num() == 1
+			? FString::Printf(TEXT("StoryFlow Editor could not read %s when it exported this build. Fix it in StoryFlow Editor, then sync again."), *Skipped[0])
+			: FString::Printf(TEXT("StoryFlow Editor could not read %s when it exported this build. Fix them in StoryFlow Editor, then sync again."),
+				*StoryFlowReconcilePrivate::FirstAndMore(Skipped, Skipped.Num() == 2 ? TEXT(" file") : TEXT(" files")));
+	}
+
+	/**
+	 * Why media are held this sync, in the words the other engines' plugins use: a data-only build holds none, or media
+	 * files the build lists are not in it, which it names. StoryFlow Editor lists a medium whose file is missing from its
+	 * project, so one broken reference holds every media move and removal.
+	 */
+	FString MediaHeldReason() const
+	{
+		if (Build.bDataOnly)
+		{
+			return TEXT("Media were neither moved nor removed: the build was exported with Data Only (Skip Assets), so it holds no media.");
+		}
+		TArray<FString> Missing;
+		for (const FString& Path : Build.Media)
+		{
+			if (!BuildMediaHashes.Contains(Path))
+			{
+				Missing.Add(Path);
+			}
+		}
+		if (Missing.Num() <= 1)
+		{
+			return Missing.Num() == 0 ? FString() : FString::Printf(TEXT("Media were neither moved nor removed: %s is listed in the build but isn't in it, as happens when its file is missing from the StoryFlow Editor project. Fix that reference in StoryFlow Editor, then sync again."),
+				*Missing[0]);
+		}
+		return FString::Printf(TEXT("Media were neither moved nor removed: %s are listed in the build but aren't in it, as happens when their files are missing from the StoryFlow Editor project. Fix those references in StoryFlow Editor, then sync again."),
+			*StoryFlowReconcilePrivate::FirstAndMore(Missing, Missing.Num() == 2 ? TEXT(" media file") : TEXT(" media files")));
 	}
 
 	/** True for a package syncs manage: under the output folder, and neither SF_Project nor in its Lipsync folder. */
@@ -741,10 +785,18 @@ struct FStoryFlowReconcile::FImpl
 		return Candidates.Num() - 1;
 	}
 
-	/** Why an owned asset goes when its entry is not carried on: its item was deleted, or it is an older copy of one. */
+	/**
+	 * Why an owned asset goes when its entry is not carried on: it is an older copy of an item of the build, or its item
+	 * left the build. A script, character or Data Asset leaves when it is deleted. A media file leaves when nothing in
+	 * StoryFlow Editor uses it any more, its file possibly still in the project.
+	 */
 	FString GoneWhy(const FStoryFlowOwnedEntry& Entry) const
 	{
-		return IsItemOfBuild(Entry) ? TEXT("it is an older copy of an item the build has elsewhere") : TEXT("it was deleted in StoryFlow Editor");
+		if (IsItemOfBuild(Entry))
+		{
+			return TEXT("it is an older copy of an item the build has elsewhere");
+		}
+		return Entry.Kind == EStoryFlowOwnedKind::Media ? TEXT("nothing in StoryFlow Editor uses it any more") : TEXT("it was deleted in StoryFlow Editor");
 	}
 
 	/**
@@ -962,9 +1014,11 @@ struct FStoryFlowReconcile::FImpl
 		TArray<FString> Users = UsersOf(FName(*PackageName));
 		Users.Remove(ProjectPackage.ToString());
 		const FString InUse = Users.Num() > 0 ? FString::Printf(TEXT(" %s."), *StillUse(Users)) : FString();
+		const TCHAR* const Whose = IsItemOfBuild(Candidate.Entry) ? TEXT("is an older copy of an item the build has elsewhere")
+			: Candidate.Entry.Kind == EStoryFlowOwnedKind::Media ? TEXT("is a media file nothing in StoryFlow Editor uses any more")
+			: TEXT("belongs to an item that was deleted in StoryFlow Editor");
 		RefusedImportPaths.Add(FName(*PackageName), FString::Printf(TEXT("the asset there %s, and the sync could not move it aside because %s.%s Move or delete that asset by hand, then sync again."),
-			IsItemOfBuild(Candidate.Entry) ? TEXT("is an older copy of an item the build has elsewhere") : TEXT("belongs to an item that was deleted in StoryFlow Editor"),
-			*Reason, *InUse));
+			Whose, *Reason, *InUse));
 
 		FStoryFlowOwnedEntry& Kept = KeptEntries.Add_GetRef(Candidate.Entry);
 		Kept.bPending = true;
@@ -1020,8 +1074,8 @@ struct FStoryFlowReconcile::FImpl
 				continue;
 			}
 			const FString Why = IsItemOfBuild(Vacate.Key)
-				? TEXT("it is an older copy of an item the build has elsewhere, and another item now has its path")
-				: TEXT("it was deleted in StoryFlow Editor and another item now has its path");
+				? FString(TEXT("it is an older copy of an item the build has elsewhere, and another item now has its path"))
+				: GoneWhy(Vacate.Key) + TEXT(" and another item now has its path");
 			const int32 CandidateIndex = AddCandidate(Vacate.Key, Asset, Why);
 			// An asset no longer at the path, as one an earlier sync moved aside, has nothing to free
 			if (Vacate.Key.Kind != EStoryFlowOwnedKind::Script && Asset.PackageName == FName(*ItemPackage(Vacate.Key.Kind, Vacate.Value)))
@@ -1585,6 +1639,18 @@ struct FStoryFlowReconcile::FImpl
 		{
 			UE_LOG(LogStoryFlow, Display, TEXT("StoryFlow: Nothing was moved or removed. %s"), *Report.NotReconciledReason);
 		}
+		// A data-only sync holds media as asked, while a file missing from the build is for the user to fix
+		if (!Report.MediaHeld.IsEmpty())
+		{
+			if (Build.bDataOnly)
+			{
+				UE_LOG(LogStoryFlow, Display, TEXT("StoryFlow: %s"), *Report.MediaHeld);
+			}
+			else
+			{
+				UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: %s"), *Report.MediaHeld);
+			}
+		}
 		for (const TArray<FString>* Lines : { &Report.Moved, &Report.Removed, &Report.Released, &Report.Aliased })
 		{
 			for (const FString& Line : *Lines)
@@ -1633,10 +1699,17 @@ void FStoryFlowReconcile::BeforeImport(TFunction<bool()> SaveProject)
 		Sync.NotReconciled(Error);
 		return;
 	}
+	// A build whose export left out a source it could not read may lack what that source holds, which it would delete
+	if (Sync.Build.SkippedSources.Num() > 0)
+	{
+		Sync.NotReconciled(Sync.SkippedSourcesSentence());
+		return;
+	}
 
 	// Where an entry's asset is depends on every asset being known
 	StoryFlowReconcilePrivate::WaitForAssetRegistry();
-	Sync.Plan = StoryFlowPlanReconcile(Sync.Project, Sync.Build, [&Sync](const FStoryFlowOwnedEntry& Entry) { return Sync.Locate(Entry); }, Sync.HashBuildMedia());
+	Sync.BuildMediaHashes = Sync.HashBuildMedia();
+	Sync.Plan = StoryFlowPlanReconcile(Sync.Project, Sync.Build, [&Sync](const FStoryFlowOwnedEntry& Entry) { return Sync.Locate(Entry); }, Sync.BuildMediaHashes);
 	if (!Sync.Plan.Skip.IsEmpty())
 	{
 		Sync.bOlderEditor = Sync.Plan.Skip == StoryFlowReconcileSkip::NoManifest && !Sync.Build.bHasContents;
@@ -1670,6 +1743,10 @@ bool FStoryFlowReconcile::AfterImport()
 		Sync.CollectItems();
 		if (!Sync.Plan.bSwitchedProject)
 		{
+			if (Sync.Plan.bMediaHeld)
+			{
+				Sync.Report.MediaHeld = Sync.MediaHeldReason();
+			}
 			Sync.ScriptMoveLines();
 			for (const FStoryFlowOwnedEntry& Entry : Sync.Plan.Removals)
 			{
@@ -1740,6 +1817,10 @@ FString FStoryFlowReconcileReport::Summary() const
 		Line = StoryFlowReconcilePrivate::JoinNames(Parts);
 		Line[0] = FChar::ToUpper(Line[0]);
 		Line += (Kept.Num() + Released.Num() > 0 ? TEXT(". See the Output Log for details.") : TEXT("."));
+	}
+	if (!MediaHeld.IsEmpty())
+	{
+		Line += TEXT(" ") + MediaHeld;
 	}
 	if (Leftovers > 0)
 	{
