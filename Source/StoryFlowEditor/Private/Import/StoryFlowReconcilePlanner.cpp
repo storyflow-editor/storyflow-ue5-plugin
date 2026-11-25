@@ -159,7 +159,8 @@ namespace StoryFlowReconcilePlannerPrivate
 	/**
 	 * One kind's aliases after this build: the record's own, each following the item it leads to, plus one from the old
 	 * path of each item whose path changed, less those leading to their own path and those whose old path, free in the
-	 * previous build, is a real item's again.
+	 * previous build, is a real item's again. A record's alias whose old path another item had in the previous build is
+	 * not carried on: it never led anywhere there, and once that item is gone it would send the path to the older one.
 	 */
 	TMap<FString, FString> PlanAliases(const TMap<FString, FString>& OldAliases, const TArray<FStoryFlowOwnedEntry>& OldEntries,
 		EStoryFlowOwnedKind Kind, const FKindItems& Now)
@@ -177,6 +178,11 @@ namespace StoryFlowReconcilePlannerPrivate
 		TMap<FString, FString> Aliases;
 		for (const TPair<FString, FString>& Alias : OldAliases)
 		{
+			// A swap's or a rotation's alias from a path another item held: a deleted item there must leave the path empty
+			if (PreviousAt.Contains(Alias.Key))
+			{
+				continue;
+			}
 			const FString* Identity = PreviousAt.Find(Alias.Value);
 			if (const FString* Path = Identity ? Now.PathById.Find(*Identity) : nullptr)
 			{

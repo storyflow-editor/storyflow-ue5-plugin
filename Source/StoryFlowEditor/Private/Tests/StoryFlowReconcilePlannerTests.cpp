@@ -406,13 +406,14 @@ bool FStoryFlowReconcilePlanP4Test::RunTest(const FString& Parameters)
 	TestRecorded(*this, TEXT("a"), Plan, EStoryFlowOwnedKind::Script, IdA, TEXT("scripts/y"), &A);
 	TestRecorded(*this, TEXT("b"), Plan, EStoryFlowOwnedKind::Script, IdB, TEXT("scripts/x"), &B);
 
-	// The next sync of the same build changes nothing: the swap's aliases stay.
+	// The next sync of the same build moves nothing, and the swap's aliases go: each old path was the other script's in
+	// the build before, so neither ever leads anywhere a real script doesn't answer first.
 	UStoryFlowProjectAsset* Next = NewRecord({});
 	Next->OwnedEntries = Plan.NewEntries;
 	Next->ScriptAliases = Plan.ScriptAliases;
 	const FStoryFlowReconcilePlan Again = PlanFor(*Next, Build);
 	TestNothingDone(*this, TEXT("the same build again"), Again);
-	TestTrue(TEXT("the same build again keeps the swap's aliases"), Again.ScriptAliases.OrderIndependentCompareEqual(Plan.ScriptAliases));
+	TestEqual(TEXT("the same build again drops the swap's aliases"), Again.ScriptAliases.Num(), 0);
 	return true;
 }
 
@@ -1242,6 +1243,61 @@ bool FStoryFlowReconcilePlanCarrierInFolderTest::RunTest(const FString& Paramete
 		return EStoryFlowEntryLocation::Inside;
 	}, AtLivePath.MediaHashes);
 	TestEqual(TEXT("each entry's location is asked once"), Asked, Record->OwnedEntries.Num());
+	return true;
+}
+
+STORYFLOW_PLAN_TEST(FStoryFlowReconcilePlanRotationTest, "StoryFlow.Reconcile.Plan.Rotation")
+
+bool FStoryFlowReconcilePlanRotationTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcilePlannerTestHelpers;
+
+	// A rotation in one sync: intro is renamed intro_old and intro_new takes its name, and the same for two characters.
+	// The sync that makes them keeps both aliases of each, intro's inert while a real script has intro.
+	const FStoryFlowOwnedEntry A = ScriptEntry(IdA, TEXT("scripts/intro"));
+	const FStoryFlowOwnedEntry B = ScriptEntry(IdB, TEXT("scripts/intro_new"));
+	const FStoryFlowOwnedEntry HeroEntry = CharacterEntry(Hero, TEXT("characters\\hero.sfc"));
+	const TCHAR* const Newcomer = TEXT("da_newcomer1");
+	const FStoryFlowOwnedEntry NewcomerEntry = CharacterEntry(Newcomer, TEXT("characters\\hero_new.sfc"));
+	const UStoryFlowProjectAsset* Record = NewRecord({ A, B, HeroEntry, NewcomerEntry });
+	FBuild Rotated;
+	Rotated.Script(TEXT("scripts/intro_old.json"), IdA).Script(TEXT("scripts/intro.json"), IdB)
+		.Character(Hero, TEXT("characters\\hero_old.sfc")).Character(Newcomer, TEXT("characters\\hero.sfc"));
+	const FStoryFlowReconcilePlan Plan = PlanFor(*Record, Rotated);
+
+	TestReconciles(*this, TEXT("the rotation"), Plan);
+	TestEqual(TEXT("the rotation: two script aliases"), Plan.ScriptAliases.Num(), 2);
+	TestEqual(TEXT("the rotation: intro leads to intro_old"), Plan.ScriptAliases.FindRef(TEXT("scripts/intro")), TEXT("scripts/intro_old"));
+	TestEqual(TEXT("the rotation: intro_new leads to intro"), Plan.ScriptAliases.FindRef(TEXT("scripts/intro_new")), TEXT("scripts/intro"));
+	TestEqual(TEXT("the rotation: two character aliases"), Plan.CharacterAliases.Num(), 2);
+	TestEqual(TEXT("the rotation: hero leads to hero_old"), Plan.CharacterAliases.FindRef(TEXT("characters\\hero.sfc")), TEXT("characters\\hero_old.sfc"));
+
+	// Then the script and the character now at the old names are deleted. Those names were other items' in the build
+	// before, so the aliases carried from them go: the old names find nothing, never the older items.
+	UStoryFlowProjectAsset* Next = NewRecord({});
+	Next->OwnedEntries = Plan.NewEntries;
+	Next->ScriptAliases = Plan.ScriptAliases;
+	Next->CharacterAliases = Plan.CharacterAliases;
+	FBuild Deleted;
+	Deleted.Script(TEXT("scripts/intro_old.json"), IdA).Character(Hero, TEXT("characters\\hero_old.sfc"));
+	const FStoryFlowReconcilePlan After = PlanFor(*Next, Deleted);
+
+	TestReconciles(*this, TEXT("the delete"), After);
+	TestTrue(TEXT("the delete: the script at intro is removed"), Lists(After.Removals, IdB));
+	TestTrue(TEXT("the delete: the character at hero is removed"), Lists(After.Removals, Newcomer));
+	TestFalse(TEXT("the delete: intro leads nowhere"), After.ScriptAliases.Contains(TEXT("scripts/intro")));
+	TestEqual(TEXT("the delete: no script aliases"), After.ScriptAliases.Num(), 0);
+	TestFalse(TEXT("the delete: hero leads nowhere"), After.CharacterAliases.Contains(TEXT("characters\\hero.sfc")));
+	TestEqual(TEXT("the delete: no character aliases"), After.CharacterAliases.Num(), 0);
+
+	// Without the delete, the next sync drops the alias carried from a path another item held, and keeps the one from a
+	// path nothing held
+	const FStoryFlowReconcilePlan Unchanged = PlanFor(*Next, Rotated);
+	TestNothingDone(*this, TEXT("the rotation again"), Unchanged);
+	TestFalse(TEXT("the rotation again: intro's alias goes"), Unchanged.ScriptAliases.Contains(TEXT("scripts/intro")));
+	TestEqual(TEXT("the rotation again: intro_new's stays"), Unchanged.ScriptAliases.FindRef(TEXT("scripts/intro_new")), TEXT("scripts/intro"));
+	TestFalse(TEXT("the rotation again: hero's alias goes"), Unchanged.CharacterAliases.Contains(TEXT("characters\\hero.sfc")));
+	TestEqual(TEXT("the rotation again: hero_new's stays"), Unchanged.CharacterAliases.FindRef(TEXT("characters\\hero_new.sfc")), TEXT("characters\\hero.sfc"));
 	return true;
 }
 

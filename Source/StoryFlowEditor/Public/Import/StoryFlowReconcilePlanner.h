@@ -129,7 +129,9 @@ struct FStoryFlowReconcilePlan
  *   not pending (a pending entry's item had already left the build): to that item's path now when the item moved
  *   again (A to B, then B to C, gives A to C and B to C), and gone when the item left the build. An alias goes as well
  *   when its old path, free in the previous build, is a real item's again, since a lookup finds the real item first.
- *   The aliases of a swap stay: neither path was ever free.
+ *   The aliases of a swap or a rotation stay in the sync that makes them, though neither old path is free. The next
+ *   plan carries on no alias of the record whose old path another item had in the previous build: such an alias never
+ *   led anywhere, and once that item is deleted it would send its path to the older item.
  *
  * The caller acts on the plan: when Skip is empty it records Build.ProjectId and Build.Modified, and it carries out
  * removals only after an import that read every script the contents list and finished with no errors.
