@@ -502,16 +502,19 @@ public:
 	 * from the runtime characters, the post-LoadFromSlot shape — the bridge is project-derived
 	 * while a loaded save carries only what it saved) warns once via MaybeWarnCharacterId and
 	 * falls THROUGH to path treatment of the input. Non-id input normalizes as a path exactly
-	 * as before P4. Callers holding BOTH an id field and a path field pick through
-	 * ResolveCharacterRef, which adds the contract §3 path-field fall-back on top.
+	 * as before P4, and a path no loaded character has that a character had before it moved or
+	 * was renamed in StoryFlow Editor answers the key it has now (the project's CharacterAliases,
+	 * through Project, warning once a session). Callers holding BOTH an id field and a path field
+	 * pick through ResolveCharacterRef, which adds the contract §3 path-field fall-back on top.
 	 */
 	FString ResolveCharacterKey(const FString& IdOrPath);
 
 	/**
 	 * ResolveCharacterKey against EXPLICIT maps — the shared core, for the one caller that
 	 * resolves outside a wired context (UStoryFlowComponent::FindCharacter's outside-dialogue
-	 * lane reads the subsystem's maps directly). WarnLatch supplies the warn-once state; the
-	 * maps may be null (no bridge / no characters), which degrades to plain path treatment.
+	 * lane reads the subsystem's maps directly). WarnLatch supplies the warn-once state and the
+	 * project whose CharacterAliases a moved character's old key follows; the maps may be null
+	 * (no bridge / no characters), which degrades to plain path treatment.
 	 */
 	static FString ResolveCharacterKeyIn(const TMap<FString, FString>* IdToPath, const TMap<FString, FStoryFlowCharacterDef>* Characters, const FString& IdOrPath, FStoryFlowExecutionContext& WarnLatch);
 
@@ -521,6 +524,8 @@ public:
 	 * loaded character, the path field — returned VERBATIM, so pre-P4 content flows
 	 * byte-identically through the path lane — is the fall-back for everything else. An empty
 	 * id (pre-migration content) short-circuits to the path with no bridge consult and no warn.
+	 * The one exception: a path a moved character had, which no loaded character has, answers the
+	 * key the character has now, so a speaker is always recorded under its key now.
 	 */
 	FString ResolveCharacterRef(const FString& CharacterId, const FString& CharacterPath);
 

@@ -197,11 +197,14 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnCharacterVariableChanged OnCharacterVariableChanged;
 
-	/** Called when a script starts executing */
+	/**
+	 * Called when a script starts executing, with the script's path now: the same path OnScriptEnded gives, even when it
+	 * was started by a path it had before it moved in StoryFlow Editor
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnScriptStarted OnScriptStarted;
 
-	/** Called when a script finishes executing */
+	/** Called when a script finishes executing, with the script's path now */
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnScriptEnded OnScriptEnded;
 

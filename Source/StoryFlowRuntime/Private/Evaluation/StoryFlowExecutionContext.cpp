@@ -279,6 +279,25 @@ bool FStoryFlowExecutionContext::TryResolveDataAssetBinding(const FStoryFlowNode
 	return true;
 }
 
+namespace StoryFlowExecutionContextPrivate
+{
+	/**
+	 * The key a character has now for Key, a key it had before it moved or was renamed in StoryFlow Editor, through the
+	 * project's CharacterAliases, which warns once a session naming both. Empty when no characters are loaded to find it
+	 * in, when Key is a loaded character's own, so a real character always wins, or when no character of the project moved
+	 * from it.
+	 */
+	FString AliasedCharacterKey(const TMap<FString, FStoryFlowCharacterDef>* Characters, const FString& Key, const FStoryFlowExecutionContext& Context)
+	{
+		if (!Characters || Characters->Contains(Key))
+		{
+			return FString();
+		}
+		const UStoryFlowProjectAsset* Project = Context.Project.Get();
+		return Project ? Project->ResolveCharacterAlias(Key) : FString();
+	}
+}
+
 FString FStoryFlowExecutionContext::ResolveCharacterKeyIn(const TMap<FString, FString>* IdToPath, const TMap<FString, FStoryFlowCharacterDef>* Characters, const FString& IdOrPath, FStoryFlowExecutionContext& WarnLatch)
 {
 	if (IsCharacterIdRef(IdOrPath))
@@ -310,7 +329,11 @@ FString FStoryFlowExecutionContext::ResolveCharacterKeyIn(const TMap<FString, FS
 		// field (via ResolveCharacterRef) or the existing missing-character behavior takes
 		// over, never a crash.
 	}
-	return NormalizeCharacterPath(IdOrPath);
+	// A key a character had before it moved or was renamed in StoryFlow Editor answers the key it has now, when no loaded
+	// character has it: every node lookup, map read and speaker then names the character as it is now
+	const FString Key = NormalizeCharacterPath(IdOrPath);
+	const FString Moved = StoryFlowExecutionContextPrivate::AliasedCharacterKey(Characters, Key, WarnLatch);
+	return Moved.IsEmpty() ? Key : Moved;
 }
 
 FString FStoryFlowExecutionContext::ResolveCharacterKey(const FString& IdOrPath)
@@ -329,6 +352,13 @@ FString FStoryFlowExecutionContext::ResolveCharacterRef(const FString& Character
 		}
 		// Dangling or unloaded id (warned once inside ResolveCharacterKey): contract §3 —
 		// the path field is the fall-back.
+	}
+	// A path a character had before it moved or was renamed in StoryFlow Editor answers the key it has now, so a speaker
+	// found through it is recorded under that key, as rollback and lipsync match it
+	const FString Moved = StoryFlowExecutionContextPrivate::AliasedCharacterKey(ExternalCharacters, NormalizeCharacterPath(CharacterPath), *this);
+	if (!Moved.IsEmpty())
+	{
+		return Moved;
 	}
 	// VERBATIM, not normalized: pre-P4 content must flow byte-identically through the path
 	// lane, warnings included (they print the authored spelling, as they always have).
@@ -727,7 +757,9 @@ FString FStoryFlowExecutionContext::InterpolateVariables(const FString& Text) co
 			const FString* Path = CharacterIdToPath ? CharacterIdToPath->Find(Ref) : nullptr;
 			if (!Path) { return false; } Key = *Path;
 		}
-		const auto* Character = ExternalCharacters ? ExternalCharacters->Find(Key) : nullptr;
+		// A key a character had before it moved or was renamed in StoryFlow Editor reads the character as it is now
+		const FString Moved = StoryFlowExecutionContextPrivate::AliasedCharacterKey(ExternalCharacters, Key, *this);
+		const auto* Character = ExternalCharacters ? ExternalCharacters->Find(Moved.IsEmpty() ? Key : Moved) : nullptr;
 		if (!Character) {
 			// Legacy callers can provide a presentation-only speaker without a live ref.
 			if (!Ref.IsEmpty() || !CurrentDialogueState.Character.CharacterPath.IsEmpty()) { return false; }

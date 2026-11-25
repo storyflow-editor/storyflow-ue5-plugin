@@ -742,20 +742,44 @@ FString SerializeSaveData(
 namespace
 {
 /**
- * The key a character saved under Key loads at: the key it has now when it moved or was renamed in StoryFlow Editor
- * since (Project's CharacterAliases), else Key. A key a character of the project has stays, as does one whose new key
- * the save holds itself, so a real character always wins.
+ * The key each character saved under an old key loads at: the key it has now, when it moved or was renamed in StoryFlow
+ * Editor since (Project's CharacterAliases). A saved key a character of the project has stays, as does one whose new key
+ * the save holds itself, so a real character always wins. When more than one saved key would land on one character
+ * (chains A to C and B to C collapse so), each stays at its own key, so what loads never depends on the save's order.
  */
-FString LoadedCharacterKey(const FString& Key, const FJsonObject& SavedCharacters, const UStoryFlowProjectAsset* Project)
+TMap<FString, FString> MovedSavedCharacterKeys(const FJsonObject& SavedCharacters, const UStoryFlowProjectAsset* Project)
 {
-	const FString* MovedKey = Project && !Project->Characters.Contains(Key) ? Project->CharacterAliases.Find(Key) : nullptr;
-	if (!MovedKey || !Project->Characters.Contains(*MovedKey) || SavedCharacters.HasField(*MovedKey))
+	TMap<FString, FString> Moved;
+	if (!Project)
 	{
-		return Key;
+		return Moved;
 	}
-
-	UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Save load put character '%s' at '%s', where it moved in StoryFlow Editor"), *Key, **MovedKey);
-	return *MovedKey;
+	TMap<FString, int32> Arrivals;
+	for (const auto& Saved : SavedCharacters.Values)
+	{
+		// Only a saved character loads, so only one counts
+		if (!Saved.Value.IsValid() || Saved.Value->Type != EJson::Object)
+		{
+			continue;
+		}
+		const FString Key(Saved.Key);
+		const FString* MovedKey = Project->Characters.Contains(Key) ? nullptr : Project->CharacterAliases.Find(Key);
+		if (MovedKey && Project->Characters.Contains(*MovedKey) && !SavedCharacters.HasField(*MovedKey))
+		{
+			Moved.Add(Key, *MovedKey);
+			++Arrivals.FindOrAdd(*MovedKey);
+		}
+	}
+	for (auto It = Moved.CreateIterator(); It; ++It)
+	{
+		if (Arrivals.FindChecked(It->Value) > 1)
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Loading the save put character '%s' at '%s', where it moved in StoryFlow Editor."), *It->Key, *It->Value);
+	}
+	return Moved;
 }
 }
 
@@ -800,12 +824,15 @@ bool DeserializeSaveData(
 	const TSharedPtr<FJsonObject>* CharsObj;
 	if (Root->TryGetObjectField(TEXT("characters"), CharsObj))
 	{
+		const TMap<FString, FString> MovedKeys = MovedSavedCharacterKeys(**CharsObj, Project);
 		for (const auto& CharPair : (*CharsObj)->Values)
 		{
 			const TSharedPtr<FJsonObject>* CharObj;
 			if (CharPair.Value->TryGetObject(CharObj))
 			{
-				OutRuntimeCharacters.Add(LoadedCharacterKey(FString(*CharPair.Key), **CharsObj, Project), CharacterDefFromJson(*CharObj));
+				const FString Key(CharPair.Key);
+				const FString* MovedKey = MovedKeys.Find(Key);
+				OutRuntimeCharacters.Add(MovedKey ? *MovedKey : Key, CharacterDefFromJson(*CharObj));
 			}
 		}
 	}

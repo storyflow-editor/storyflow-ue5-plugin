@@ -12,6 +12,9 @@
 #include "Data/StoryFlowScriptAsset.h"
 #include "Dom/JsonObject.h"
 #include "EditorAssetLibrary.h"
+#include "Engine/Texture2D.h"
+#include "Evaluation/StoryFlowEvaluator.h"
+#include "Evaluation/StoryFlowExecutionContext.h"
 #include "HAL/FileManager.h"
 #include "Import/StoryFlowImporter.h"
 #include "Import/StoryFlowReconcile.h"
@@ -50,6 +53,7 @@ namespace StoryFlowReconcileAliasTestHelpers
 	/** Export times, oldest first. */
 	const TCHAR* const FirstExport = TEXT("2026-11-17T09:00:00.000Z");
 	const TCHAR* const SecondExport = TEXT("2026-11-18T10:30:00.000Z");
+	const TCHAR* const ThirdExport = TEXT("2026-11-19T11:45:00.000Z");
 
 	const TCHAR* const MainId = TEXT("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
 	const TCHAR* const IntroId = TEXT("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
@@ -65,7 +69,7 @@ namespace StoryFlowReconcileAliasTestHelpers
 	/** The warning an old path or key gives, and the line a save load writes for an old key. */
 	const TCHAR* const IntroMoved = TEXT("Script 'scripts/intro' moved to 'act1/intro' in StoryFlow Editor");
 	const TCHAR* const HeroMoved = TEXT("Character 'characters\\hero.sfc' moved to 'characters\\heroes\\hero.sfc' in StoryFlow Editor");
-	const TCHAR* const HeroLoadedMoved = TEXT("Save load put character 'characters\\hero.sfc' at 'characters\\heroes\\hero.sfc'");
+	const TCHAR* const HeroLoadedMoved = TEXT("Loading the save put character 'characters\\hero.sfc' at 'characters\\heroes\\hero.sfc'");
 
 	FString FixtureDir()
 	{
@@ -184,6 +188,8 @@ namespace StoryFlowReconcileAliasTestHelpers
 			const TSharedRef<FJsonObject> Globals = MakeShared<FJsonObject>();
 			Globals->SetObjectField(TEXT("variables"), MakeShared<FJsonObject>());
 			Globals->SetObjectField(TEXT("assets"), MakeShared<FJsonObject>());
+			const TSharedRef<FJsonObject> DataAssets = MakeShared<FJsonObject>();
+			DataAssets->SetObjectField(TEXT("dataAssets"), MakeShared<FJsonObject>());
 
 			const TSharedRef<FJsonObject> Project = MakeShared<FJsonObject>();
 			Project->SetStringField(TEXT("version"), TEXT("1.8.3"));
@@ -203,6 +209,7 @@ namespace StoryFlowReconcileAliasTestHelpers
 
 			return WriteJson(CharactersJson, FPaths::Combine(Dir, TEXT("characters.json")))
 				&& WriteJson(Index, FPaths::Combine(Dir, TEXT("character-index.json")))
+				&& WriteJson(DataAssets, FPaths::Combine(Dir, TEXT("data-assets.json")))
 				&& WriteJson(Globals, FPaths::Combine(Dir, TEXT("global-variables.json")))
 				&& WriteJson(Project, FPaths::Combine(Dir, TEXT("project.json")));
 		}
@@ -333,9 +340,15 @@ bool FStoryFlowReconcileAliasesStartFromOldPathTest::RunTest(const FString& Para
 		World.Subsystem->SetProject(Project);
 		UStoryFlowTagAccumulator* Lines = NewObject<UStoryFlowTagAccumulator>();
 		UStoryFlowTagAccumulator* Errors = NewObject<UStoryFlowTagAccumulator>();
+		UStoryFlowTagAccumulator* Started = NewObject<UStoryFlowTagAccumulator>();
+		UStoryFlowTagAccumulator* Ended = NewObject<UStoryFlowTagAccumulator>();
 		FGCObjectScopeGuard LinesGuard(Lines);
 		FGCObjectScopeGuard ErrorsGuard(Errors);
+		FGCObjectScopeGuard StartedGuard(Started);
+		FGCObjectScopeGuard EndedGuard(Ended);
 		Listen(World.Component, Lines, Errors);
+		World.Component->OnScriptStarted.AddDynamic(Started, &UStoryFlowTagAccumulator::OnTag);
+		World.Component->OnScriptEnded.AddDynamic(Ended, &UStoryFlowTagAccumulator::OnTag);
 
 		// The component still names the old path, as a level saved before the move does
 		World.Component->Script = TEXT("scripts/intro");
@@ -343,6 +356,9 @@ bool FStoryFlowReconcileAliasesStartFromOldPathTest::RunTest(const FString& Para
 		TestEqual(TEXT("the old path starts the moved script"), FString::Join(Lines->Tags, TEXT(",")), FString(TEXT("intro")));
 		TestEqual(TEXT("with a warning naming both paths"), Log.Count(IntroMoved), 1);
 		World.Component->StopDialogue();
+		// A host pairing the two events by path matches them: both name the script's path now
+		TestEqual(TEXT("the start event names the script's path now"), FString::Join(Started->Tags, TEXT(",")), FString(TEXT("act1/intro")));
+		TestEqual(TEXT("as the end event does"), FString::Join(Ended->Tags, TEXT(",")), FString(TEXT("act1/intro")));
 
 		// The same old path again, from a second component and with the file name: the run has warned already
 		UStoryFlowComponent* Other = NewObject<UStoryFlowComponent>(World.Component->GetOwner());
@@ -417,9 +433,15 @@ bool FStoryFlowReconcileAliasesRunScriptTest::RunTest(const FString& Parameters)
 	World.Subsystem->SetProject(Project);
 	UStoryFlowTagAccumulator* Lines = NewObject<UStoryFlowTagAccumulator>();
 	UStoryFlowTagAccumulator* Errors = NewObject<UStoryFlowTagAccumulator>();
+	UStoryFlowTagAccumulator* Started = NewObject<UStoryFlowTagAccumulator>();
+	UStoryFlowTagAccumulator* Ended = NewObject<UStoryFlowTagAccumulator>();
 	FGCObjectScopeGuard LinesGuard(Lines);
 	FGCObjectScopeGuard ErrorsGuard(Errors);
+	FGCObjectScopeGuard StartedGuard(Started);
+	FGCObjectScopeGuard EndedGuard(Ended);
 	Listen(World.Component, Lines, Errors);
+	World.Component->OnScriptStarted.AddDynamic(Started, &UStoryFlowTagAccumulator::OnTag);
+	World.Component->OnScriptEnded.AddDynamic(Ended, &UStoryFlowTagAccumulator::OnTag);
 
 	World.Component->StartDialogueWithScript(TEXT("scripts/main"));
 	World.Component->StopDialogue();
@@ -431,6 +453,9 @@ bool FStoryFlowReconcileAliasesRunScriptTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a Run Script naming the old path reaches it too"), FString::Join(Lines->Tags, TEXT(",")), FString(TEXT("intro,intro")));
 	TestEqual(TEXT("with one warning naming both paths"), Log.Count(IntroMoved), 1);
 	TestEqual(TEXT("no errors"), FString::Join(Errors->Tags, TEXT("|")), FString());
+	// The script events name the called script by its path now, however the Run Script named it, as the end events do
+	TestEqual(TEXT("each start event names the script's path now"), FString::Join(Started->Tags, TEXT(",")), FString(TEXT("scripts/main,act1/intro,scripts/legacy,act1/intro")));
+	TestEqual(TEXT("the end events name the moved script by its path now"), FString::Join(Ended->Tags, TEXT(",")), FString(TEXT("act1/intro,act1/intro")));
 	return true;
 }
 
@@ -629,7 +654,198 @@ bool FStoryFlowReconcileAliasesRealItemWinsTest::RunTest(const FString& Paramete
 	TestEqual(TEXT("an old key loads where it was when the save holds its new key too"), NameAt(World.Subsystem, TEXT("chars\\old.sfc")), FString(TEXT("Saved Old")));
 
 	TestEqual(TEXT("no lookup warns"), Log.Count(TEXT("moved to")), 0);
-	TestEqual(TEXT("no saved character moves"), Log.Count(TEXT("Save load put character")), 0);
+	TestEqual(TEXT("no saved character moves"), Log.Count(TEXT("Loading the save put character")), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileAliasesRotationThenDeleteTest,
+	"StoryFlow.Reconcile.Aliases.RotationThenDelete",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileAliasesRotationThenDeleteTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileAliasTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	// intro is renamed intro_old and intro_new takes its name in one sync, then the script now at intro is deleted
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), MainId, Line(TEXT("main")))
+		.Script(TEXT("scripts/intro.json"), IntroId, Line(TEXT("intro"))).Script(TEXT("scripts/intro_new.json"), LegacyId, Line(TEXT("newcomer")));
+	FBuild Rotated;
+	Rotated.Script(TEXT("scripts/main.json"), MainId, Line(TEXT("main")))
+		.Script(TEXT("scripts/intro_old.json"), IntroId, Line(TEXT("intro"))).Script(TEXT("scripts/intro.json"), LegacyId, Line(TEXT("newcomer"))).At(SecondExport);
+	FBuild Deleted;
+	Deleted.Script(TEXT("scripts/main.json"), MainId, Line(TEXT("main"))).Script(TEXT("scripts/intro_old.json"), IntroId, Line(TEXT("intro"))).At(ThirdExport);
+	UStoryFlowProjectAsset* Project = Sync(*this, First) && Sync(*this, Rotated) ? Sync(*this, Deleted) : nullptr;
+	if (!TestNotNull(TEXT("every sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestFalse(TEXT("no alias is left from intro"), Project->ScriptAliases.Contains(TEXT("scripts/intro")));
+	TestNull(TEXT("intro finds nothing, never the older script"), Project->GetScriptByPath(TEXT("scripts/intro")));
+
+	// Starting it says the script is not found and plays nothing
+	AddExpectedError(TEXT("Script not found: scripts/intro"), EAutomationExpectedErrorFlags::Contains, 1);
+	FLogLines Log;
+	FScopedWorld World;
+	if (!TestTrue(TEXT("the run starts"), World.Init()))
+	{
+		return false;
+	}
+	World.Subsystem->SetProject(Project);
+	UStoryFlowTagAccumulator* Lines = NewObject<UStoryFlowTagAccumulator>();
+	UStoryFlowTagAccumulator* Errors = NewObject<UStoryFlowTagAccumulator>();
+	FGCObjectScopeGuard LinesGuard(Lines);
+	FGCObjectScopeGuard ErrorsGuard(Errors);
+	Listen(World.Component, Lines, Errors);
+	World.Component->StartDialogueWithScript(TEXT("scripts/intro"));
+	World.Component->StopDialogue();
+	TestEqual(TEXT("nothing plays"), FString::Join(Lines->Tags, TEXT(",")), FString());
+	TestEqual(TEXT("and no warning sends anyone to the older script"), Log.Count(TEXT("moved to")), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileAliasesNodesFollowCharacterAliasesTest,
+	"StoryFlow.Reconcile.Aliases.NodesFollowCharacterAliases",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileAliasesNodesFollowCharacterAliasesTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileAliasTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	// The hero moves. A script still names it by its old key, as a reference StoryFlow Editor did not rewrite does: a Set
+	// Character Var node gives it 42 Coins, a line is spoken by it and a Get Character Var node reads its Coins.
+	const FString OldKeyJson = FString(OldHeroKey).Replace(TEXT("\\"), TEXT("\\\\"));
+	const FString Speaker = FString::Printf(TEXT(R"JSON("nodes":{"0":{"type":"start","id":"0"},"1":{"type":"setCharacterVar","id":"1","characterPath":"%s","variable":"Coins","variableType":"integer","value":42},"2":{"type":"dialogue","id":"2","text":"spoken","character":"%s","tags":["spoken"]},"3":{"type":"getCharacterVar","id":"3","characterPath":"%s","variable":"Coins","variableType":"integer"}},"connections":[{"id":"c1","source":"0","target":"1","sourceHandle":"source-0-","targetHandle":"target-1-0"},{"id":"c2","source":"1","target":"2","sourceHandle":"source-1-1","targetHandle":"target-2-0"}])JSON"),
+		*OldKeyJson, *OldKeyJson, *OldKeyJson);
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), MainId, Line(TEXT("main"))).Character(HeroId, OldHeroKey, 7);
+	FBuild Moved;
+	Moved.Script(TEXT("scripts/main.json"), MainId, Line(TEXT("main"))).Script(TEXT("scripts/speaker.json"), IntroId, Speaker)
+		.Character(HeroId, NewHeroKey, 7).At(SecondExport);
+	UStoryFlowProjectAsset* Project = Sync(*this, First) ? Sync(*this, Moved) : nullptr;
+	UStoryFlowCharacterAsset* Hero = Project ? Project->Characters.FindRef(NewHeroKey) : nullptr;
+	if (!TestNotNull(TEXT("the hero is at its new key"), Hero)
+		|| !TestEqual(TEXT("the sync left an alias from its old key"), Project->CharacterAliases.FindRef(OldHeroKey), FString(NewHeroKey)))
+	{
+		return false;
+	}
+
+	// Once in the run, whichever lookup comes first
+	AddExpectedError(Literally(HeroMoved), EAutomationExpectedErrorFlags::Contains, 1);
+	FLogLines Log;
+	FScopedWorld World;
+	if (!TestTrue(TEXT("the run starts"), World.Init()))
+	{
+		return false;
+	}
+	World.Subsystem->SetProject(Project);
+	World.Component->StartDialogueWithScript(TEXT("scripts/speaker"));
+	TestTrue(TEXT("the line is shown"), World.Component->IsDialogueActive() && World.Component->GetCurrentDialogue().Text == TEXT("spoken"));
+	TestEqual(TEXT("the node wrote the moved hero by its old key"), World.Component->GetCharacterVariable(NewHeroKey, TEXT("Coins")).GetInt(), 42);
+	TestEqual(TEXT("the line's speaker is the hero, under its key now"), World.Component->GetCurrentSpeakerPath(), FString(NewHeroKey));
+	TestEqual(TEXT("the line names the hero"), World.Component->GetCurrentDialogue().Character.Name, FString(HeroId));
+
+	// The read arm and the lookup map and array reads go through, on the script's own context
+	FStoryFlowExecutionContext Context;
+	Context.Project = Project;
+	Context.CurrentScript = Project->Scripts.FindRef(TEXT("scripts/speaker"));
+	Context.ExternalCharacters = &World.Subsystem->GetRuntimeCharacters();
+	Context.CharacterIdToPath = &World.Subsystem->GetCharacterIdToPath();
+	FStoryFlowEvaluator Evaluator(&Context);
+	TestEqual(TEXT("a Get Character Var node reads the hero by its old key"), Evaluator.EvaluateIntegerFromNode(Context.GetNode(TEXT("3")), TEXT(""), TEXT("")), 42);
+	TestNotNull(TEXT("a map or array read finds the hero's variable by its old key"), Context.FindCharacterVariable(OldHeroKey, TEXT("Coins")));
+	// A line's text reads a character variable that still holds the hero's old key, as one a save kept may
+	FStoryFlowVariable Who;
+	Who.Id = TEXT("var_who");
+	Who.Name = TEXT("Who");
+	Who.Type = EStoryFlowVariableType::Character;
+	Who.Value.SetString(OldHeroKey);
+	Context.LocalVariables.Add(Who.Id, Who);
+	TestEqual(TEXT("a line's text names the hero through a variable holding its old key"), Context.InterpolateVariables(TEXT("{Who.Name}")), FString(HeroId));
+	// With no characters loaded there is nothing to find, so an old key stays as it is, as in the Unity plugin
+	FStoryFlowExecutionContext Unloaded;
+	Unloaded.Project = Project;
+	TestEqual(TEXT("no characters loaded: an old key stays as it is"), Unloaded.ResolveCharacterKey(OldHeroKey), FString(OldHeroKey));
+	World.Component->StopDialogue();
+
+	// A portrait the hero's own asset holds, found by its old key too
+	UTexture2D* Portrait = NewObject<UTexture2D>(GetTransientPackage(), TEXT("StoryFlowAliasTestPortrait"));
+	FGCObjectScopeGuard PortraitGuard(Portrait);
+	Hero->ResolvedAssets.Add(TEXT("portrait"), TSoftObjectPtr<UObject>(Portrait));
+	TestTrue(TEXT("the portrait is found by the hero's old key"), World.Component->GetCharacterPortrait(OldHeroKey, TEXT("portrait")) == Portrait);
+	TestEqual(TEXT("one warning a run"), Log.Count(HeroMoved), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileAliasesSaveKeysSharingATargetTest,
+	"StoryFlow.Reconcile.Aliases.SaveKeysSharingATarget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileAliasesSaveKeysSharingATargetTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileAliasTestHelpers;
+	UGameplayStatics::DeleteGameInSlot(SaveSlot, 0);
+	ON_SCOPE_EXIT
+	{
+		UGameplayStatics::DeleteGameInSlot(SaveSlot, 0);
+	};
+
+	// Two old keys lead to one character, as chains A to C and B to C collapse to, and a save holds both and not C
+	UStoryFlowProjectAsset* Project = NewObject<UStoryFlowProjectAsset>();
+	FGCObjectScopeGuard ProjectGuard(Project);
+	UStoryFlowCharacterAsset* Current = NewObject<UStoryFlowCharacterAsset>(Project);
+	Current->CharacterPath = TEXT("chars\\c.sfc");
+	Current->Name = TEXT("C");
+	Project->Characters.Add(TEXT("chars\\c.sfc"), Current);
+	Project->CharacterAliases.Add(TEXT("chars\\a.sfc"), TEXT("chars\\c.sfc"));
+	Project->CharacterAliases.Add(TEXT("chars\\b.sfc"), TEXT("chars\\c.sfc"));
+
+	FLogLines Log;
+	FScopedWorld World;
+	if (!TestTrue(TEXT("the run starts"), World.Init()))
+	{
+		return false;
+	}
+	World.Subsystem->SetProject(Project);
+
+	// Either order the save holds them in loads the same: each stays at its own key, and neither takes C
+	for (const bool bAFirst : { true, false })
+	{
+		const FString Order = bAFirst ? TEXT("a first") : TEXT("b first");
+		FStoryFlowCharacterDef A;
+		A.Name = TEXT("Saved A");
+		A.bNameIsLiteral = true;
+		FStoryFlowCharacterDef B;
+		B.Name = TEXT("Saved B");
+		B.bNameIsLiteral = true;
+		TMap<FString, FStoryFlowCharacterDef>& Characters = World.Subsystem->GetRuntimeCharacters();
+		Characters.Empty();
+		Characters.Add(bAFirst ? TEXT("chars\\a.sfc") : TEXT("chars\\b.sfc"), bAFirst ? A : B);
+		Characters.Add(bAFirst ? TEXT("chars\\b.sfc") : TEXT("chars\\a.sfc"), bAFirst ? B : A);
+		if (!TestTrue(Order + TEXT(": the save is written"), World.Subsystem->SaveToSlot(SaveSlot)))
+		{
+			return false;
+		}
+		World.Subsystem->ResetRuntimeCharacters();
+		if (!TestTrue(Order + TEXT(": the save loads"), World.Subsystem->LoadFromSlot(SaveSlot)))
+		{
+			return false;
+		}
+		TestEqual(Order + TEXT(": a loads at its own key"), NameAt(World.Subsystem, TEXT("chars\\a.sfc")), FString(TEXT("Saved A")));
+		TestEqual(Order + TEXT(": b loads at its own key"), NameAt(World.Subsystem, TEXT("chars\\b.sfc")), FString(TEXT("Saved B")));
+		TestFalse(Order + TEXT(": neither takes the character both lead to"), World.Subsystem->GetRuntimeCharacters().Contains(TEXT("chars\\c.sfc")));
+	}
+	TestEqual(TEXT("no saved character moves"), Log.Count(TEXT("put character")), 0);
 	return true;
 }
 

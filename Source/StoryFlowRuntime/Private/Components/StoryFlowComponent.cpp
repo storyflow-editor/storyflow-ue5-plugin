@@ -190,7 +190,9 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Broadcasting OnDialogueStarted"));
 	OnDialogueStarted.Broadcast();
 	if (SessionGeneration != StartingSession) return;
-	OnScriptStarted.Broadcast(ScriptPath);
+	// The script's path now, as OnScriptEnded names it, whatever path asked for it: an old one a move left an alias for,
+	// another spelling or the file name
+	OnScriptStarted.Broadcast(ScriptAsset->ScriptPath);
 	if (SessionGeneration != StartingSession) return;
 
 	// Find start node and begin execution
@@ -1704,13 +1706,13 @@ UTexture2D* UStoryFlowComponent::ResolveCharacterPortraitTexture(const FString& 
 	UTexture2D* ResolvedImage = nullptr;
 	UStoryFlowProjectAsset* Project = ExecutionContext.bIsExecuting ? ExecutionContext.Project.Get() : GetProject();
 
-	// 1. Try character asset's ResolvedAssets
+	// 1. Try character asset's ResolvedAssets, found by a key it had before it moved in StoryFlow Editor too
 	if (Project)
 	{
 		const FString NormalizedCharPath = NormalizeCharacterPath(CharacterPath);
-		if (UStoryFlowCharacterAsset* const* CharAsset = Project->Characters.Find(NormalizedCharPath))
+		if (UStoryFlowCharacterAsset* CharAsset = Project->GetCharacterAsset(NormalizedCharPath))
 		{
-			if (TSoftObjectPtr<UObject>* CharImagePtr = (*CharAsset)->ResolvedAssets.Find(AssetKey))
+			if (TSoftObjectPtr<UObject>* CharImagePtr = CharAsset->ResolvedAssets.Find(AssetKey))
 			{
 				ResolvedImage = Cast<UTexture2D>(CharImagePtr->LoadSynchronous());
 			}
@@ -3045,7 +3047,8 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 	if (ExecutionContext.PushScript(ScriptPath, Node->Id))
 	{
 		SF_TRACE(ExecutionContext, "SCRIPT CALL \"%s\"", *ScriptPath);
-		OnScriptStarted.Broadcast(ScriptPath);
+		// The called script's path now, as OnScriptEnded names it, though the node may name an old path
+		OnScriptStarted.Broadcast(ExecutionContext.CurrentScript.IsValid() ? ExecutionContext.CurrentScript->ScriptPath : ScriptPath);
 
 		// Apply parameter values to the called script's local variables
 		// Match by variable Name since map keys (hash IDs) differ from scriptInterface IDs (UUIDs)

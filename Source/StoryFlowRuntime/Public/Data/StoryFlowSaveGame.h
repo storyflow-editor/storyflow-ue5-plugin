@@ -74,7 +74,8 @@ namespace StoryFlowSaveHelpers
 	 * Project, when given, loads a character saved under a key it had before it moved or was renamed in
 	 * StoryFlow Editor at the key it has now (the project's CharacterAliases). A saved key a character
 	 * of the project has loads where it is, as does an old key whose new key the save holds itself: a
-	 * real character always wins.
+	 * real character always wins. So does every old key of two or more that would land on one
+	 * character: what loads never depends on the save's order.
 	 */
 	STORYFLOWRUNTIME_API bool DeserializeSaveData(
 		const FString& JsonString,
