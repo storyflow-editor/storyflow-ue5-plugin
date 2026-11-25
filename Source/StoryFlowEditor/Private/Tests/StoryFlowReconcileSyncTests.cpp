@@ -117,8 +117,11 @@ namespace StoryFlowReconcileSyncTestHelpers
 		return FFileHelper::SaveArrayToFile(Bytes, *Path);
 	}
 
-	/** A tenth of a second of mono 16-bit silence at 22050 Hz, as a WAV. */
-	bool WriteWav(const FString& Path)
+	/**
+	 * A tenth of a second of mono 16-bit sound at 22050 Hz, as a WAV, its samples the four bytes of Pattern over and over:
+	 * sounds of different patterns have different content, so a sync never takes one for another renamed.
+	 */
+	bool WriteWav(const FString& Path, uint32 Pattern = 0)
 	{
 		const auto Little = [](TArray<uint8>& Bytes, uint32 Value, int32 Size)
 		{
@@ -141,7 +144,10 @@ namespace StoryFlowReconcileSyncTestHelpers
 		Little(Bytes, 16, 2);       // bits a sample
 		Bytes.Append(reinterpret_cast<const uint8*>("data"), 4);
 		Little(Bytes, DataBytes, 4);
-		Bytes.AddZeroed(DataBytes);
+		for (uint32 Byte = 0; Byte < DataBytes; ++Byte)
+		{
+			Bytes.Add(static_cast<uint8>(Pattern >> (8 * (Byte % 4))));
+		}
 		return FFileHelper::SaveArrayToFile(Bytes, *Path);
 	}
 
@@ -299,8 +305,9 @@ namespace StoryFlowReconcileSyncTestHelpers
 					? FString(TEXT("{ \"id\": "))
 					: FString::Printf(TEXT(R"JSON({%s"startNode":"0","nodes":{"0":{"type":"start","id":"0"}}%s})JSON"),
 						bManifest ? *FString::Printf(TEXT("\"id\":\"%s\","), *Script.Value) : TEXT(""), *Assets);
+				// Each sound's samples come from its path, so two sounds never share their content
 				if (!FFileHelper::SaveStringToFile(Text, *FPaths::Combine(Dir, Script.Key))
-					|| (Sound && !bDataOnly && !WriteWav(FPaths::Combine(Dir, *Sound))))
+					|| (Sound && !bDataOnly && !WriteWav(FPaths::Combine(Dir, *Sound), FCrc::StrCrc32(**Sound))))
 				{
 					return false;
 				}
@@ -1807,6 +1814,7 @@ bool FStoryFlowReconcileSyncImportErrorsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the villain stays"), HasAssetAt(Under(TEXT("Characters/characters_villain"))));
 	TestTrue(TEXT("listed as kept because of the characters' errors"),
 		Report.Kept.Num() == 1 && Report.Kept[0].Contains(Under(TEXT("Characters/characters_villain"))) && Report.Kept[0].Contains(TEXT("errors importing characters")));
+	TestTrue(TEXT("naming the character the import could not save"), Report.Kept.Num() == 1 && Report.Kept[0].Contains(TEXT("characters\\hero.sfc")));
 	TestNotNull(TEXT("and pending"), FindEntry(Project, Villain, /*bPending*/ true));
 	TestFalse(TEXT("the deleted script is removed all the same"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
 	if (TestEqual(TEXT("one removal"), Report.Removed.Num(), 1))
@@ -2119,6 +2127,71 @@ bool FStoryFlowReconcileSyncOldEditorBuildTest::RunTest(const FString& Parameter
 	TestEqual(TEXT("the record is untouched"), Project->OwnedEntries.Num(), 2);
 	TestEqual(TEXT("still project A's"), Project->SyncedProjectId, FString(ProjectA));
 	TestEqual(TEXT("still dated from the first build"), Project->LastReconciledExport, FString(FirstExport));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncScriptMediumAfterDataOnlyTest,
+	"StoryFlow.Reconcile.Sync.ScriptMediumAfterDataOnly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncScriptMediumAfterDataOnlyTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	// Sounds, as deleting a texture trips an engine ensure in a headless editor without a renderer (-nullrhi)
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("scripts/side.json"), IdB).ScriptSound(TEXT("scripts/side.json"), TEXT("sounds/side.wav"));
+	if (!TestNotNull(TEXT("the first sync imports the project"), Sync(*this, First, Report)))
+	{
+		return false;
+	}
+
+	// A data-only sync adds talk, which plays a new sound: the build lists the sound but copies no file, so talk is
+	// imported without it
+	const FString TalkSound = Under(TEXT("Audio/sounds_talk"));
+	FBuild DataOnly = First;
+	DataOnly.bDataOnly = true;
+	DataOnly.Script(TEXT("scripts/talk.json"), IdC).ScriptSound(TEXT("scripts/talk.json"), TEXT("sounds/talk.wav")).At(SecondExport);
+	if (!TestNotNull(TEXT("the data-only sync imports the project"), Sync(*this, DataOnly, Report))
+		|| !TestFalse(TEXT("the data-only sync has no sound to import"), HasAssetAt(TalkSound)))
+	{
+		return false;
+	}
+
+	// The next full sync copies the sound, while talk itself is unchanged, and side and its sound are deleted
+	const FString SideSound = Under(TEXT("Audio/sounds_side"));
+	FBuild Full;
+	Full.Script(TEXT("scripts/main.json"), IdA).Script(TEXT("scripts/talk.json"), IdC).ScriptSound(TEXT("scripts/talk.json"), TEXT("sounds/talk.wav")).At(ThirdExport);
+	UStoryFlowProjectAsset* Project = Sync(*this, Full, Report);
+	if (!TestNotNull(TEXT("the full sync imports the project"), Project))
+	{
+		return false;
+	}
+	const UStoryFlowScriptAsset* Talk = Project->Scripts.FindRef(TEXT("scripts/talk"));
+	TestTrue(TEXT("the unchanged script's sound is imported now"), HasAssetAt(TalkSound));
+	TestTrue(TEXT("and the script resolves it"), Talk && Talk->ResolvedAssets.Contains(MediaId(TEXT("sounds/talk.wav"))));
+	// Saved so, as a packaged game reads it: the script's file names the sound's package
+	TArray<uint8> TalkFile;
+	const FTCHARToUTF8 SoundName(*FString(TEXT("Audio/sounds_talk")));
+	bool bFileNamesSound = false;
+	if (FFileHelper::LoadFileToArray(TalkFile, *PackageFile(Under(TEXT("Data/scripts/talk")))))
+	{
+		for (int32 Index = 0; !bFileNamesSound && Index + SoundName.Length() <= TalkFile.Num(); ++Index)
+		{
+			bFileNamesSound = FMemory::Memcmp(TalkFile.GetData() + Index, SoundName.Get(), SoundName.Length()) == 0;
+		}
+	}
+	TestTrue(TEXT("and the script's saved file names it"), bFileNamesSound);
+	TestFalse(TEXT("so the media import is clean and the deleted script's sound goes"), HasAnythingAt(SideSound));
+	TestFalse(TEXT("with the deleted script"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
+	TestEqual(TEXT("nothing kept"), Report.Kept.Num(), 0);
+	TestEqual(TEXT("two removals"), Report.Removed.Num(), 2);
 	return true;
 }
 

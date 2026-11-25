@@ -1340,7 +1340,8 @@ struct FStoryFlowReconcile::FImpl
 	/**
 	 * Gate 2 for a kind: the import made and saved every listed script and every item of the kind. Every error the import
 	 * logs leaves one of those marks, an item it could not make or one it could not save. Empty when the import went
-	 * cleanly, else why nothing of the kind is removed.
+	 * cleanly, else why nothing of the kind is removed, naming the first item that failed, as the build names it, and how
+	 * many more: the import's own errors say what went wrong with each.
 	 */
 	FString UncleanImport(EStoryFlowOwnedKind Kind) const
 	{
@@ -1351,11 +1352,18 @@ struct FStoryFlowReconcile::FImpl
 			const FString Key = EntryKey(ItemKind, Identity);
 			return ItemObjects.Contains(Key) && !UnsavedItems.Contains(Key);
 		};
-		if (Build.Scripts.ContainsByPredicate([&Clean](const FStoryFlowBuildScript& Script) { return !Clean(EStoryFlowOwnedKind::Script, Script.Id); }))
+		TArray<FString> Failed;
+		for (const FStoryFlowBuildScript& Script : Build.Scripts)
 		{
-			return TEXT("this sync could not import and save every script the build lists, so it removed nothing");
+			if (!Clean(EStoryFlowOwnedKind::Script, Script.Id))
+			{
+				Failed.Add(Script.Path);
+			}
 		}
-		bool bClean = true;
+		if (Failed.Num() > 0)
+		{
+			return FString::Printf(TEXT("this sync could not import and save every script the build lists (%s), so it removed nothing"), *FirstAndMore(Failed));
+		}
 		switch (Kind)
 		{
 		case EStoryFlowOwnedKind::Script:
@@ -1363,24 +1371,33 @@ struct FStoryFlowReconcile::FImpl
 		case EStoryFlowOwnedKind::Character:
 			for (const TPair<FString, FString>& Character : Build.CharacterIdToKey)
 			{
-				bClean &= Clean(Kind, Character.Key);
+				if (!Clean(Kind, Character.Key))
+				{
+					Failed.Add(Character.Value);
+				}
 			}
 			break;
 		case EStoryFlowOwnedKind::DataAsset:
 			for (const FString& Id : Build.DataAssetIds)
 			{
-				bClean &= Clean(Kind, Id);
+				if (!Clean(Kind, Id))
+				{
+					Failed.Add(Id);
+				}
 			}
 			break;
 		case EStoryFlowOwnedKind::Media:
 			// The import leaves a new texture or sound unsaved, so for media only what it made counts
 			for (const FString& Path : Build.Media)
 			{
-				bClean &= ItemPackage(Kind, Path).IsEmpty() || Clean(Kind, Path);
+				if (!ItemPackage(Kind, Path).IsEmpty() && !Clean(Kind, Path))
+				{
+					Failed.Add(Path);
+				}
 			}
 			break;
 		}
-		return bClean ? FString() : FString::Printf(TEXT("this sync had errors importing %s, so it removed none of them"), KindNoun(Kind));
+		return Failed.Num() == 0 ? FString() : FString::Printf(TEXT("this sync had errors importing %s (%s), so it removed none of them"), KindNoun(Kind), *FirstAndMore(Failed));
 	}
 
 	/**

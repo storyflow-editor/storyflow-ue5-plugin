@@ -265,6 +265,38 @@ namespace
 		return true;
 	}
 
+	/** True for a media file the import makes an asset of: an image or a sound in a format ImportImageAsset or ImportAudioAsset takes. */
+	bool IsImportableMedia(const FStoryFlowAsset& Asset)
+	{
+		const FString Extension = FPaths::GetExtension(Asset.Path).ToLower();
+		switch (Asset.Type)
+		{
+		case EStoryFlowAssetType::Image:
+			return Extension == TEXT("png") || Extension == TEXT("jpg") || Extension == TEXT("jpeg") || Extension == TEXT("bmp") || Extension == TEXT("tga");
+		case EStoryFlowAssetType::Audio:
+			return Extension == TEXT("wav") || Extension == TEXT("mp3");
+		default:
+			return false;
+		}
+	}
+
+	/**
+	 * True when a medium of Assets that Resolved lacks is one the import makes an asset of and has its file in the build:
+	 * an earlier sync could not import it (its import refused, or a data-only build without its file), and this one can.
+	 */
+	bool HasMediaToImport(const FString& BuildDirectory, const TMap<FString, FStoryFlowAsset>& Assets, const TMap<FString, TSoftObjectPtr<UObject>>& Resolved)
+	{
+		for (const TPair<FString, FStoryFlowAsset>& Pair : Assets)
+		{
+			const FStoryFlowAsset& Asset = Pair.Value;
+			if (!Resolved.Contains(Asset.Id) && IsImportableMedia(Asset) && FPaths::FileExists(FPaths::Combine(BuildDirectory, Asset.Path)))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * True for one of the build's own files: project.json and the sidecars beside it, at the build's root only. A script
 	 * in a folder may have the same name (act1/characters.json) and is imported as any other.
@@ -1137,6 +1169,18 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 					// save so the on-disk hash can never outrun the payload.
 					ImportMediaAssets(BuildDirectory, ContentPath, ScriptAsset->Assets, ScriptAsset->ResolvedAssets);
 					SaveAssetRecordingHash(ScriptAsset->GetOutermost(), ScriptAsset, ScriptAsset->ImportedSourceHash);
+				}
+				else if (HasMediaToImport(BuildDirectory, ScriptAsset->Assets, ScriptAsset->ResolvedAssets))
+				{
+					// Unchanged, but missing a medium an earlier sync could not import (refused, or left out of a
+					// data-only build) whose file this build holds. Skipped, it would never get it: the media pass
+					// runs, and the script is saved when it resolved more.
+					const int32 ResolvedBefore = ScriptAsset->ResolvedAssets.Num();
+					ImportMediaAssets(BuildDirectory, ContentPath, ScriptAsset->Assets, ScriptAsset->ResolvedAssets);
+					if (ScriptAsset->ResolvedAssets.Num() != ResolvedBefore)
+					{
+						SaveAssetRecordingHash(ScriptAsset->GetOutermost(), ScriptAsset, ScriptAsset->ImportedSourceHash);
+					}
 				}
 
 				ProjectAsset->Scripts.Add(RelativePath, ScriptAsset);
