@@ -24,6 +24,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/RedirectCollector.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
@@ -407,6 +408,20 @@ namespace StoryFlowReconcileSyncTestHelpers
 		return AssetsAt(PackageName).Num() > 0 || FPaths::FileExists(PackageFile(PackageName));
 	}
 
+	/** True when a redirector alone is at PackageName. */
+	bool IsRedirectorAt(const FString& PackageName)
+	{
+		const TArray<FAssetData> Assets = AssetsAt(PackageName);
+		return Assets.Num() == 1 && Assets[0].IsRedirector();
+	}
+
+	TArray<FName> ReferencersOf(const FString& PackageName)
+	{
+		TArray<FName> Referencers;
+		IAssetRegistry::GetChecked().GetReferencers(FName(*PackageName), Referencers);
+		return Referencers;
+	}
+
 	template <typename T>
 	T* AssetAt(const FString& PackageName)
 	{
@@ -525,6 +540,48 @@ namespace StoryFlowReconcileSyncTestHelpers
 		{
 			FScopeLock Lock(&Guard);
 			return Lines.FilterByPredicate([&Text](const FString& Line) { return Line.Contains(Text); }).Num();
+		}
+
+	private:
+		FCriticalSection Guard;
+		TArray<FString> Lines;
+	};
+
+	/**
+	 * The message dialogs the editor opened while it lives. Every FMessageDialog::Open logs a line, shown or not:
+	 * in an unattended run the dialog takes its default answer at once, where an editor in use would wait on it.
+	 */
+	class FDialogLines : public FOutputDevice
+	{
+	public:
+		FDialogLines()
+		{
+			GLog->AddOutputDevice(this);
+		}
+
+		virtual ~FDialogLines() override
+		{
+			GLog->RemoveOutputDevice(this);
+		}
+
+		virtual bool CanBeUsedOnMultipleThreads() const override
+		{
+			return true;
+		}
+
+		virtual void Serialize(const TCHAR* Line, ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			if (FCString::Strstr(Line, TEXT("Message dialog closed")))
+			{
+				FScopeLock Lock(&Guard);
+				Lines.Add(Line);
+			}
+		}
+
+		TArray<FString> Opened()
+		{
+			FScopeLock Lock(&Guard);
+			return Lines;
 		}
 
 	private:
@@ -2192,6 +2249,116 @@ bool FStoryFlowReconcileSyncScriptMediumAfterDataOnlyTest::RunTest(const FString
 	TestFalse(TEXT("with the deleted script"), HasAnythingAt(Under(TEXT("Data/scripts/side"))));
 	TestEqual(TEXT("nothing kept"), Report.Kept.Num(), 0);
 	TestEqual(TEXT("two removals"), Report.Removed.Num(), 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowReconcileSyncRemoveAfterMoveLeftRedirectorTest,
+	"StoryFlow.Reconcile.Sync.RemoveAfterMoveLeftRedirector",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowReconcileSyncRemoveAfterMoveLeftRedirectorTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowReconcileSyncTestHelpers;
+	CleanUp();
+	ON_SCOPE_EXIT
+	{
+		CleanUp();
+	};
+
+	FStoryFlowReconcileReport Report;
+	FBuild First;
+	First.Script(TEXT("scripts/main.json"), IdA).Character(Hero, TEXT("characters\\hero.sfc")).Character(Villain, TEXT("characters\\villain.sfc"));
+	UStoryFlowProjectAsset* Project = Sync(*this, First, Report);
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> HeroAsset = Project ? Project->Characters.FindRef(TEXT("characters\\hero.sfc")) : nullptr;
+	const TWeakObjectPtr<UStoryFlowCharacterAsset> VillainAsset = Project ? Project->Characters.FindRef(TEXT("characters\\villain.sfc")) : nullptr;
+	if (!TestTrue(TEXT("the first sync imports both"), HeroAsset.IsValid() && VillainAsset.IsValid()))
+	{
+		return false;
+	}
+
+	// Both move, and each move leaves a redirector where it was, as moving a submitted asset under revision control does
+	// (here a collection holding them makes the editor's rename leave one)
+	const FString HeroWas = Under(TEXT("Characters/characters_hero"));
+	const FString VillainWas = Under(TEXT("Characters/characters_villain"));
+	const FString HeroNow = Under(TEXT("Characters/characters_heroes_hero"));
+	const FString VillainNow = Under(TEXT("Characters/characters_villains_villain"));
+	{
+		const FScopedCollection Collection({ HeroAsset.Get(), VillainAsset.Get() });
+		FBuild Second;
+		Second.Script(TEXT("scripts/main.json"), IdA)
+			.Character(Hero, TEXT("characters\\heroes\\hero.sfc")).Character(Villain, TEXT("characters\\villains\\villain.sfc")).At(SecondExport);
+		Project = Sync(*this, Second, Report);
+	}
+	if (!TestNotNull(TEXT("the second sync imports the project"), Project)
+		|| !TestTrue(TEXT("both assets moved"), HeroAsset.IsValid() && VillainAsset.IsValid()
+			&& HeroAsset->GetOutermost()->GetName() == HeroNow && VillainAsset->GetOutermost()->GetName() == VillainNow)
+		|| !TestTrue(TEXT("each move left a redirector where the asset was"), IsRedirectorAt(HeroWas) && IsRedirectorAt(VillainWas)))
+	{
+		return false;
+	}
+
+	// By the next sync the registry has read the redirectors' files: each uses the asset it leads to
+	TArray<FString> RedirectorFiles;
+	for (const FString& Package : { HeroWas, VillainWas })
+	{
+		if (FPaths::FileExists(PackageFile(Package)))
+		{
+			RedirectorFiles.Add(PackageFile(Package));
+		}
+	}
+	IAssetRegistry::GetChecked().ScanFilesSynchronous(RedirectorFiles, /*bForceRescan*/ true);
+	if (!TestTrue(TEXT("the registry counts the hero's redirector as a user of the hero"), ReferencersOf(HeroNow).Contains(FName(*HeroWas))))
+	{
+		return false;
+	}
+
+	// A file of the user's still names the villain's old path, as one a move under revision control leaves alone. On save
+	// the editor would point it at the villain's new path, so it is saved while that redirection is unknown.
+	const FSoftObjectPath VillainWasPath(ObjectPathOf(VillainWas));
+	const FSoftObjectPath Redirection = GRedirectCollector.GetAssetPathRedirection(VillainWasPath);
+	if (!Redirection.IsNull())
+	{
+		GRedirectCollector.RemoveAssetPathRedirection(VillainWasPath);
+	}
+	UStoryFlowProjectAsset* User = NewObject<UStoryFlowProjectAsset>(CreatePackage(*(FString(UserRoot) / TEXT("UserProject"))), TEXT("UserProject"), RF_Public | RF_Standalone);
+	User->ResolvedAssets.Add(TEXT("held"), TSoftObjectPtr<UObject>(VillainWasPath));
+	FAssetRegistryModule::AssetCreated(User);
+	const bool bUserSaved = Save(User);
+	if (!Redirection.IsNull())
+	{
+		GRedirectCollector.AddAssetPathRedirection(VillainWasPath, Redirection);
+	}
+	const FString UserPackage = User->GetOutermost()->GetName();
+	if (!TestTrue(TEXT("the user's file is saved"), bUserSaved))
+	{
+		return false;
+	}
+	Rescan(User);
+	if (!TestTrue(TEXT("the registry counts the user's file as a user of the villain's redirector"), ReferencersOf(VillainWas).Contains(FName(*UserPackage))))
+	{
+		return false;
+	}
+
+	// Both are deleted in StoryFlow Editor
+	FDialogLines Dialogs;
+	FBuild Third;
+	Third.Script(TEXT("scripts/main.json"), IdA).At(ThirdExport);
+	Project = Sync(*this, Third, Report);
+	if (!TestNotNull(TEXT("the third sync imports the project"), Project))
+	{
+		return false;
+	}
+	TestFalse(TEXT("the hero is removed"), HasAnythingAt(HeroNow));
+	TestFalse(TEXT("with the redirector its move left, which nothing else used"), HasAnythingAt(HeroWas));
+	TestEqual(TEXT("the record forgets the hero"), CountEntries(Project, Hero), 0);
+	TestTrue(TEXT("the villain stays"), HasAssetAt(VillainNow));
+	TestTrue(TEXT("and so does its redirector, which the user's file still uses"), IsRedirectorAt(VillainWas));
+	const FString* KeptVillain = Report.Kept.FindByPredicate([&VillainNow](const FString& Line) { return Line.Contains(VillainNow); });
+	TestTrue(TEXT("the villain's kept line names the redirector and what uses it"),
+		KeptVillain && KeptVillain->Contains(VillainWas) && KeptVillain->Contains(UserPackage));
+	TestNotNull(TEXT("the villain is pending"), FindEntry(Project, Villain, /*bPending*/ true));
+	TestEqual(TEXT("one removal"), Report.Removed.Num(), 1);
+	TestEqual(TEXT("no dialog opened"), FString::Join(Dialogs.Opened(), TEXT("|")), FString());
 	return true;
 }
 

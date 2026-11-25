@@ -45,11 +45,22 @@ namespace StoryFlowReconcilePrivate
 	/**
 	 * Remove the asset alone, the way the Content Browser deletes one, through ObjectTools::DeleteObjects: only when
 	 * nothing uses it by the asset registry, by a native class default (CodeUses, from NativeDefaultsReferring) or in
-	 * memory, revision control or a read-only file does not stop its delete, and the editor allows it. Nothing asks
-	 * anything. False, with OutBlocker saying what keeps it, when it stays. The registry must have read again the files
-	 * that may still name it, or a stale one counts as a user.
+	 * memory, revision control or a read-only file does not stop its delete and the editor allows it. A redirector in
+	 * the output folder ContentPath that leads to the asset, as a move leaves one where the asset was (always under
+	 * revision control), uses it only to lead to it: it is removed first, as RemoveRedirector removes one, when nothing
+	 * uses it in turn, and otherwise OutBlocker names what still uses it. Nothing asks anything. False, with OutBlocker
+	 * saying what keeps the asset, when it stays. The registry must have read again the files that may still name it, or
+	 * a stale one counts as a user.
 	 */
-	bool RemoveAsset(const FAssetData& Asset, const TMap<FName, FString>& CodeUses, FString& OutBlocker);
+	bool RemoveAsset(const FAssetData& Asset, const FString& ContentPath, const TMap<FName, FString>& CodeUses, FString& OutBlocker);
+
+	/**
+	 * Remove the redirector alone, the way RemoveAsset removes an asset: only when nothing uses it by the asset registry
+	 * or in memory, revision control or a read-only file does not stop its delete and the editor allows it. Its
+	 * redirection is registered first, as the editor's own rename registers the one it leaves, so the engine finds it
+	 * when the delete takes it away. Nothing asks anything. False, with OutBlocker saying what keeps it, when it stays.
+	 */
+	bool RemoveRedirector(const FAssetData& Redirector, FString& OutBlocker);
 
 	/**
 	 * Prune, deepest first, each of Folders once no asset is left in it, a StoryFlow Editor one or not, then its parents

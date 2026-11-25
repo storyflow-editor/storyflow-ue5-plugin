@@ -20,7 +20,6 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectIterator.h"
-#include "UObject/ObjectRedirector.h"
 #include "AssetToolsModule.h"
 #include "IAssetTools.h"
 #include "Factories/TextureFactory.h"
@@ -30,11 +29,10 @@
 #include "EditorReimportHandler.h"
 #include "EditorAssetLibrary.h"
 #include "Editor.h"
-#include "ObjectTools.h"
-#include "ISourceControlModule.h"
 #include "HAL/FileManager.h"
 #include "Import/StoryFlowMp3Decoder.h"
 #include "Import/StoryFlowReconcile.h"
+#include "Import/StoryFlowReconcilePrivate.h"
 #include "SourceControl/StoryFlowSourceControlUtils.h"
 
 namespace
@@ -216,49 +214,24 @@ namespace
 
 	/**
 	 * Remove the redirector a rename left at a path this import creates at (a rename under revision control always
-	 * leaves one), since creating over it is an editor Fatal. It goes the way the Content Browser deletes: one object
-	 * through ObjectTools::DeleteObjects, which refuses anything still referenced in memory or on disk.
+	 * leaves one), since creating over it is an editor Fatal. It goes as a sync removes an asset
+	 * (StoryFlowReconcilePrivate::RemoveRedirector): through ObjectTools::DeleteObjects, only when nothing references it in
+	 * memory or on disk, revision control or a read-only file does not stop its delete and the editor allows it, so the
+	 * delete never stops on a dialog (from UE 5.5 a revision control veto opens one).
 	 *
 	 * A redirector something references stays for the user to fix up. IAssetTools::FixupReferencers would repoint
 	 * those references, but it stops on a dialog (from UE 5.4 its modal report every time, on 5.3 whenever revision
-	 * control cannot check a referencer out), and a sync never opens one. The delete's own two prompts are headed off
-	 * below. False, with the reason logged, when the redirector stays.
+	 * control cannot check a referencer out), and a sync never opens one. False, with the reason logged, when the
+	 * redirector stays.
 	 */
 	bool RemoveRedirector(const FAssetData& RedirectorData)
 	{
 		const FString PackageName = RedirectorData.PackageName.ToString();
-		IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
-
-		TArray<FName> Referencers;
-		AssetRegistry.GetReferencers(RedirectorData.PackageName, Referencers);
-		if (Referencers.Num() > 0)
+		FString Blocker;
+		if (!StoryFlowReconcilePrivate::RemoveRedirector(RedirectorData, Blocker))
 		{
-			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path, still referenced by %s. Run Update Redirector References (Fix Up Redirectors on UE 5.3) on that folder, then sync again."),
-				*PackageName, *FString::JoinBy(Referencers, TEXT(", "), [](const FName& Name) { return Name.ToString(); }));
-			return false;
-		}
-
-		// With revision control off, deleting a read-only file asks whether to delete it anyway.
-		FString Filename;
-		if (!ISourceControlModule::Get().IsEnabled() && FPackageName::DoesPackageExist(PackageName, &Filename) && IFileManager::Get().IsReadOnly(*Filename))
-		{
-			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and its file is read-only. Make the file writable, then sync again."), *PackageName);
-			return false;
-		}
-
-		if (UObjectRedirector* Redirector = Cast<UObjectRedirector>(RedirectorData.GetAsset()))
-		{
-			// Deleting from a package that is not fully loaded asks whether to load it.
-			Redirector->GetOutermost()->FullyLoad();
-			ObjectTools::DeleteObjects({ Redirector }, /*bShowConfirmation*/ false);
-		}
-
-		// What is left decides, not the call: a file still on disk would load the redirector straight back in.
-		TArray<FAssetData> Left;
-		AssetRegistry.GetAssetsByPackageName(RedirectorData.PackageName, Left);
-		if (Left.Num() > 0 || FPackageName::DoesPackageExist(PackageName))
-		{
-			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and could not be removed. Run Update Redirector References (Fix Up Redirectors on UE 5.3) on that folder, then sync again."), *PackageName);
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and could not be removed because %s. Remove it by hand or run Update Redirector References (Fix Up Redirectors on UE 5.3) on that folder, then sync again."),
+				*PackageName, *Blocker);
 			return false;
 		}
 		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Removed the unreferenced redirector at %s to import there"), *PackageName);

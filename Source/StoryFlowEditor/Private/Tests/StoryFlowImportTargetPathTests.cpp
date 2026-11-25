@@ -7,8 +7,10 @@
 #include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowScriptAsset.h"
 #include "Import/StoryFlowImporter.h"
+#include "SourceControl/StoryFlowSourceControlUtils.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
+#include "Editor.h"
 #include "EditorAssetLibrary.h"
 #include "Engine/Texture2D.h"
 #include "Factories/TextureFactory.h"
@@ -18,6 +20,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/ScopeLock.h"
 #include "Misc/SecureHash.h"
 #include "ObjectTools.h"
 #include "Serialization/JsonReader.h"
@@ -171,6 +174,48 @@ namespace StoryFlowImportTargetPathTestHelpers
 	{
 		return LexToString(FMD5Hash::HashFile(*FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension())));
 	}
+
+	/**
+	 * The message dialogs the editor opened while it lives. Every FMessageDialog::Open logs a line, shown or not: in an
+	 * unattended run the dialog takes its default answer at once, where an editor in use would wait on it.
+	 */
+	class FDialogLines : public FOutputDevice
+	{
+	public:
+		FDialogLines()
+		{
+			GLog->AddOutputDevice(this);
+		}
+
+		virtual ~FDialogLines() override
+		{
+			GLog->RemoveOutputDevice(this);
+		}
+
+		virtual bool CanBeUsedOnMultipleThreads() const override
+		{
+			return true;
+		}
+
+		virtual void Serialize(const TCHAR* Line, ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			if (FCString::Strstr(Line, TEXT("Message dialog closed")))
+			{
+				FScopeLock Lock(&Guard);
+				Lines.Add(Line);
+			}
+		}
+
+		FString Opened()
+		{
+			FScopeLock Lock(&Guard);
+			return FString::Join(Lines, TEXT("|"));
+		}
+
+	private:
+		FCriticalSection Guard;
+		TArray<FString> Lines;
+	};
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowImportRedirectorAtTargetTest,
@@ -328,6 +373,80 @@ bool FStoryFlowImportForeignAssetAtTargetTest::RunTest(const FString& Parameters
 	}
 	TestTrue(TEXT("the script asset is still at that path"), FindObject<UStoryFlowScriptAsset>(nullptr, *(ImagePath + TEXT(".images_hero"))) == Occupant);
 	TestFalse(TEXT("nothing is imported under the image's file name either"), UEditorAssetLibrary::DoesAssetExist(Under(TEXT("Textures/hero"))));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowImportRedirectorAtTargetNeverAsksTest,
+	"StoryFlow.Import.RedirectorAtTargetNeverAsks",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowImportRedirectorAtTargetNeverAsksTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowImportTargetPathTestHelpers;
+
+	CleanUp();
+	FDelegateHandle Veto;
+	ON_SCOPE_EXIT
+	{
+		FEditorDelegates::OnAssetsCanDelete.Remove(Veto);
+		StoryFlowSourceControl::SetTestOverrides(TOptional<StoryFlowSourceControl::FTestOverrides>());
+		CleanUp();
+	};
+
+	const TSharedPtr<FJsonObject> Script = ScriptJson();
+	if (!TestTrue(TEXT("the script JSON parses"), Script.IsValid()))
+	{
+		return false;
+	}
+
+	// Two scripts renamed away, each leaving a redirector nothing references at its computed path
+	const FString VetoedPath = Under(TEXT("vetoed/subject"));
+	const FString CheckedOutPath = Under(TEXT("checkedout/subject"));
+	for (const TCHAR* Folder : { TEXT("vetoed"), TEXT("checkedout") })
+	{
+		const FString Path = FString(Folder) / TEXT("subject");
+		UStoryFlowScriptAsset* RenamedAway = UStoryFlowImporter::ImportScriptFromJson(Script, Path, TestRoot);
+		if (!TestNotNull(*FString::Printf(TEXT("%s: the first script is imported"), Folder), RenamedAway)
+			|| !TestTrue(*FString::Printf(TEXT("%s: renaming it away leaves a redirector at its path"), Folder),
+				RenameLeavingRedirector(RenamedAway, Under(*(FString(Folder) / TEXT("renamed")))) && IsRedirectorAt(Under(*Path))))
+		{
+			return false;
+		}
+	}
+
+	// The editor refuses to delete anything in the test folder right now, as revision control may from UE 5.5. The
+	// editor's own delete would open a dialog to say so; the import never gets that far.
+	Veto = FEditorDelegates::OnAssetsCanDelete.AddLambda([](const TArray<UObject*>& Objects, FCanDeleteAssetResult& Result)
+	{
+		for (const UObject* Object : Objects)
+		{
+			if (Object && Object->GetOutermost()->GetName().StartsWith(FString(TestRoot) + TEXT("/")))
+			{
+				Result.Set(false);
+			}
+		}
+	});
+	FDialogLines Dialogs;
+	AddExpectedError(FString::Printf(TEXT("Could not import to %s: a redirector is at that path and could not be removed because the editor does not allow removing it right now"), *VetoedPath),
+		EAutomationExpectedErrorFlags::Contains, 1);
+	TestNull(TEXT("refused by the editor: the script is not imported"), UStoryFlowImporter::ImportScriptFromJson(Script, TEXT("vetoed/subject"), TestRoot));
+	TestTrue(TEXT("refused by the editor: the redirector stays"), IsRedirectorAt(VetoedPath));
+	TestEqual(TEXT("refused by the editor: no dialog opened"), Dialogs.Opened(), FString());
+	FEditorDelegates::OnAssetsCanDelete.Remove(Veto);
+
+	// Revision control: a teammate has the redirector's file checked out
+	StoryFlowSourceControl::FTestOverrides Overrides;
+	Overrides.CanDelete = [](const FString& Filename, FString& OutReason)
+	{
+		OutReason = TEXT("its file is checked out by TestUser");
+		return false;
+	};
+	StoryFlowSourceControl::SetTestOverrides(Overrides);
+	AddExpectedError(FString::Printf(TEXT("Could not import to %s: a redirector is at that path and could not be removed because its file is checked out by TestUser"), *CheckedOutPath),
+		EAutomationExpectedErrorFlags::Contains, 1);
+	TestNull(TEXT("checked out elsewhere: the script is not imported"), UStoryFlowImporter::ImportScriptFromJson(Script, TEXT("checkedout/subject"), TestRoot));
+	TestTrue(TEXT("checked out elsewhere: the redirector stays"), IsRedirectorAt(CheckedOutPath));
+	TestEqual(TEXT("checked out elsewhere: no dialog opened"), Dialogs.Opened(), FString());
 	return true;
 }
 

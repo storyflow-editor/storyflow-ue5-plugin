@@ -21,6 +21,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/RedirectCollector.h"
 #include "Misc/SecureHash.h"
 #include "ObjectTools.h"
 #include "Serialization/ArchiveUObject.h"
@@ -301,21 +302,24 @@ namespace StoryFlowReconcilePrivate
 		return Users;
 	}
 
-	/** True when nothing uses the asset, by the asset registry and by native class defaults; else OutBlocker says what. */
-	bool IsUnused(const FAssetData& Asset, const TMap<FName, FString>& CodeUses, FString& OutBlocker)
+	/**
+	 * The redirector alone in the package User, in the output folder ContentPath but not its Lipsync folder, that leads to
+	 * the asset, as a move leaves one where the asset was. Invalid when User is anything else.
+	 */
+	FAssetData RedirectorTo(const FAssetData& Asset, const FString& User, const FString& ContentPath)
 	{
-		const TArray<FString> Users = UsersOf(Asset.PackageName);
-		if (Users.Num() > 0)
+		if (!User.StartsWith(ContentPath + TEXT("/"), ESearchCase::IgnoreCase) || User.StartsWith(ContentPath / TEXT("Lipsync/"), ESearchCase::IgnoreCase))
 		{
-			OutBlocker = StillUse(Users);
-			return false;
+			return FAssetData();
 		}
-		if (const FString* ClassName = CodeUses.Find(Asset.PackageName))
+		IAssetRegistry& Registry = IAssetRegistry::GetChecked();
+		TArray<FAssetData> There;
+		Registry.GetAssetsByPackageName(FName(*User), There);
+		if (There.Num() != 1 || !There[0].IsRedirector() || Registry.GetRedirectedObjectPath(There[0].GetSoftObjectPath()) != Asset.GetSoftObjectPath())
 		{
-			OutBlocker = CodeUseReason(*ClassName);
-			return false;
+			return FAssetData();
 		}
-		return true;
+		return There[0];
 	}
 
 	/**
@@ -376,11 +380,81 @@ namespace StoryFlowReconcilePrivate
 		return true;
 	}
 
-	bool RemoveAsset(const FAssetData& Asset, const TMap<FName, FString>& CodeUses, FString& OutBlocker)
+	bool RemoveRedirector(const FAssetData& Redirector, FString& OutBlocker)
 	{
-		return IsUnused(Asset, CodeUses, OutBlocker)
-			&& StoryFlowSourceControl::CanDelete(PackageFilename(Asset.PackageName.ToString()), OutBlocker)
-			&& Delete(Asset, OutBlocker);
+		const TArray<FString> Users = UsersOf(Redirector.PackageName);
+		if (Users.Num() > 0)
+		{
+			OutBlocker = StillUse(Users);
+			return false;
+		}
+		if (!StoryFlowSourceControl::CanDelete(PackageFilename(Redirector.PackageName.ToString()), OutBlocker))
+		{
+			return false;
+		}
+		// The engine takes the redirection away with the redirector, and on UE 5.3 and 5.4 ensures it was registered
+		const FSoftObjectPath From = Redirector.GetSoftObjectPath();
+		const FSoftObjectPath To = IAssetRegistry::GetChecked().GetRedirectedObjectPath(From);
+		if (!To.IsNull() && To != From)
+		{
+			GRedirectCollector.AddAssetPathRedirection(From, To);
+		}
+		return Delete(Redirector, OutBlocker);
+	}
+
+	bool RemoveAsset(const FAssetData& Asset, const FString& ContentPath, const TMap<FName, FString>& CodeUses, FString& OutBlocker)
+	{
+		// A redirector a move left where the asset was uses it only to lead to it
+		TArray<FAssetData> Redirectors;
+		TArray<FString> Users;
+		for (const FString& User : UsersOf(Asset.PackageName))
+		{
+			const FAssetData Redirector = RedirectorTo(Asset, User, ContentPath);
+			if (Redirector.IsValid())
+			{
+				Redirectors.Add(Redirector);
+			}
+			else
+			{
+				Users.Add(User);
+			}
+		}
+		if (Users.Num() > 0)
+		{
+			OutBlocker = StillUse(Users);
+			return false;
+		}
+		if (const FString* ClassName = CodeUses.Find(Asset.PackageName))
+		{
+			OutBlocker = CodeUseReason(*ClassName);
+			return false;
+		}
+		for (const FAssetData& Redirector : Redirectors)
+		{
+			const TArray<FString> RedirectorUsers = UsersOf(Redirector.PackageName);
+			if (RedirectorUsers.Num() > 0)
+			{
+				OutBlocker = FString::Printf(TEXT("%s still %s the redirector at %s, which leads to it"), *JoinNames(RedirectorUsers),
+					RedirectorUsers.Num() == 1 ? TEXT("uses") : TEXT("use"), *Redirector.PackageName.ToString());
+				return false;
+			}
+		}
+		if (!StoryFlowSourceControl::CanDelete(PackageFilename(Asset.PackageName.ToString()), OutBlocker))
+		{
+			return false;
+		}
+		// Only once no other user, class default or revision control keeps the asset, so a redirector goes only for an asset
+		// that can go
+		for (const FAssetData& Redirector : Redirectors)
+		{
+			FString Why;
+			if (!RemoveRedirector(Redirector, Why))
+			{
+				OutBlocker = FString::Printf(TEXT("the redirector at %s, which leads to it, can't be removed because %s"), *Redirector.PackageName.ToString(), *Why);
+				return false;
+			}
+		}
+		return Delete(Asset, OutBlocker);
 	}
 
 	void PruneFolders(const TSet<FString>& Folders, const FString& ContentPath)
@@ -1520,7 +1594,7 @@ struct FStoryFlowReconcile::FImpl
 			{
 				Keep(Candidate, PackageName, Blocker);
 			}
-			else if (!RemoveAsset(Asset, CodeUses, Blocker))
+			else if (!RemoveAsset(Asset, ContentPath, CodeUses, Blocker))
 			{
 				Keep(Candidate, PackageName, Blocker);
 			}

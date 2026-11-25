@@ -542,7 +542,7 @@ FStoryFlowReconcileReport StoryFlowCleanUpLeftovers(const TArray<FStoryFlowLefto
 				continue;
 			}
 		}
-		else if (RemoveAsset(Target.Asset, CodeUses, Blocker))
+		else if (RemoveAsset(Target.Asset, Target.ContentPath, CodeUses, Blocker))
 		{
 			Report.Removed.Add(FString::Printf(TEXT("Removed %s: %s and nothing uses it."), *PackageName, LeftBehind));
 			TouchedFolders.FindOrAdd(Target.ContentPath).Add(FPackageName::GetLongPackagePath(PackageName));
