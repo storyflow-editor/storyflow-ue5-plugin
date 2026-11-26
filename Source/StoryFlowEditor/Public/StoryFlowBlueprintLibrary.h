@@ -10,7 +10,7 @@ class UStoryFlowProjectAsset;
 class UStoryFlowScriptAsset;
 
 /**
- * Blueprint function library for StoryFlow Editor operations in the Unreal Editor
+ * Blueprint function library for importing StoryFlow Editor projects and scripts in the Unreal Editor
  * These functions are available in any Blueprint in the editor
  */
 UCLASS()

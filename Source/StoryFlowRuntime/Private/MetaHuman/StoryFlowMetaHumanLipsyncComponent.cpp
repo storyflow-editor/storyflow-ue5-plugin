@@ -286,7 +286,7 @@ bool UStoryFlowMetaHumanLipsyncComponent::CanDriveFace(USkeletalMeshComponent* M
 	else if (Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->GetClass() != UStoryFlowMetaHumanAnimInstance::StaticClass())
 		OutReason = FString::Printf(TEXT("Animation instance '%s' already controls the face. Custom integration is required to preserve its animation."), *Mesh->GetAnimInstance()->GetClass()->GetPathName());
 	else if (Mesh->LeaderPoseComponent.IsValid())
-		OutReason = TEXT("The face follows a leader pose component. Custom integration is required before StoryFlow Editor can drive this face.");
+		OutReason = TEXT("The face follows a leader pose component. Custom integration is required before the StoryFlow MetaHuman Lipsync component can drive this face.");
 #if ENGINE_MAJOR_VERSION > 5 || ENGINE_MINOR_VERSION >= 5
 	else if (!Mesh->GetPostProcessAnimBPClassToBeUsed())
 #else
@@ -294,7 +294,7 @@ bool UStoryFlowMetaHumanLipsyncComponent::CanDriveFace(USkeletalMeshComponent* M
 #endif
 		OutReason = TEXT("The face has no effective postprocess animation Blueprint. An assembled MetaHuman RigLogic postprocess is required.");
 	else if (Mesh->GetDisablePostProcessBlueprint())
-		OutReason = TEXT("The facial postprocess animation Blueprint is disabled. Enable the assembled MetaHuman RigLogic postprocess before using StoryFlow Editor.");
+		OutReason = TEXT("The facial postprocess animation Blueprint is disabled. Enable the assembled MetaHuman RigLogic postprocess so the StoryFlow MetaHuman Lipsync component can drive this face.");
 	return OutReason.IsEmpty();
 }
 

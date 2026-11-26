@@ -9,7 +9,7 @@
 #include "StoryFlowScriptAsset.generated.h"
 
 /**
- * DataAsset containing a single StoryFlow script
+ * DataAsset containing a single StoryFlow Editor script
  */
 UCLASS(BlueprintType)
 class STORYFLOWRUNTIME_API UStoryFlowScriptAsset : public UDataAsset

@@ -23,7 +23,7 @@ struct FStoryFlowVoiceSpectrum;
  * Audio-driven mouth movement for one character's face. Put it on the actor, point it at the face, tell it
  * which StoryFlow Editor character it is, and it moves the mouth on that character's lines. No per-line wiring.
  *
- * A SEPARATE COMPONENT, not part of UStoryFlowComponent, and deliberately so: UStoryFlowComponent is the dialogue
+ * A SEPARATE COMPONENT, not part of UStoryFlowComponent, and deliberately so: the StoryFlow component is the dialogue
  * brain and does not know the scene. Characters are ids and data; the GAME owns which actor wears which
  * face. Lipsync is presentational, so it lives where the face lives, and a project with no 3D faces pays
  * nothing for it.

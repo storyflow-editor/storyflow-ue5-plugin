@@ -21,7 +21,7 @@ class UStoryFlowDataAssetAsset;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnLanguageChanged, const FString&, LanguageCode);
 
 /**
- * Game Instance Subsystem for StoryFlow
+ * Game Instance Subsystem that runs StoryFlow Editor projects
  *
  * Manages the global project asset and shared state across all dialogue components.
  * Auto-loads project from /Game/StoryFlow/SF_Project if available.
