@@ -37,6 +37,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Slate/WidgetRenderer.h"
 #include "UI/StoryFlowDialogueWidget.h"
+#include "UObject/UnrealType.h"
 
 namespace StoryFlowLiveSyncProbe
 {
@@ -347,7 +348,8 @@ namespace StoryFlowLiveSyncProbe
 	// widget once for this frame; TimedOut when one still plays 10 s after Since; Settled once none does, after
 	// calling the widget's FinishReveal once, which shows the line's revealed choices at full opacity and lets
 	// them take a click (the widget calls it itself when ChoiceFade ends). A widget without FinishReveal gets a
-	// warning.
+	// warning. WBP_Dialogue holds a line's choices back while the line's audio plays, and FinishReveal does not
+	// reveal them; the spec launches Unreal with -nosound, so no audio plays and the reveal does not wait for it.
 	ESettle SettleLine(FAutomationTestBase& Test, UUserWidget* Widget, const TSharedRef<SWidget>& SlateWidget, double Since)
 	{
 		if (Widget->IsAnyAnimationPlaying())
@@ -397,14 +399,27 @@ namespace StoryFlowLiveSyncProbe
 		return nullptr;
 	}
 
-	// Open question for the developer: the example widget writes "<line title>: <text>" as its subtitle (its
-	// UpdateSubtitle uses the speaker's name only for a line with no title), so this sample's lines show
-	// "Dialogue: ..." and no speaker. Until that is decided, a speaker's name missing from the widget is a warning.
-	void WarnUnlessSpeakerShown(FAutomationTestBase& Test, UUserWidget* Widget, const FString& Name, const FString& Line)
+	// Whether the example widget shows the text of the dialogue's current line, which WBP_Dialogue writes into its
+	// subtitle: a strict check named Label. When it holds, an info line in the log says so.
+	bool ShowsCurrentLine(FAutomationTestBase& Test, UUserWidget* Widget, const FStoryFlowDialogueState& Line, const FString& Label)
 	{
-		if (WidgetText(Widget).Contains(Name)) return;
-		Test.AddWarning(FString::Printf(TEXT("Open question: the example widget shows the line's title, not the speaker's name, so %s does not show '%s'"),
-			*Line, *Name));
+		if (!Test.TestTrue(Label, WidgetText(Widget).Contains(Line.Text))) return false;
+		Test.AddInfo(Label + TEXT(": passed"));
+		return true;
+	}
+
+	// Whether the example widget shows the speaker of the dialogue's current line. Its UpdateSubtitle writes
+	// "<line title>: <text>" and uses the speaker's name only for a line with no title, so for such a line the name
+	// is a strict check. A line with a title is the open question for the developer (this sample titles its lines
+	// "Dialogue"): a name missing from the widget is then a warning.
+	bool CheckSpeakerShown(FAutomationTestBase& Test, UUserWidget* Widget, const FStoryFlowDialogueState& Line,
+		const FString& Name, const FString& LineName)
+	{
+		const bool bShown = WidgetText(Widget).Contains(Name);
+		if (Line.Title.IsEmpty()) return Test.TestTrue(TEXT("example widget shows the speaker of ") + LineName, bShown);
+		if (!bShown) Test.AddWarning(FString::Printf(TEXT("Open question: the example widget shows the line's title, not the speaker's name, so %s does not show '%s'"),
+			*LineName, *Name));
+		return true;
 	}
 
 	bool CaptureWidget(FAutomationTestBase& Test, const TSharedRef<SWidget>& SlateWidget, const FString& Path)
@@ -697,7 +712,9 @@ namespace StoryFlowLiveSyncProbe
 				Started = FPlatformTime::Seconds();
 				return false;
 			}
-			WarnUnlessSpeakerShown(*Test, Widget, TEXT("Saved Elder"), TEXT("the cold-loaded Elder line"));
+			const FStoryFlowDialogueState Elder = World->Component->GetCurrentDialogue();
+			bOk &= ShowsCurrentLine(*Test, Widget, Elder, TEXT("cold-load example widget shows the Elder line"));
+			bOk &= CheckSpeakerShown(*Test, Widget, Elder, TEXT("Saved Elder"), TEXT("the cold-loaded Elder line"));
 			bOk &= CaptureWidget(*Test, SlateWidget.ToSharedRef(), FPaths::Combine(ResultDir, TEXT("ui-cold-restored.bmp")));
 			return Finish(bOk);
 		}
@@ -893,6 +910,7 @@ namespace StoryFlowLiveSyncProbe
 		{
 			UStoryFlowEditorSubsystem* Live = Subsystem.Get();
 			if (!Live) { Test->AddError(TEXT("StoryFlow editor subsystem disappeared during migrated import")); return true; }
+			if (World) return ReadIntro(Live);
 			if (FPlatformTime::Seconds() - Started > 480.0)
 			{
 				Test->AddError(TEXT("Timed out waiting for migrated 1.7 import"));
@@ -901,7 +919,6 @@ namespace StoryFlowLiveSyncProbe
 				Live->Disconnect();
 				return true;
 			}
-			if (World) return ReadIntro(Live);
 			UStoryFlowProjectAsset* Project = Live->GetProjectAsset();
 			// The same content root still contains the deletion-phase project when this
 			// process starts. The frozen sample has no authored Data Assets and 63
@@ -911,7 +928,11 @@ namespace StoryFlowLiveSyncProbe
 			Diagnostics = FString::Printf(TEXT("import=%d\n"), bOk);
 
 			World = MakeUnique<StoryFlowTestWorld::FScopedWorld>();
-			bOk &= Test->TestTrue(TEXT("migrated runtime world initialized"), World->Init());
+			if (!Test->TestTrue(TEXT("migrated runtime world initialized"), World->Init()))
+			{
+				bOk = false;
+				return Finish(Live);
+			}
 			World->Subsystem->SetProject(Project);
 			UClass* WidgetClass = LoadClass<UStoryFlowDialogueWidget>(nullptr,
 				TEXT("/StoryFlowPlugin/Examples/WBP_Dialogue.WBP_Dialogue_C"));
@@ -1129,7 +1150,7 @@ namespace StoryFlowLiveSyncProbe
 				bPlayback &= Test->TestTrue(TEXT("elder line"), Elder.Text.Contains(Expected));
 				bPlayback &= Test->TestEqual(TEXT("elder speaker"), Elder.Character.Name, ElderName);
 				bPlayback &= Test->TestNotNull(TEXT("elder portrait resolved"), Elder.Character.Image.Get());
-				WarnUnlessSpeakerShown(*Test, Widget, ElderName, TEXT("the Elder line"));
+				bPlayback &= CheckSpeakerShown(*Test, Widget, Elder, ElderName, TEXT("the Elder line"));
 				bPlayback &= Test->TestTrue(TEXT("UMG shows elder option"), Displayed.Contains(TEXT("What kind of help?")));
 				TArray<UWidget*> ElderWidgets;
 				GatherWidgets(Widget, ElderWidgets);
@@ -1138,10 +1159,23 @@ namespace StoryFlowLiveSyncProbe
 				{
 				if (UImage* Image = Cast<UImage>(Child)) bPortraitBound |= Image->GetBrush().GetResourceObject() == Elder.Character.Image.Get();
 				}
-				// Open question for the developer: the example widget draws the speaker's image only when its
-				// ShowPortrait is on, which WBP_Dialogue leaves off (its subclass WBP_Dialogue_Portrait turns it on), so
-				// this widget shows no portrait. Until that is decided, a portrait missing from the widget is a warning.
-				if (!bPortraitBound) Test->AddWarning(TEXT("Open question: the example widget shows no portrait (WBP_Dialogue leaves ShowPortrait off), so the Elder's imported image is not on screen"));
+				// The example widget draws the speaker's image only when its ShowPortrait flag is on, so the image check
+				// is strict for a widget with the flag on. WBP_Dialogue leaves it off (its subclass WBP_Dialogue_Portrait
+				// turns it on), which is the open question for the developer: then a missing portrait is a warning.
+				const FBoolProperty* ShowPortrait = FindFProperty<FBoolProperty>(Widget->GetClass(), TEXT("ShowPortrait"));
+				if (!ShowPortrait)
+				{
+					Test->AddError(TEXT("The example widget has no ShowPortrait flag"));
+					bPlayback = false;
+				}
+				else if (ShowPortrait->GetPropertyValue_InContainer(Widget))
+				{
+					bPlayback &= Test->TestTrue(TEXT("UMG portrait uses imported elder image"), bPortraitBound);
+				}
+				else if (!bPortraitBound)
+				{
+					Test->AddWarning(TEXT("Open question: the example widget shows no portrait (WBP_Dialogue leaves ShowPortrait off), so the Elder's imported image is not on screen"));
+				}
 				bPlayback &= CaptureWidget(*Test, SlateWidget.ToSharedRef(), FPaths::Combine(ResultDir, TEXT("ui-elder.bmp")));
 				UButton* Help = OptionButton(Widget, TEXT("What kind of help?"));
 				bPlayback &= Test->TestNotNull(TEXT("elder help has a UMG button"), Help);
@@ -1214,10 +1248,16 @@ namespace StoryFlowLiveSyncProbe
 			return false;
 		}
 
-		// Ends the walk, on the loaded Elder line when the dialogue still has its widget, and writes playback.txt.
+		// Ends the walk and writes playback.txt. On the loaded Elder line, when the dialogue still has its widget,
+		// first checks that the widget shows the line, and its speaker as CheckSpeakerShown says.
 		bool FinishPlayback(UStoryFlowEditorSubsystem* Live, UStoryFlowDialogueWidget* LoadedWidget)
 		{
-			if (LoadedWidget) WarnUnlessSpeakerShown(*Test, LoadedWidget, TEXT("Saved Elder"), TEXT("the loaded Elder line"));
+			if (LoadedWidget)
+			{
+				const FStoryFlowDialogueState Loaded = PlayWorld->Component->GetCurrentDialogue();
+				bPlayback &= ShowsCurrentLine(*Test, LoadedWidget, Loaded, TEXT("example widget shows the loaded Elder line"));
+				bPlayback &= CheckSpeakerShown(*Test, LoadedWidget, Loaded, TEXT("Saved Elder"), TEXT("the loaded Elder line"));
+			}
 			PlayWorld->Component->StopDialogue();
 			SlateWidget.Reset();
 			PlayWorld.Reset();
@@ -1229,7 +1269,9 @@ namespace StoryFlowLiveSyncProbe
 
 		bool ContinueFrenchElder(UStoryFlowDialogueWidget* Widget)
 		{
-			WarnUnlessSpeakerShown(*Test, Widget, FrenchElderName, TEXT("the French Elder line"));
+			const FStoryFlowDialogueState FrenchElder = PlayWorld->Component->GetCurrentDialogue();
+			bPlayback &= ShowsCurrentLine(*Test, Widget, FrenchElder, TEXT("example widget shows the French Elder line"));
+			bPlayback &= CheckSpeakerShown(*Test, Widget, FrenchElder, FrenchElderName, TEXT("the French Elder line"));
 			bPlayback &= CaptureWidget(*Test, SlateWidget.ToSharedRef(), FPaths::Combine(ResultDir, TEXT("ui-french-elder.bmp")));
 			PlayWorld->Component->StopDialogue();
 			bPlayback &= Test->TestFalse(TEXT("unknown Unreal language is refused"), PlayWorld->Subsystem->SetLanguage(TEXT("unknown")));
