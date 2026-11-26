@@ -88,7 +88,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	UStoryFlowProjectAsset* Project = Subsystem->GetProject();
 	if (!Project)
 	{
-		ReportError(TEXT("No StoryFlow project loaded. Import a project to /Game/StoryFlow/ or set it via the subsystem."));
+		ReportError(TEXT("No StoryFlow Editor project loaded. Import a project to /Game/StoryFlow/ or set it via the subsystem."));
 		return;
 	}
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Project loaded: %s"), *Project->GetName());

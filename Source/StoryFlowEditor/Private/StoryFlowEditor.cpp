@@ -402,7 +402,7 @@ TSharedRef<SWidget> FStoryFlowEditorModule::GenerateToolbarMenu()
 					FString SelectedPath;
 					bool bOpened = DesktopPlatform->OpenDirectoryDialog(
 						ParentHandle,
-						TEXT("Select StoryFlow Build Folder"),
+						TEXT("Select StoryFlow Editor Build Folder"),
 						FPaths::ProjectDir(),
 						SelectedPath
 					);

@@ -11,7 +11,7 @@
 class UStoryFlowProjectAsset;
 
 /**
- * Save game object for StoryFlow state persistence.
+ * Save game object that persists the state of a StoryFlow Editor story.
  *
  * Stores global variables, runtime characters, and once-only option tracking
  * as a JSON string. JSON is used because FStoryFlowVariant::ArrayValue is not

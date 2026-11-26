@@ -9,7 +9,7 @@
 #include "StoryFlowCharacterAsset.generated.h"
 
 /**
- * DataAsset containing a single StoryFlow character definition
+ * DataAsset containing a single StoryFlow Editor character definition
  */
 UCLASS(BlueprintType)
 class STORYFLOWRUNTIME_API UStoryFlowCharacterAsset : public UDataAsset

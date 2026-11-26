@@ -515,7 +515,7 @@ bool UStoryFlowSubsystem::LoadFromSlot(const FString& SlotName, int32 UserIndex)
 	UStoryFlowSaveGame* SaveGameInstance = Cast<UStoryFlowSaveGame>(LoadedSave);
 	if (!SaveGameInstance)
 	{
-		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Save in slot '%s' is not a StoryFlow save"), *SlotName);
+		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Save in slot '%s' is not a StoryFlow Editor save"), *SlotName);
 		return false;
 	}
 

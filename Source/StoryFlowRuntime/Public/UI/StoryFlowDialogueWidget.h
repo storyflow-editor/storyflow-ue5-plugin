@@ -12,7 +12,7 @@ class UStoryFlowRestoredListener;
 class UButton;
 
 /**
- * Base widget class for StoryFlow dialogue UI
+ * Base widget class for StoryFlow Editor dialogue UI
  *
  * Extend this class in Blueprint to create custom dialogue UIs.
  * The widget automatically binds to a StoryFlowComponent and receives

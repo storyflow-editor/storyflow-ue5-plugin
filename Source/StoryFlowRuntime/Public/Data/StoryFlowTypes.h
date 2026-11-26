@@ -326,7 +326,7 @@ enum class EStoryFlowLoopType : uint8
 struct FStoryFlowMapEntry;
 
 /**
- * Type-safe value container for StoryFlow variables
+ * Type-safe value container for StoryFlow Editor variables
  */
 USTRUCT(BlueprintType)
 struct STORYFLOWRUNTIME_API FStoryFlowVariant

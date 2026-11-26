@@ -10,7 +10,7 @@ class UStoryFlowProjectAsset;
 class UStoryFlowScriptAsset;
 
 /**
- * Blueprint function library for StoryFlow editor operations
+ * Blueprint function library for StoryFlow Editor operations in the Unreal Editor
  * These functions are available in any Blueprint in the editor
  */
 UCLASS()
@@ -20,7 +20,7 @@ class STORYFLOWEDITOR_API UStoryFlowBlueprintLibrary : public UBlueprintFunction
 
 public:
 	/**
-	 * Import a StoryFlow project from a build directory
+	 * Import a StoryFlow Editor project from a build directory
 	 *
 	 * @param BuildDirectory Path to the build folder (containing project.json)
 	 * @param ContentPath Unreal content path where assets will be created
@@ -30,7 +30,7 @@ public:
 	static UStoryFlowProjectAsset* ImportStoryFlowProject(const FString& BuildDirectory, const FString& ContentPath = TEXT("/Game/StoryFlow"));
 
 	/**
-	 * Import a single StoryFlow script from JSON
+	 * Import a single StoryFlow Editor script from JSON
 	 *
 	 * @param JsonFilePath Full path to the script JSON file
 	 * @param ContentPath Unreal content path where the asset will be created

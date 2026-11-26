@@ -21,9 +21,9 @@ struct FStoryFlowVoiceSpectrum;
 
 /**
  * Audio-driven mouth movement for one character's face. Put it on the actor, point it at the face, tell it
- * which StoryFlow character it is, and it moves the mouth on that character's lines. No per-line wiring.
+ * which StoryFlow Editor character it is, and it moves the mouth on that character's lines. No per-line wiring.
  *
- * A SEPARATE COMPONENT, not part of UStoryFlowComponent, and deliberately so: StoryFlow is the dialogue
+ * A SEPARATE COMPONENT, not part of UStoryFlowComponent, and deliberately so: UStoryFlowComponent is the dialogue
  * brain and does not know the scene. Characters are ids and data; the GAME owns which actor wears which
  * face. Lipsync is presentational, so it lives where the face lives, and a project with no 3D faces pays
  * nothing for it.
@@ -62,7 +62,7 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "StoryFlow|Lipsync")
 	TObjectPtr<UStoryFlowComponent> Source;
 
-	/** This face's StoryFlow character id. Empty: move on EVERY line, which is right for a one-character scene. */
+	/** This face's StoryFlow Editor character id. Empty: move on EVERY line, which is right for a one-character scene. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Lipsync")
 	FString CharacterId;
 

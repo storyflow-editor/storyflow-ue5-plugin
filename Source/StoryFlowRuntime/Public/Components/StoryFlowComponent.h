@@ -40,9 +40,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAudioPlayRequested, const FStrin
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDialogueWidgetCreated, UStoryFlowDialogueWidget*, Widget);
 
 /**
- * Main runtime component for executing StoryFlow dialogues
+ * Main runtime component for executing StoryFlow Editor dialogues
  *
- * Add this component to any actor that should be able to run StoryFlow scripts.
+ * Add this component to any actor that should be able to run StoryFlow Editor scripts.
  * Select the script to use in the Details panel, then call StartDialogue() to begin.
  *
  * The global project is loaded automatically from /Game/StoryFlow/SF_Project

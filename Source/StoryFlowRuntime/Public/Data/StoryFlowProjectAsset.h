@@ -60,7 +60,7 @@ struct STORYFLOWRUNTIME_API FStoryFlowOwnedEntry
 };
 
 /**
- * DataAsset containing a StoryFlow project with all its scripts
+ * DataAsset containing a StoryFlow Editor project with all its scripts
  */
 UCLASS(BlueprintType)
 class STORYFLOWRUNTIME_API UStoryFlowProjectAsset : public UDataAsset
@@ -68,7 +68,7 @@ class STORYFLOWRUNTIME_API UStoryFlowProjectAsset : public UDataAsset
 	GENERATED_BODY()
 
 public:
-	/** StoryFlow editor version */
+	/** StoryFlow Editor version */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	FString Version;
 

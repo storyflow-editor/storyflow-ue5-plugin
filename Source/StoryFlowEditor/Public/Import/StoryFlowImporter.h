@@ -17,7 +17,7 @@ class FJsonValue;
 struct FStoryFlowReconcileReport;
 
 /**
- * JSON importer for StoryFlow project and script files
+ * JSON importer for StoryFlow Editor project and script files
  */
 UCLASS()
 class STORYFLOWEDITOR_API UStoryFlowImporter : public UObject
@@ -26,7 +26,7 @@ class STORYFLOWEDITOR_API UStoryFlowImporter : public UObject
 
 public:
 	/**
-	 * Import a StoryFlow project from a directory containing exported JSON files
+	 * Import a StoryFlow Editor project from a directory containing exported JSON files
 	 *
 	 * @param BuildDirectory Path to the build directory (containing project.json)
 	 * @param ContentPath Unreal content path where assets will be created
@@ -39,7 +39,7 @@ public:
 	static UStoryFlowProjectAsset* ImportProject(const FString& BuildDirectory, const FString& ContentPath, FStoryFlowReconcileReport& OutReport);
 
 	/**
-	 * Import a single StoryFlow script from JSON
+	 * Import a single StoryFlow Editor script from JSON
 	 *
 	 * @param JsonPath Path to the script JSON file
 	 * @param ContentPath Unreal content path where the asset will be created

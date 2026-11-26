@@ -9,7 +9,7 @@
 #include "StoryFlowDataAssetAsset.generated.h"
 
 /**
- * DataAsset containing a single StoryFlow Data Asset (.sfd) level of the exported SEED.
+ * DataAsset containing a single StoryFlow Editor Data Asset (.sfd) level of the exported SEED.
  *
  * One asset per entry of the export's data-assets.json (engine contract §2.1). The seed is
  * LINEAGE-LIVE: every level keeps its own declarations and its own overrides plus a link to

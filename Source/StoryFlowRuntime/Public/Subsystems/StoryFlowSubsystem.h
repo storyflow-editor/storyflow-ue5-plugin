@@ -162,7 +162,7 @@ public:
 	// ========================================================================
 
 	/**
-	 * Switch the language every StoryFlow string is read in. True when the game is now reading
+	 * Switch the language every StoryFlow Editor string is read in. True when the game is now reading
 	 * `LanguageCode`.
 	 *
 	 * AN UNKNOWN CODE IS A NO-OP: it warns, changes nothing and returns false. Falling back to
@@ -192,7 +192,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Localization")
 	bool SetLanguage(const FString& LanguageCode);
 
-	/** The language code every StoryFlow string is currently read in. The source language until set. */
+	/** The language code every StoryFlow Editor string is currently read in. The source language until set. */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow|Localization")
 	FString GetLanguage() const { return CurrentLanguage; }
 
