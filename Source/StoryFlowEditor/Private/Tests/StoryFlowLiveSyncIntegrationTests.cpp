@@ -212,6 +212,21 @@ namespace StoryFlowLiveSyncProbe
 		return bOk;
 	}
 
+	// The export writes a string value as a key into its file's strings table; the runtime reads the text.
+	TSharedPtr<FJsonValue> SourceTextOf(const TSharedPtr<FJsonObject>& File, const TSharedPtr<FJsonValue>& Raw)
+	{
+		FString Key;
+		const TSharedPtr<FJsonObject>* Tables = nullptr;
+		if (!Raw.IsValid() || !Raw->TryGetString(Key) || !File->TryGetObjectField(TEXT("strings"), Tables)) return Raw;
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Table : (*Tables)->Values)
+		{
+			const TSharedPtr<FJsonObject>* Entries = nullptr;
+			FString Text;
+			if (Table.Value->TryGetObject(Entries) && (*Entries)->TryGetStringField(Key, Text)) return MakeShared<FJsonValueString>(Text);
+		}
+		return Raw;
+	}
+
 	bool CheckRuntimeValues(FAutomationTestBase& Test, UStoryFlowComponent* Component, UStoryFlowProjectAsset* Project,
 		const FString& ExportDir)
 	{
@@ -284,7 +299,7 @@ namespace StoryFlowLiveSyncProbe
 			const FStoryFlowVariant Value = Component->GetDataAssetVariantVariable(*Child, Name, bFound);
 			bOk &= Test.TestTrue(TEXT("runtime child resolves ") + Name, bFound);
 			if (bFound) bOk &= StoryFlowEngineContract::VariantMatchesJson(Test, TEXT("runtime child ") + Name, Value,
-				Overrides->HasField(Id) ? Overrides->TryGetField(Id) : Declaration->TryGetField(TEXT("value")));
+				SourceTextOf(Data, Overrides->HasField(Id) ? Overrides->TryGetField(Id) : Declaration->TryGetField(TEXT("value"))));
 		}
 		return bOk;
 	}
@@ -311,8 +326,39 @@ namespace StoryFlowLiveSyncProbe
 		}
 	}
 
+	// Runs a widget's own tick for Seconds of 60 Hz frames: headless, nothing else ticks it, so its line
+	// transitions and text reveal would never move on.
+	void TickWidget(const TSharedRef<SWidget>& SlateWidget, float Seconds)
+	{
+		FWidgetRenderer Renderer(true, true);
+		UTextureRenderTarget2D* Target = FWidgetRenderer::CreateTargetFor(FVector2D(640, 360), TF_Bilinear, true);
+		if (!Target) return;
+		for (int32 Frame = 0; Frame < FMath::CeilToInt(Seconds * 60.f); ++Frame)
+		{
+			Renderer.DrawWidget(Target, SlateWidget, FVector2D(640, 360), 1.f / 60.f);
+		}
+		// The render thread still holds this renderer's draws; reading the target waits for them to finish
+		// before the renderer goes away.
+		TArray<FColor> Pixels;
+		Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels);
+	}
+
+	// The example dialogue widget plays a transition into each line, reveals its text and shows the options
+	// once the text is revealed. Read or click it as a player sees it: after the transition, with the reveal
+	// finished (its FinishReveal function).
+	void SettleWidget(UUserWidget* Root)
+	{
+		if (!Root) return;
+		const TSharedPtr<SWidget> SlateWidget = Root->GetCachedWidget();
+		if (SlateWidget.IsValid()) TickWidget(SlateWidget.ToSharedRef(), 1.f);
+		UFunction* Finish = Root->FindFunction(FName(TEXT("FinishReveal")));
+		if (Finish && Finish->NumParms == 0) Root->ProcessEvent(Finish, nullptr);
+		if (SlateWidget.IsValid()) TickWidget(SlateWidget.ToSharedRef(), 0.1f);
+	}
+
 	FString WidgetText(UUserWidget* Root)
 	{
+		SettleWidget(Root);
 		TArray<UWidget*> Children;
 		GatherWidgets(Root, Children);
 		FString Text;
@@ -326,6 +372,7 @@ namespace StoryFlowLiveSyncProbe
 	UButton* OptionButton(UUserWidget* Root, const FString& Label)
 	{
 		if (!Root || !Root->WidgetTree) return nullptr;
+		SettleWidget(Root);
 		TArray<UWidget*> Direct;
 		Root->WidgetTree->GetAllWidgets(Direct);
 		for (UWidget* Child : Direct)
@@ -348,6 +395,7 @@ namespace StoryFlowLiveSyncProbe
 
 	bool CaptureWidget(FAutomationTestBase& Test, const TSharedRef<SWidget>& SlateWidget, const FString& Path)
 	{
+		TickWidget(SlateWidget, 1.f);
 		FWidgetRenderer Renderer(true, true);
 		UTextureRenderTarget2D* Frame = Renderer.DrawWidget(SlateWidget, FVector2D(1280, 720));
 		TArray<FColor> Pixels;
