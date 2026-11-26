@@ -342,11 +342,12 @@ namespace StoryFlowLiveSyncProbe
 	enum class ESettle : uint8 { Animating, Settled, TimedOut };
 
 	// Call once per engine frame after the example widget moved to a new line. The widget then plays UMG
-	// animations (SubtitleFade on the line, ChoiceFade on its choices and, once constructed, DialogueFade on
-	// itself), which only engine frames advance. Animating while one plays, after painting the widget once for
-	// this frame; TimedOut when one still plays 10 s after Since; Settled once none does, after calling the
-	// widget's FinishReveal once, which shows the line's revealed choices at full opacity and lets them take a
-	// click (the widget calls it itself when ChoiceFade ends). A widget without FinishReveal gets a warning.
+	// animations (SubtitleFade on the line, ChoiceFade on its choices and, when the widget is constructed,
+	// DialogueFade on itself), which only engine frames advance. Animating while one plays, after painting the
+	// widget once for this frame; TimedOut when one still plays 10 s after Since; Settled once none does, after
+	// calling the widget's FinishReveal once, which shows the line's revealed choices at full opacity and lets
+	// them take a click (the widget calls it itself when ChoiceFade ends). A widget without FinishReveal gets a
+	// warning.
 	ESettle SettleLine(FAutomationTestBase& Test, UUserWidget* Widget, const TSharedRef<SWidget>& SlateWidget, double Since)
 	{
 		if (Widget->IsAnyAnimationPlaying())
@@ -1013,8 +1014,9 @@ namespace StoryFlowLiveSyncProbe
 		TUniquePtr<StoryFlowTestWorld::FScopedWorld> PlayWorld;
 		TSharedPtr<SWidget> SlateWidget;
 		bool bPlayback = true;
-		// The lines the walk after the second sync reads in the example widget, in this order. Story is the English
-		// story from the Elder line on, one line per Stage from 2 to 5.
+		// Import waits for the two syncs. The other steps are the lines the walk after the second sync reads in the
+		// example widget, in this order; Story is the English story from the Elder line on, one line per Stage
+		// from 2 to 5.
 		enum class EStep : uint8 { Import, FrenchIntro, FrenchElder, Intro, Story, LoadedElder };
 		EStep Step = EStep::Import;
 
@@ -1043,7 +1045,7 @@ namespace StoryFlowLiveSyncProbe
 			return false;
 		}
 
-		// The text of the story line the walk waits for at this Stage.
+		// Text the story line of this Stage contains.
 		const TCHAR* StoryLine() const
 		{
 			return Stage == 2 ? TEXT("An elderly man approaches you")
@@ -1066,7 +1068,7 @@ namespace StoryFlowLiveSyncProbe
 		}
 
 		// One engine frame of the walk after the second sync: once the dialogue is on the line this step reads and
-		// the example widget has settled on it (see SettleLine), reads, captures and clicks that line.
+		// the example widget has settled on it (see SettleLine), runs the step's reads, captures and clicks.
 		bool ContinueWalk(UStoryFlowEditorSubsystem* Live)
 		{
 			if (!PlayWorld || !PlayWorld->Component) return true;
