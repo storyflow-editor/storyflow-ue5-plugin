@@ -63,6 +63,10 @@ namespace StoryFlowSaveHelpers
 	 * Deserialize a JSON string back into global variables, runtime characters, once-only
 	 * options and the Data Asset overlay.
 	 *
+	 * OutGlobalVariables and OutRuntimeCharacters come back holding exactly the records the save
+	 * carries. A game never runs on them as they are: LoadFromSlot puts them onto the project's own
+	 * records with ApplySavedState.
+	 *
 	 * The overlay load is REPLACE, never merge (contract §7): OutDataAssetOverlay is cleared
 	 * first, so an absent or malformed `dataAssets` key — every save written before this key
 	 * existed — correctly restores seed state. The saved table carries bare values, so the
@@ -76,4 +80,27 @@ namespace StoryFlowSaveHelpers
 		TSet<FString>& OutUsedOnceOnlyOptions,
 		const StoryFlowDataAssets::FSeed& DataAssetSeed,
 		StoryFlowDataAssets::FOverlay& OutDataAssetOverlay);
+
+	/**
+	 * Put a save's global variables and characters onto the project's own records, as the HTML
+	 * runtime's Load Game does (runtime-save.js mergeSavedVariables, runtime-media.js
+	 * restoreCharacterValues).
+	 *
+	 * GlobalVariables and RuntimeCharacters come in holding the project's records as a new game has
+	 * them. A global takes its saved value by id, and a character takes its saved name, image and
+	 * variable values by record key, each variable by id and then by name. Everything the save does
+	 * not carry keeps the project's value, so a variable or character added since the save is still
+	 * there after loading it. Dropped instead: a saved record the project no longer has, and a saved
+	 * value that no longer fits its declaration (another type, array flag or map key or value type,
+	 * or an enum option the declaration has lost). Declarations always stay the project's.
+	 *
+	 * A character name the save marks as authored (not written by the story) keeps the project's
+	 * name: no runtime write produces one, so the saved copy can only be the project's own key, or
+	 * an older export's key that no longer resolves.
+	 */
+	STORYFLOWRUNTIME_API void ApplySavedState(
+		const TMap<FString, FStoryFlowVariable>& SavedGlobalVariables,
+		const TMap<FString, FStoryFlowCharacterDef>& SavedCharacters,
+		TMap<FString, FStoryFlowVariable>& GlobalVariables,
+		TMap<FString, FStoryFlowCharacterDef>& RuntimeCharacters);
 }

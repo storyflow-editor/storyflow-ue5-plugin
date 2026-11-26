@@ -662,30 +662,29 @@ public:
 
 	/**
 	 * The live runtime character a character FILE id resolves to, through the id bridge.
-	 * bFound is false for a dangling id (no bridge entry) and for an id whose record is not
-	 * among the loaded runtime characters (the post-save-load shape) — GetCharacterPathById
-	 * can still answer in that second case, because the bridge itself is project-derived.
+	 * bFound is false for a dangling id (no bridge entry) and for an index entry with no
+	 * character record behind it. GetCharacterPathById can still answer in that second case,
+	 * because the bridge itself is project-derived.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Variables|Character (By Id)")
 	void GetCharacterById(const FString& CharacterId, FStoryFlowCharacterDef& OutCharacter, bool& bFound);
 
 	/**
 	 * The character record key (the path the runtime keys the record by) for a character
-	 * FILE id — a PURE BRIDGE LOOKUP, deliberately unlike GetCharacterById: it requires no
-	 * loaded runtime record, so after a save load it still answers for a character the save
-	 * did not carry. The key comes back verbatim (lowercase, backslashes) and is valid
-	 * input to every path-taking character API.
+	 * FILE id. A PURE BRIDGE LOOKUP, deliberately unlike GetCharacterById: it requires no
+	 * loaded runtime record, so it still answers for an index entry with no record behind it.
+	 * The key comes back verbatim (lowercase, backslashes) and is valid input to every
+	 * path-taking character API.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Variables|Character (By Id)")
 	void GetCharacterPathById(const FString& CharacterId, FString& OutPath, bool& bFound);
 
 	/**
-	 * Record keys of every LOADED character, in map order (no sort promise) — the amendment A4
+	 * Record keys of every LOADED character, in map order (no sort promise): the amendment A4
 	 * enumeration surface. Ids serve stable BINDING, record keys serve enumeration and the
 	 * path-taking APIs above, so by-id enumeration is deliberately not provided: the bridge is
-	 * an implementation mapping, not an enumeration surface. After a save load this reflects
-	 * the LOADED set — which the asset registry cannot tell you, because the project's
-	 * character assets outlive what a save carried.
+	 * an implementation mapping, not an enumeration surface. Loading a save keeps every
+	 * character the project has, so this lists the project's characters after a load too.
 	 *
 	 * The block's one NON-wrapper (a direct read of the loaded set, no resolution involved),
 	 * and pure: a list query mutates nothing and warrants no exec pins.

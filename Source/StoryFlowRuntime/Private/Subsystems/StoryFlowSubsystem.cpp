@@ -292,11 +292,16 @@ void UStoryFlowSubsystem::ResetGlobalVariables()
 	NotifySharedStateChanged();
 	if (ProjectAsset)
 	{
-		GlobalVariables = ProjectAsset->GlobalVariables;
-		DeepCopyMapVariables(GlobalVariables); // detach shared map storage from the asset
-		ResolveStringVariableValues(GlobalVariables);
+		CopyProjectGlobalVariables();
 		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Global variables reset to defaults"));
 	}
+}
+
+void UStoryFlowSubsystem::CopyProjectGlobalVariables()
+{
+	GlobalVariables = ProjectAsset->GlobalVariables;
+	DeepCopyMapVariables(GlobalVariables); // detach shared map storage from the asset
+	ResolveStringVariableValues(GlobalVariables);
 }
 
 void UStoryFlowSubsystem::ResetRuntimeCharacters()
@@ -305,27 +310,30 @@ void UStoryFlowSubsystem::ResetRuntimeCharacters()
 	NotifySharedStateChanged();
 	if (ProjectAsset)
 	{
-		RuntimeCharacters.Empty();
-		// The id bridge travels with the characters it indexes: same source asset, same
-		// lifetime, so a reset refreshes both together (P4 contract §1.4). One qualifier:
-		// save loading repopulates RuntimeCharacters WITHOUT touching the bridge — also
-		// correct, because the bridge is project-derived, not runtime state, and a save
-		// round-trips the same record keys the bridge points at.
-		CharacterIdToPath = ProjectAsset->CharacterIdToPath;
-		for (const auto& CharPair : ProjectAsset->Characters)
-		{
-			if (CharPair.Value)
-			{
-				FStoryFlowCharacterDef CharDef;
-				CharDef.Name = CharPair.Value->Name;
-				CharDef.Image = CharPair.Value->Image;
-				CharDef.Variables = CharPair.Value->Variables;
-				DeepCopyMapVariables(CharDef.Variables); // detach shared map storage from the asset
-				ResolveStringVariableValues(CharDef.Variables);
-				RuntimeCharacters.Add(CharPair.Key, CharDef);
-			}
-		}
+		CopyProjectRuntimeCharacters();
 		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Runtime characters reset to defaults"));
+	}
+}
+
+void UStoryFlowSubsystem::CopyProjectRuntimeCharacters()
+{
+	RuntimeCharacters.Empty();
+	// The id bridge travels with the characters it indexes: same source asset, same lifetime,
+	// so every copy refreshes both together (P4 contract §1.4). A save load starts from this
+	// copy too, so every id the bridge holds still has its record after a load.
+	CharacterIdToPath = ProjectAsset->CharacterIdToPath;
+	for (const auto& CharPair : ProjectAsset->Characters)
+	{
+		if (CharPair.Value)
+		{
+			FStoryFlowCharacterDef CharDef;
+			CharDef.Name = CharPair.Value->Name;
+			CharDef.Image = CharPair.Value->Image;
+			CharDef.Variables = CharPair.Value->Variables;
+			DeepCopyMapVariables(CharDef.Variables); // detach shared map storage from the asset
+			ResolveStringVariableValues(CharDef.Variables);
+			RuntimeCharacters.Add(CharPair.Key, CharDef);
+		}
 	}
 }
 
@@ -520,11 +528,25 @@ bool UStoryFlowSubsystem::LoadFromSlot(const FString& SlotName, int32 UserIndex)
 	// before applying the saved table, so a save from before this key existed — or one whose key
 	// is malformed — restores seed state rather than leaving this session's writes layered over
 	// freshly loaded state. The seed goes in as the type authority for the saved bare values.
-	if (!StoryFlowSaveHelpers::DeserializeSaveData(SaveGameInstance->SaveDataJson, GlobalVariables, RuntimeCharacters, UsedOnceOnlyOptions, DataAssetSeed, DataAssetOverlay))
+	// Nothing is written unless the document parses.
+	TMap<FString, FStoryFlowVariable> SavedGlobalVariables;
+	TMap<FString, FStoryFlowCharacterDef> SavedCharacters;
+	if (!StoryFlowSaveHelpers::DeserializeSaveData(SaveGameInstance->SaveDataJson, SavedGlobalVariables, SavedCharacters, UsedOnceOnlyOptions, DataAssetSeed, DataAssetOverlay))
 	{
 		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Failed to parse save data from slot '%s'"), *SlotName);
 		return false;
 	}
+
+	// Globals and characters load the way the HTML runtime loads them: the project as a new game
+	// has it, with the save's values put on top. A variable or character the save does not carry,
+	// one added to the project since the save was made among them, keeps its project value rather
+	// than vanishing from the loaded game or keeping this session's value.
+	if (ProjectAsset)
+	{
+		CopyProjectGlobalVariables();
+		CopyProjectRuntimeCharacters();
+	}
+	StoryFlowSaveHelpers::ApplySavedState(SavedGlobalVariables, SavedCharacters, GlobalVariables, RuntimeCharacters);
 
 	NotifySharedStateChanged();
 	UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Loaded from slot '%s' (%d globals, %d characters, %d once-only, %d data assets written)"),
