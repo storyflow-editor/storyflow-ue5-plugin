@@ -854,4 +854,140 @@ bool DeserializeSaveData(
 	return true;
 }
 
+namespace
+{
+/** The overlay's enum rule (SavedScalarMatches): case-sensitive, and a declaration listing no options takes any value. */
+bool IsEnumOption(const FString& Value, const TArray<FString>& Options)
+{
+	return Options.IsEmpty() || Options.ContainsByPredicate([&Value](const FString& Option) { return Option.Equals(Value, ESearchCase::CaseSensitive); });
+}
+
+/**
+ * The saved record's value can stand in for the declaration's: the same type, array flag and map key
+ * and value types (what mergeSavedVariables compares), and every enum value one of the declaration's
+ * options, as the overlay requires of its saved values.
+ */
+bool SavedValueFits(const FStoryFlowVariable& Saved, const FStoryFlowVariable& Declaration)
+{
+	if (Saved.Type != Declaration.Type || Saved.bIsArray != Declaration.bIsArray)
+	{
+		return false;
+	}
+	if (Declaration.Type == EStoryFlowVariableType::Map)
+	{
+		if (Saved.KeyType != Declaration.KeyType || Saved.ValueType != Declaration.ValueType)
+		{
+			return false;
+		}
+		for (const FStoryFlowMapEntry& Entry : Saved.Value.GetMap())
+		{
+			if ((Declaration.KeyType == EStoryFlowVariableType::Enum && !IsEnumOption(Entry.Key.GetString(), Declaration.KeyEnumValues))
+				|| (Declaration.ValueType == EStoryFlowVariableType::Enum && !IsEnumOption(Entry.Value.GetString(), Declaration.ValueEnumValues)))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	if (Declaration.Type != EStoryFlowVariableType::Enum)
+	{
+		return true;
+	}
+	if (Declaration.bIsArray)
+	{
+		for (const FStoryFlowVariant& Element : Saved.Value.GetArray())
+		{
+			if (!IsEnumOption(Element.GetString(), Declaration.EnumValues))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	return IsEnumOption(Saved.Value.GetString(), Declaration.EnumValues);
+}
+
+/**
+ * The character variable a saved one is for: by id, then by name, the order restoreCharacterValues
+ * matches in. A known id is authoritative, so a name match whose id differs is a deleted variable's
+ * name reused by a new one, and gets nothing.
+ */
+FStoryFlowVariable* SavedVariableDeclaration(FStoryFlowCharacterDef& Character, const FString& SavedKey, const FStoryFlowVariable& Saved)
+{
+	if (!Saved.Id.IsEmpty())
+	{
+		if (FStoryFlowVariable* ById = Character.FindVariable(Saved.Id))
+		{
+			return ById;
+		}
+	}
+	FStoryFlowVariable* ByName = Character.FindVariable(Saved.Name.IsEmpty() ? SavedKey : Saved.Name);
+	if (ByName && !Saved.Id.IsEmpty() && !ByName->Id.IsEmpty() && ByName->Id != Saved.Id)
+	{
+		return nullptr;
+	}
+	return ByName;
+}
+}
+
+void ApplySavedState(
+	const TMap<FString, FStoryFlowVariable>& SavedGlobalVariables,
+	const TMap<FString, FStoryFlowCharacterDef>& SavedCharacters,
+	TMap<FString, FStoryFlowVariable>& GlobalVariables,
+	TMap<FString, FStoryFlowCharacterDef>& RuntimeCharacters)
+{
+	for (const auto& SavedPair : SavedGlobalVariables)
+	{
+		FStoryFlowVariable* Declaration = GlobalVariables.Find(SavedPair.Key);
+		if (!Declaration)
+		{
+			// Verbose, like the overlay's dropped variable: the expected residue of a deleted one.
+			UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Save load dropped global variable '%s' - the project no longer declares it"), *SavedPair.Key);
+			continue;
+		}
+		if (!SavedValueFits(SavedPair.Value, *Declaration))
+		{
+			UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Save load kept the project's value of global variable '%s' - the saved value no longer fits it"), *Declaration->Name);
+			continue;
+		}
+		Declaration->Value = SavedPair.Value.Value;
+	}
+
+	for (const auto& SavedPair : SavedCharacters)
+	{
+		FStoryFlowCharacterDef* Character = RuntimeCharacters.Find(SavedPair.Key);
+		if (!Character)
+		{
+			// A warning, like the overlay's dropped Data Asset: a save that outlived a whole character
+			// is a change to the project worth saying once.
+			UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: Save load dropped character '%s' - no such character in this project"), *SavedPair.Key);
+			continue;
+		}
+
+		const FStoryFlowCharacterDef& Saved = SavedPair.Value;
+		if (Saved.bNameIsLiteral)
+		{
+			Character->Name = Saved.Name;
+			Character->bNameIsLiteral = true;
+		}
+		Character->Image = Saved.Image;
+
+		for (const auto& SavedVariable : Saved.Variables)
+		{
+			FStoryFlowVariable* Declaration = SavedVariableDeclaration(*Character, SavedVariable.Key, SavedVariable.Value);
+			if (!Declaration)
+			{
+				UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Save load dropped variable '%s' of character '%s' - the character no longer declares it"), *SavedVariable.Key, *SavedPair.Key);
+				continue;
+			}
+			if (!SavedValueFits(SavedVariable.Value, *Declaration))
+			{
+				UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Save load kept the project's value of variable '%s' of character '%s' - the saved value no longer fits it"), *Declaration->Name, *SavedPair.Key);
+				continue;
+			}
+			Declaration->Value = SavedVariable.Value.Value;
+		}
+	}
+}
+
 } // namespace StoryFlowSaveHelpers

@@ -360,7 +360,9 @@ public:
 	bool SaveToSlot(const FString& SlotName, int32 UserIndex = 0);
 
 	/**
-	 * Load global state from a save slot, replacing current variables, characters, and once-only tracking.
+	 * Load the game saved in a slot. Global variables and characters start from the project and take the
+	 * save's values, so one added to the project since the save keeps its project value. Once-only options
+	 * and Data Asset values come back as saved. Refused while a dialogue is running.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Save")
 	bool LoadFromSlot(const FString& SlotName, int32 UserIndex = 0);
@@ -428,6 +430,12 @@ private:
 	StoryFlowDataAssets::FSharedState SharedState;
 	/** Try to auto-load project from default location */
 	void TryAutoLoadProject();
+
+	/** Replace GlobalVariables with the project's, as a new game has them. Needs a project. */
+	void CopyProjectGlobalVariables();
+
+	/** Replace RuntimeCharacters and the id bridge with the project's, as a new game has them. Needs a project. */
+	void CopyProjectRuntimeCharacters();
 
 	/** The loaded project asset */
 	UPROPERTY()

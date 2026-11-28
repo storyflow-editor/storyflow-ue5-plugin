@@ -651,7 +651,7 @@ bool FStoryFlowReconcileAliasesRealItemWinsTest::RunTest(const FString& Paramete
 	}
 	TestEqual(TEXT("a saved key a character has loads at that key"), NameAt(World.Subsystem, TEXT("chars\\a.sfc")), FString(TEXT("Saved A")));
 	TestEqual(TEXT("so does its swap partner's"), NameAt(World.Subsystem, TEXT("chars\\b.sfc")), FString(TEXT("Saved B")));
-	TestEqual(TEXT("an old key loads where it was when the save holds its new key too"), NameAt(World.Subsystem, TEXT("chars\\old.sfc")), FString(TEXT("Saved Old")));
+	TestFalse(TEXT("an old key whose new key the save holds too stays at its own key, where no character is, so it loads nothing"), World.Subsystem->GetRuntimeCharacters().Contains(TEXT("chars\\old.sfc")));
 
 	TestEqual(TEXT("no lookup warns"), Log.Count(TEXT("moved to")), 0);
 	TestEqual(TEXT("no saved character moves"), Log.Count(TEXT("Loading the save put character")), 0);
@@ -841,9 +841,10 @@ bool FStoryFlowReconcileAliasesSaveKeysSharingATargetTest::RunTest(const FString
 		{
 			return false;
 		}
-		TestEqual(Order + TEXT(": a loads at its own key"), NameAt(World.Subsystem, TEXT("chars\\a.sfc")), FString(TEXT("Saved A")));
-		TestEqual(Order + TEXT(": b loads at its own key"), NameAt(World.Subsystem, TEXT("chars\\b.sfc")), FString(TEXT("Saved B")));
-		TestFalse(Order + TEXT(": neither takes the character both lead to"), World.Subsystem->GetRuntimeCharacters().Contains(TEXT("chars\\c.sfc")));
+		// Each stays at its own key, where no character is, so neither loads
+		TestFalse(Order + TEXT(": a stays at its own key and loads nothing"), World.Subsystem->GetRuntimeCharacters().Contains(TEXT("chars\\a.sfc")));
+		TestFalse(Order + TEXT(": b stays at its own key and loads nothing"), World.Subsystem->GetRuntimeCharacters().Contains(TEXT("chars\\b.sfc")));
+		TestEqual(Order + TEXT(": neither takes the character both lead to"), NameAt(World.Subsystem, TEXT("chars\\c.sfc")), FString(TEXT("C")));
 	}
 	TestEqual(TEXT("no saved character moves"), Log.Count(TEXT("put character")), 0);
 	return true;

@@ -20,10 +20,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
-#include "Serialization/JsonWriter.h"
 #include "StoryFlowCharacterIndexFixture.h"
 #include "StoryFlowEngineContractFixtures.h"
 #include "StoryFlowLanguageAccumulator.h"
@@ -808,30 +806,9 @@ namespace StoryFlowCharacterContractTestHelpers
 				Project->CharacterIdToPath.Empty();
 			}
 			W.Subsystem->SetProject(Project);
-			if (SeedMutation == TEXT("remove-record"))
-			{
-				// The save-lane door (Unreal runs this rung — §9 entry 3 excludes only the
-				// merge-load engines): a REAL save with the record removed, applied wholesale
-				// through the real slot pair, leaves a bridged id with no loaded record.
-				const FString* RemovedKey = W.Subsystem->GetCharacterIdToPath().Find(Id);
-				if (Test.TestNotNull(*(CaseName + TEXT(": the bridge maps the id to remove")), RemovedKey)
-					&& Test.TestTrue(CaseName + TEXT(": the pre-removal save succeeds"), W.Subsystem->SaveToSlot(ContractSlotName, 0)))
-				{
-					const TSharedPtr<FJsonObject> Root = ReadSlotJson();
-					if (Test.TestTrue(CaseName + TEXT(": the slot parses"), Root.IsValid()))
-					{
-						Root->GetObjectField(TEXT("characters"))->RemoveField(*RemovedKey);
-						FString Doctored;
-						const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
-							TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Doctored);
-						FJsonSerializer::Serialize(Root.ToSharedRef(), Writer);
-						UStoryFlowSaveGame* DoctoredSave = NewObject<UStoryFlowSaveGame>();
-						DoctoredSave->SaveDataJson = Doctored;
-						Test.TestTrue(CaseName + TEXT(": the doctored save stores"), UGameplayStatics::SaveGameToSlot(DoctoredSave, ContractSlotName, 0));
-						Test.TestTrue(CaseName + TEXT(": the doctored save loads wholesale"), W.Subsystem->LoadFromSlot(ContractSlotName, 0));
-					}
-				}
-			}
+			// No 'remove-record' arm: the save-lane case it doctored a save for is excluded here
+			// since this engine's load merges (§9 entry 3, A8). StoryFlow.Characters.Save pins that
+			// a save without a character's record leaves the record loaded.
 
 			const int32 StoreCountBefore = W.Subsystem->GetRuntimeCharacters().Num();
 			const FString PostConditionKey = ResolveStoredRecordKey(Id, Path);

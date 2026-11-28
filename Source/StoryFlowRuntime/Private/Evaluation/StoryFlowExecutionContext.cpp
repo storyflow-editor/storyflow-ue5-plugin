@@ -367,8 +367,8 @@ FString FStoryFlowExecutionContext::ResolveCharacterRef(const FString& Character
 
 void FStoryFlowExecutionContext::MaybeWarnCharacterId(const FString& CharacterId, const TCHAR* Reason, const FString& Message)
 {
-	// Id AND reason, like MaybeWarnDataAsset above: an id that is dangling now and unloaded
-	// after a save load names both problems once each.
+	// Id AND reason, like MaybeWarnDataAsset above, so an id already warned for one reason
+	// (dangling, or unloaded: an index entry no record backs) still warns once for the other.
 	const FString Key = CharacterId + TEXT("|") + Reason;
 	if (WarnedCharacterIds.Contains(Key))
 	{

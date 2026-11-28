@@ -1775,8 +1775,8 @@ void UStoryFlowComponent::GetCharacterPathById(const FString& CharacterId, FStri
 
 TArray<FString> UStoryFlowComponent::GetCharacterPaths() const
 {
-	// The LOADED set (amendment A4): RuntimeCharacters' keys in map order — after a save load
-	// that is the save's set, not the project's.
+	// The LOADED set (amendment A4): RuntimeCharacters' keys in map order. A save load keeps
+	// every character the project has, so after one this is still the project's set.
 	TArray<FString> Out;
 	if (UStoryFlowSubsystem* Subsystem = GetStoryFlowSubsystem())
 	{

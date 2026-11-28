@@ -5,6 +5,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Components/StoryFlowComponent.h"
+#include "Components/TextBlock.h"
+#include "Data/StoryFlowCharacterAsset.h"
 #include "Data/StoryFlowHandles.h"
 #include "Data/StoryFlowProjectAsset.h"
 #include "Data/StoryFlowScriptAsset.h"
@@ -141,6 +143,85 @@ namespace StoryFlowDialogueWidgetTestHelpers
 	UStoryFlowWidgetSpy* SpyFrom(UStoryFlowComponent* Component)
 	{
 		return Cast<UStoryFlowWidgetSpy>(Component->GetDialogueWidget());
+	}
+
+	const TCHAR* ExampleWidgetPath = TEXT("/StoryFlowPlugin/Examples/WBP_Dialogue.WBP_Dialogue_C");
+	const TCHAR* PortraitExampleWidgetPath = TEXT("/StoryFlowPlugin/Examples/WBP_Dialogue_Portrait.WBP_Dialogue_Portrait_C");
+
+	/**
+	 * start -> one line titled "Dialogue", the title StoryFlow Editor gives every new Dialogue node,
+	 * spoken by a character named Elder when bSpoken and nobody's otherwise.
+	 */
+	void InstallTitledLine(UStoryFlowSubsystem* Subsystem, bool bSpoken)
+	{
+		const TCHAR* ElderKey = TEXT("chars\\elder.sfc");
+		UStoryFlowProjectAsset* Project = NewObject<UStoryFlowProjectAsset>(GetTransientPackage());
+		if (bSpoken)
+		{
+			UStoryFlowCharacterAsset* Elder = NewObject<UStoryFlowCharacterAsset>(Project);
+			Elder->Name = TEXT("Elder");
+			Project->Characters.Add(ElderKey, Elder);
+		}
+
+		UStoryFlowScriptAsset* Script = NewObject<UStoryFlowScriptAsset>(Project);
+		Script->StartNode = TEXT("0");
+
+		FStoryFlowNode Start;
+		Start.Id = TEXT("0");
+		Start.Type = EStoryFlowNodeType::Start;
+		Start.TypeString = TEXT("start");
+		Script->Nodes.Add(Start.Id, Start);
+
+		FStoryFlowNode Line;
+		Line.Id = TEXT("1");
+		Line.Type = EStoryFlowNodeType::Dialogue;
+		Line.TypeString = TEXT("dialogue");
+		Line.Data.Title = TEXT("Dialogue");
+		Line.Data.Text = TEXT("a line");
+		if (bSpoken)
+		{
+			Line.Data.Character = ElderKey;
+		}
+		Script->Nodes.Add(Line.Id, Line);
+
+		FStoryFlowConnection Edge;
+		Edge.Id = TEXT("e1");
+		Edge.Source = TEXT("0");
+		Edge.Target = TEXT("1");
+		Edge.SourceHandle = StoryFlowHandles::Source(TEXT("0"));
+		Edge.TargetHandle = StoryFlowHandles::Target(TEXT("1"));
+		Script->Connections.Add(Edge);
+		Script->BuildConnectionIndices();
+
+		Project->Scripts.Add(TEXT("widgettest"), Script);
+		Subsystem->SetProject(Project);
+	}
+
+	/**
+	 * Plays the titled line through the example widget class at WidgetPath and returns the text its
+	 * subtitle shows once the widget is built. Each play asks for a game viewport this fixture never
+	 * has, so the caller expects that complaint once per play.
+	 */
+	FString PlayTitledLine(FAutomationTestBase& Test, const TCHAR* WidgetPath, bool bSpoken)
+	{
+		UClass* WidgetClass = LoadClass<UStoryFlowDialogueWidget>(nullptr, WidgetPath);
+		if (!Test.TestNotNull(TEXT("the example dialogue widget loads"), WidgetClass)) { return FString(); }
+
+		FScopedWorld W;
+		if (!Test.TestTrue(TEXT("fixture initialized"), W.Init())) { return FString(); }
+		InstallTitledLine(W.Subsystem, bSpoken);
+		W.Component->DialogueWidgetClass = WidgetClass;
+		W.Component->StartDialogueWithScript(TEXT("widgettest"));
+
+		UStoryFlowDialogueWidget* Widget = W.Component->GetDialogueWidget();
+		if (!Test.TestNotNull(TEXT("starting a dialogue creates the example widget"), Widget)) { return FString(); }
+		// Held until the text is read: dropping the only reference to it runs Event Destruct.
+		const TSharedRef<SWidget> Built = Widget->TakeWidget();
+		const UTextBlock* Subtitle = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("Subtitle")));
+		if (!Test.TestNotNull(TEXT("the example widget has its Subtitle text"), Subtitle)) { return FString(); }
+		const FString Shown = Subtitle->GetText().ToString();
+		W.Component->StopDialogue();
+		return Shown;
 	}
 }
 
@@ -350,6 +431,65 @@ bool FStoryFlowExampleDialogueWidgetHandsInputBackTest::RunTest(const FString& P
 
 	TestFalse(TEXT("ending the dialogue gives the input claim up"), OwnsInput->GetPropertyValue_InContainer(Widget));
 	TestFalse(TEXT("ending the dialogue puts the player's cursor back as it was"), W.PlayerController->bShowMouseCursor);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowExampleDialogueWidgetNamesSpeakerTest,
+	"StoryFlow.DialogueWidget.ExampleWidgetNamesTheSpeaker",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowExampleDialogueWidgetNamesSpeakerTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWidgetTestHelpers;
+
+	// A line's title labels its node in StoryFlow Editor, and StoryFlow Editor's own Play never shows
+	// it to the player. Nearly every line keeps the title "Dialogue", so the example says who speaks
+	// instead, as Godot's default dialogue UI does. The portrait example inherits the subtitle.
+	AddExpectedMessage(TEXT("No game viewport was found"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 2);
+	TestEqual(TEXT("WBP_Dialogue names the line's speaker, not its title"),
+		PlayTitledLine(*this, ExampleWidgetPath, true), FString(TEXT("Elder: a line")));
+	TestEqual(TEXT("WBP_Dialogue_Portrait names the line's speaker too"),
+		PlayTitledLine(*this, PortraitExampleWidgetPath, true), FString(TEXT("Elder: a line")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowExampleDialogueWidgetsFocusableTest,
+	"StoryFlow.DialogueWidget.ExampleWidgetsCanTakeFocus",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowExampleDialogueWidgetsFocusableTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWidgetTestHelpers;
+
+	// Both examples take the player's input when they are built and read the keyboard through their
+	// own key events, which only reach a widget that holds focus. One that cannot take focus logs an
+	// input mode error when it is built and never sees a key.
+	for (const TCHAR* WidgetPath : { ExampleWidgetPath, PortraitExampleWidgetPath })
+	{
+		UClass* WidgetClass = LoadClass<UStoryFlowDialogueWidget>(nullptr, WidgetPath);
+		if (TestNotNull(FString::Printf(TEXT("%s loads"), WidgetPath), WidgetClass))
+		{
+			TestTrue(FString::Printf(TEXT("%s can take keyboard focus"), WidgetPath), GetDefault<UUserWidget>(WidgetClass)->IsFocusable());
+		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowExampleDialogueWidgetNarrationTest,
+	"StoryFlow.DialogueWidget.ExampleWidgetShowsNarrationAlone",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowExampleDialogueWidgetNarrationTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWidgetTestHelpers;
+
+	// A line nobody speaks is narration: its text alone, with no title in front of it.
+	AddExpectedMessage(TEXT("No game viewport was found"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	TestEqual(TEXT("a line with no speaker shows its text alone"),
+		PlayTitledLine(*this, ExampleWidgetPath, false), FString(TEXT("a line")));
 
 	return true;
 }
