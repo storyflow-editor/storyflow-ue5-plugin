@@ -287,8 +287,8 @@ public:
 
 	/**
 	 * The dialogue log, oldest first: each line as it was shown and each chosen option a wire leads on from, the newest
-	 * 200 kept, as StoryFlow Editor's Play keeps it. A Back takes back what was logged after the line it returns to. The log stays
-	 * readable after the dialogue ends, until the next start clears it.
+	 * 200 kept, as StoryFlow Editor's Play keeps it. A Back takes back what was logged after the line it returns to.
+	 * The log stays readable after the dialogue ends, until the next start clears it.
 	 */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	TArray<FStoryFlowDialogueLogEntry> GetDialogueLog() const;

@@ -2888,9 +2888,9 @@ void UStoryFlowComponent::HandleDialogue(FStoryFlowNode* Node)
 	// push and pop in one step.
 	ExecutionContext.FlowCallStack.Reset();
 
-	// The dialogue log enters every line it reaches but one: the line on screen shown again by a walk back while the log
-	// still follows it. A walk back from one of StoryFlow Editor's Set types fed by the line, after the log left it,
-	// enters it again as StoryFlow Editor does; the walks back StoryFlow Editor never makes show it without an entry.
+	// The dialogue log enters every line it reaches except the line on screen shown again by a walk back. It enters that
+	// line again only where StoryFlow Editor does: on a walk back from one of the Set types whose exec input is the line,
+	// once the log has left it. The other walks back show the line without an entry.
 	const FStoryFlowDialogueState& OnScreen = ExecutionContext.CurrentDialogueState;
 	const bool bShownAgain = !bIsFreshEntry && OnScreen.bIsValid && OnScreen.NodeId.Equals(Node->Id, ESearchCase::CaseSensitive);
 	if (!bShownAgain || (bReturningToLineBySet && !DialogueLog.FollowsLine()))

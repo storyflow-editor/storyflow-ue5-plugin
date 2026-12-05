@@ -22,7 +22,10 @@ struct STORYFLOWRUNTIME_API FStoryFlowDialogueLogEntry
 {
 	GENERATED_BODY()
 
-	/** One more than the entry before it. A Back never takes a sequence back, so a line shown again gets a new one. */
+	/**
+	 * From 1 at the start, higher than every entry before it. A Back never takes a sequence back, so a line shown again
+	 * gets a new one.
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	int32 Sequence = 0;
 
