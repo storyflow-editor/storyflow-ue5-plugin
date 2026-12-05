@@ -18,7 +18,7 @@
 
 /**
  * The dialogue log against StoryFlow Editor's fixture (TestContent/dialogue-log-v1, copied from the editor's
- * src/__tests__/fixtures/dialogue-log-v1 without its .ts files): the log's own rules through scenarios.json, and the
+ * src/__tests__/fixtures/dialogue-log-v1 without its .ts files): the log's own rules through scenarios.json and the
  * component's hooks through each case's trace, then what no trace reaches.
  */
 namespace StoryFlowDialogueLogTests
@@ -723,7 +723,7 @@ bool FStoryFlowDialogueLogAuthoredBlocksTest::RunTest(const FString&)
 	{
 		return false;
 	}
-	// No authored text (the export writes an empty key), authored text shown as nothing, and authored text
+	// No authored text (the export writes an empty key), authored text shown as nothing and authored text
 	const auto Block = [](const TCHAR* Id, const TCHAR* Key)
 	{
 		FStoryFlowTextBlock Made;
