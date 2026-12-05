@@ -69,6 +69,7 @@ void UStoryFlowComponent::StartDialogue()
 
 void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	if (ScriptPath.IsEmpty())
 	{
 		ReportError(TEXT("StartDialogueWithScript called with empty ScriptPath"));
@@ -111,6 +112,8 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	// deliberately leaves this field alone so a runScript push keeps the same language.
 	const uint64 StartingSession = ++SessionGeneration;
 	ExecutionContext.SeedLanguageCode = ActiveLanguageCode();
+	// The last dialogue's log stays readable until here, where this start clears it: a start refused above keeps it
+	NoteDialogueLogChange(DialogueLog.Clear());
 	DetachRollback();
 
 	// Initialize execution context with project and script
@@ -230,6 +233,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 
 void UStoryFlowComponent::SelectOption(const FString& OptionId)
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	FStoryFlowRollbackExecutionScope Execution(Rollback);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: SelectOption('%s') called"), *OptionId);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow:   bIsExecuting=%s bIsWaitingForInput=%s"),
@@ -305,6 +309,15 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 	// never the end of a ForEach body, so with a loop open it must not reach ProcessNextNode, which
 	// would move that loop on.
 	const FString OptionHandle = StoryFlowHandles::Source(ExecutionContext.CurrentDialogueState.NodeId, OptionId);
+
+	// The dialogue log takes the option's text as shown when a wire leads on from it; with none it logs nothing
+	if (ExecutionContext.FindEdgeBySourceHandle(OptionHandle))
+	{
+		const FStoryFlowDialogueOption* Chosen = ExecutionContext.CurrentDialogueState.Options.FindByPredicate(
+			[&OptionId](const FStoryFlowDialogueOption& Option) { return Option.Id.Equals(OptionId, ESearchCase::CaseSensitive); });
+		NoteDialogueLogChange(Chosen && DialogueLog.Reply(Chosen->Text));
+	}
+
 	if (ExecutionContext.LoopStack.Num() == 0 || ExecutionContext.FindEdgeBySourceHandle(OptionHandle))
 	{
 		const int32 WalkDepth = ExecutionContext.CallStack.Num();
@@ -323,6 +336,7 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 			ExecutionContext.FlowCallStack.Reset();
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(DialogueNode);
 			ExecutionContext.bIsWaitingForInput = true;
+			PresentDialogueLine();
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 		}
 	}
@@ -330,6 +344,7 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 
 void UStoryFlowComponent::AdvanceDialogue()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	FStoryFlowRollbackExecutionScope Execution(Rollback);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: AdvanceDialogue() called"));
 
@@ -406,6 +421,7 @@ void UStoryFlowComponent::AdvanceDialogue()
 			ExecutionContext.FlowCallStack.Reset();
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(DialogueNode);
 			ExecutionContext.bIsWaitingForInput = true;
+			PresentDialogueLine();
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 		}
 	}
@@ -413,6 +429,7 @@ void UStoryFlowComponent::AdvanceDialogue()
 
 void UStoryFlowComponent::StopDialogue()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	if (!ExecutionContext.bIsExecuting)
 	{
 		return;
@@ -432,6 +449,8 @@ void UStoryFlowComponent::StopDialogue()
 	const uint64 OutgoingBinding = OutgoingWidget ? OutgoingWidget->GetComponentBindingSerial() : 0;
 	const bool bRemoveOutgoingWidget = bAutoAddWidgetToViewport;
 
+	// The story leaves the line on screen: the log keeps every entry, readable until the next start clears it
+	DialogueLog.Leave();
 	ExecutionContext.Reset();
 
 	// Nobody is speaking between dialogues, and GetCurrentSpeakerPath promises exactly that. Left set, it
@@ -483,6 +502,7 @@ void UStoryFlowComponent::PauseDialogue()
 
 void UStoryFlowComponent::ResumeDialogue()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	if (!ExecutionContext.bIsPaused)
 	{
 		return;
@@ -493,6 +513,7 @@ void UStoryFlowComponent::ResumeDialogue()
 	// If we're waiting for input, broadcast the current state again
 	if (ExecutionContext.bIsWaitingForInput)
 	{
+		PresentDialogueLine();
 		OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 	}
 }
@@ -504,6 +525,59 @@ void UStoryFlowComponent::ResumeDialogue()
 FStoryFlowDialogueState UStoryFlowComponent::GetCurrentDialogue() const
 {
 	return ExecutionContext.CurrentDialogueState;
+}
+
+TArray<FStoryFlowDialogueLogEntry> UStoryFlowComponent::GetDialogueLog() const
+{
+	return DialogueLog.Entries();
+}
+
+void UStoryFlowComponent::NoteDialogueLogChange(const bool bChanged)
+{
+	if (!bChanged)
+	{
+		return;
+	}
+	bDialogueLogChanged = true;
+	PublishDialogueLog();
+}
+
+void UStoryFlowComponent::PresentDialogueLine()
+{
+	const FStoryFlowDialogueState& State = ExecutionContext.CurrentDialogueState;
+	if (!State.bIsValid)
+	{
+		return;
+	}
+	// The log shows a block only when it has authored text, as StoryFlow Editor's Play does, while the line's state keeps
+	// every block. The export gives a block with no authored text, or with only spaces, an empty key.
+	const FStoryFlowNode* Node = ExecutionContext.GetNode(State.NodeId);
+	TArray<FString> Blocks;
+	for (const FStoryFlowDialogueOption& Block : State.TextBlocks)
+	{
+		const FStoryFlowTextBlock* Authored = Node ? Node->Data.TextBlocks.FindByPredicate(
+			[&Block](const FStoryFlowTextBlock& Candidate) { return Candidate.Id.Equals(Block.Id, ESearchCase::CaseSensitive); }) : nullptr;
+		if (Authored && !Authored->Text.IsEmpty())
+		{
+			Blocks.Add(Block.Text);
+		}
+	}
+	NoteDialogueLogChange(DialogueLog.Present(State.NodeId, State.Character.Name, State.Text, Blocks));
+}
+
+void UStoryFlowComponent::PublishDialogueLog()
+{
+	if (DialogueLogDepth > 0 || bPublishingDialogueLog)
+	{
+		return;
+	}
+	// A listener may stop, start or go back: a change it makes raises the event once more, after this one
+	TGuardValue<bool> Publishing(bPublishingDialogueLog, true);
+	while (bDialogueLogChanged)
+	{
+		bDialogueLogChanged = false;
+		OnDialogueLogChanged.Broadcast();
+	}
 }
 
 TArray<FString> UStoryFlowComponent::GetCurrentDialogueTags() const
@@ -2538,6 +2612,12 @@ void UStoryFlowComponent::ProcessNextNode(const FString& SourceHandle)
 
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Found edge: source='%s' -> target='%s'"), *Edge->Source, *Edge->Target);
 
+	// A wire out of the line on screen takes the story off it: its dialogue log entry keeps what it showed
+	if (ExecutionContext.CurrentDialogueState.bIsValid && Edge->Source.Equals(ExecutionContext.CurrentDialogueState.NodeId, ESearchCase::CaseSensitive))
+	{
+		DialogueLog.Leave();
+	}
+
 	// Trace parity: suppress the edge OUT of a start node — the HTML runtime
 	// follows it without tracing (see the matching NODE gate in ProcessNode).
 	{
@@ -2808,6 +2888,16 @@ void UStoryFlowComponent::HandleDialogue(FStoryFlowNode* Node)
 	// push and pop in one step.
 	ExecutionContext.FlowCallStack.Reset();
 
+	// The dialogue log enters every line it reaches but one: the line on screen shown again by a walk back while the log
+	// still follows it. A walk back from one of StoryFlow Editor's Set types fed by the line, after the log left it,
+	// enters it again as StoryFlow Editor does; the walks back StoryFlow Editor never makes show it without an entry.
+	const FStoryFlowDialogueState& OnScreen = ExecutionContext.CurrentDialogueState;
+	const bool bShownAgain = !bIsFreshEntry && OnScreen.bIsValid && OnScreen.NodeId.Equals(Node->Id, ESearchCase::CaseSensitive);
+	if (!bShownAgain || (bReturningToLineBySet && !DialogueLog.FollowsLine()))
+	{
+		DialogueLog.Enter();
+	}
+
 	// Build dialogue state
 	ExecutionContext.CurrentDialogueState = BuildDialogueState(Node, bIsFreshEntry);
 	ExecutionContext.bIsWaitingForInput = true;
@@ -2883,6 +2973,8 @@ void UStoryFlowComponent::HandleDialogue(FStoryFlowNode* Node)
 	// tags is accepted). Reading the built state also keeps us off the raw Node* the broadcast
 	// handlers can invalidate.
 	const TArray<FString> TagsToFire = ExecutionContext.CurrentDialogueState.Tags;
+
+	PresentDialogueLine();
 
 	// Broadcast update
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Broadcasting OnDialogueUpdated"));
@@ -5300,6 +5392,7 @@ FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* 
 
 void UStoryFlowComponent::NotifyVariableChanged(const FStoryFlowVariable& Variable, bool bIsGlobal)
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	InvalidateVariableReads();
 	OnVariableChanged.Broadcast(Variable, bIsGlobal);
 
@@ -5316,6 +5409,7 @@ void UStoryFlowComponent::NotifyVariableChanged(const FStoryFlowVariable& Variab
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(CurrentNode);
 
 			// Re-broadcast so UI updates
+			PresentDialogueLine();
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 		}
 	}
@@ -5396,6 +5490,29 @@ void UStoryFlowComponent::ContinueForEachLoop(const FString& NodeId)
 	ProcessNode(LoopNode);
 }
 
+/** StoryFlow Editor's Set types: with nothing after them, its Play shows the line feeding their exec input again */
+static bool WalksBackToLineInStoryFlowEditor(const EStoryFlowNodeType Type)
+{
+	switch (Type)
+	{
+	case EStoryFlowNodeType::SetBool:
+	case EStoryFlowNodeType::SetInt:
+	case EStoryFlowNodeType::SetFloat:
+	case EStoryFlowNodeType::SetString:
+	case EStoryFlowNodeType::SetEnum:
+	case EStoryFlowNodeType::SetImage:
+	case EStoryFlowNodeType::SetCharacter:
+	case EStoryFlowNodeType::SetDataAssetRef:
+	case EStoryFlowNodeType::SetAudio:
+	case EStoryFlowNodeType::SetMap:
+	case EStoryFlowNodeType::SetCharacterVar:
+	case EStoryFlowNodeType::SetDataAssetVariable:
+		return true;
+	default:
+		return false;
+	}
+}
+
 void UStoryFlowComponent::HandleSetNodeEnd(FStoryFlowNode* Node, const FString& SourceHandle)
 {
 	// Check if there's an outgoing edge
@@ -5441,6 +5558,10 @@ void UStoryFlowComponent::HandleSetNodeEnd(FStoryFlowNode* Node, const FString& 
 				FStoryFlowNode* SourceNode = ExecutionContext.GetNode(ConnPtr->Source);
 				if (SourceNode && SourceNode->Type == EStoryFlowNodeType::Dialogue)
 				{
+					// The dialogue log enters the line again only where StoryFlow Editor would show it again
+					const FStoryFlowConnection* ExecInput = ExecutionContext.FindInputEdge(Node->Id, TEXT("0"));
+					TGuardValue<bool> ReturningBySet(bReturningToLineBySet, WalksBackToLineInStoryFlowEditor(Node->Type) && ExecInput
+						&& ExecInput->Source.Equals(SourceNode->Id, ESearchCase::CaseSensitive));
 					ProcessNode(SourceNode);
 					return;
 				}
@@ -5556,6 +5677,7 @@ void UStoryFlowComponent::StopDialogueAudio_Implementation()
 
 void UStoryFlowComponent::OnDialogueAudioFinished()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	// Check if this audio was marked for looping
 	if (CurrentDialogueAudio && CurrentDialogueAudio->ComponentTags.Contains(FName("StoryFlowLoop")))
 	{

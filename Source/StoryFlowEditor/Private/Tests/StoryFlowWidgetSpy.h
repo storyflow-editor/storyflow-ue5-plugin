@@ -26,6 +26,9 @@ public:
 	/** Dialogue updates this widget received, i.e. how live its subscription still is. */
 	int32 DialogueUpdatedCount = 0;
 
+	/** Dialogue log events this widget received, the one on bind included. */
+	int32 DialogueLogChangedCount = 0;
+
 	virtual void RemoveFromParent() override
 	{
 		++RemoveFromParentCount;
@@ -35,6 +38,35 @@ public:
 	virtual void OnDialogueUpdated_Implementation(const FStoryFlowDialogueState& DialogueState) override
 	{
 		++DialogueUpdatedCount;
+	}
+
+	virtual void OnDialogueLogChanged_Implementation() override
+	{
+		++DialogueLogChangedCount;
+	}
+};
+
+/**
+ * Test-only recorder for the component's OnDialogueLogChanged: it counts the events and runs OnHeard on each, so a
+ * test can read the log where a listener would, or act as one.
+ */
+UCLASS()
+class UStoryFlowDialogueLogRecorder : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	int32 Count = 0;
+	TFunction<void()> OnHeard;
+
+	UFUNCTION()
+	void Heard()
+	{
+		++Count;
+		if (OnHeard)
+		{
+			OnHeard();
+		}
 	}
 };
 

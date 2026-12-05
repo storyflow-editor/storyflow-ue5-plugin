@@ -54,6 +54,7 @@ void UStoryFlowDialogueWidget::BindToComponent()
 	StoryFlowComponent->OnDialogueEnded.AddDynamic(this, &UStoryFlowDialogueWidget::HandleDialogueEnded);
 	StoryFlowComponent->OnVariableChanged.AddDynamic(this, &UStoryFlowDialogueWidget::HandleVariableChanged);
 	StoryFlowComponent->OnRollbackAvailabilityChanged.AddDynamic(this, &UStoryFlowDialogueWidget::HandleRollbackAvailabilityChanged);
+	StoryFlowComponent->OnDialogueLogChanged.AddDynamic(this, &UStoryFlowDialogueWidget::HandleDialogueLogChanged);
 	RestoredListener = NewObject<UStoryFlowRestoredListener>(this);
 	RestoredListener->Source = StoryFlowComponent;
 	const TWeakObjectPtr<UStoryFlowDialogueWidget> Self(this);
@@ -68,6 +69,8 @@ void UStoryFlowDialogueWidget::BindToComponent()
 	HandleRollbackAvailabilityChanged(StoryFlowComponent->GetRollbackAvailability());
 	if (StoryFlowComponent && StoryFlowComponent->IsCurrentDialogueRestored())
 		HandleDialogueRestored(StoryFlowComponent->GetCurrentDialogue(), StoryFlowComponent);
+	// The log as it stands, which may hold a dialogue already running or one that ended
+	if (StoryFlowComponent) OnDialogueLogChanged();
 }
 
 void UStoryFlowDialogueWidget::UnbindFromComponent()
@@ -82,6 +85,7 @@ void UStoryFlowDialogueWidget::UnbindFromComponent()
 	StoryFlowComponent->OnDialogueEnded.RemoveDynamic(this, &UStoryFlowDialogueWidget::HandleDialogueEnded);
 	StoryFlowComponent->OnVariableChanged.RemoveDynamic(this, &UStoryFlowDialogueWidget::HandleVariableChanged);
 	StoryFlowComponent->OnRollbackAvailabilityChanged.RemoveDynamic(this, &UStoryFlowDialogueWidget::HandleRollbackAvailabilityChanged);
+	StoryFlowComponent->OnDialogueLogChanged.RemoveDynamic(this, &UStoryFlowDialogueWidget::HandleDialogueLogChanged);
 	if (RestoredListener) StoryFlowComponent->OnDialogueRestored.RemoveDynamic(RestoredListener, &UStoryFlowRestoredListener::Restore);
 	RestoredListener = nullptr;
 	if (BackButton) { BackButton->OnClicked.RemoveDynamic(this, &UStoryFlowDialogueWidget::HandleBackClicked); BackButton->SetIsEnabled(false); }
@@ -112,6 +116,11 @@ void UStoryFlowDialogueWidget::HandleDialogueEnded()
 void UStoryFlowDialogueWidget::HandleVariableChanged(const FStoryFlowVariable& Variable, bool bIsGlobal)
 {
 	OnVariableChanged(Variable, bIsGlobal);
+}
+
+void UStoryFlowDialogueWidget::HandleDialogueLogChanged()
+{
+	OnDialogueLogChanged();
 }
 
 // ============================================================================
@@ -168,6 +177,12 @@ void UStoryFlowDialogueWidget::OnVariableChanged_Implementation(const FStoryFlow
 	// Override in Blueprint to react to variable changes
 }
 
+void UStoryFlowDialogueWidget::OnDialogueLogChanged_Implementation()
+{
+	// Default implementation does nothing
+	// Override in Blueprint to show the log
+}
+
 // ============================================================================
 // Helper Functions
 // ============================================================================
@@ -195,6 +210,15 @@ FStoryFlowDialogueState UStoryFlowDialogueWidget::GetCurrentDialogueState() cons
 		return StoryFlowComponent->GetCurrentDialogue();
 	}
 	return FStoryFlowDialogueState();
+}
+
+TArray<FStoryFlowDialogueLogEntry> UStoryFlowDialogueWidget::GetDialogueLog() const
+{
+	if (StoryFlowComponent)
+	{
+		return StoryFlowComponent->GetDialogueLog();
+	}
+	return TArray<FStoryFlowDialogueLogEntry>();
 }
 
 bool UStoryFlowDialogueWidget::IsDialogueActive() const
