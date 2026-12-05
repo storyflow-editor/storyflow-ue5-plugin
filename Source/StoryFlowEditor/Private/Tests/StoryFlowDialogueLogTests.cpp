@@ -784,6 +784,43 @@ bool FStoryFlowDialogueLogNestedWalkTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueLogAdvanceDeadEndTest, "StoryFlow.DialogueLog.AdvanceReachesNoLine", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowDialogueLogAdvanceDeadEndTest::RunTest(const FString&)
+{
+	using namespace StoryFlowDialogueLogTests;
+	FFixture F;
+	if (!F.Init(*this, TEXT("dead-end")))
+	{
+		return false;
+	}
+	// dead-end's line without its options, its "stop" wire moved to the line's own output: an advance walks to two
+	// Set nodes and stops there with no line, and the line stays on screen
+	UStoryFlowScriptAsset* Script = F.Script();
+	FStoryFlowNode* Line = Script ? Script->Nodes.Find(TEXT("A")) : nullptr;
+	FStoryFlowConnection* Wire = Script ? Script->Connections.FindByPredicate([](const FStoryFlowConnection& Connection)
+		{ return Connection.Id.Equals(TEXT("A-stop-setX-0"), ESearchCase::CaseSensitive); }) : nullptr;
+	if (!TestNotNull(TEXT("line A"), Line) || !TestNotNull(TEXT("the wire into setX"), Wire))
+	{
+		return false;
+	}
+	Line->Data.Options.Reset();
+	Wire->SourceHandle = TEXT("source-A-");
+	Script->BuildConnectionIndices();
+	F.Start();
+	UStoryFlowComponent* C = F.W.Component;
+	const FString Shown = LogText({ LineEntry(1, TEXT("A"), TEXT("A")) });
+	CheckLog(*this, TEXT("shown"), C->GetDialogueLog(), Shown);
+
+	UStoryFlowDialogueLogRecorder* Heard = Record(C);
+	C->AdvanceDialogue();
+	CheckText(*this, TEXT("line after the advance"), C->GetCurrentDialogue().NodeId, TEXT("A"));
+	TestTrue(TEXT("the line takes input again"), C->IsWaitingForInput());
+	// Unreal shows the line again, and the log keeps its one entry as StoryFlow Editor's does
+	CheckLog(*this, TEXT("after the advance"), C->GetDialogueLog(), Shown);
+	TestEqual(TEXT("advance log events"), Heard->Count, 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueLogResumeTest, "StoryFlow.DialogueLog.ResumeChangesNothing", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FStoryFlowDialogueLogResumeTest::RunTest(const FString&)
 {
