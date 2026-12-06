@@ -55,8 +55,10 @@ void UStoryFlowDialogueWheelWidget::ShowState(const FStoryFlowDialogueState& Sta
 	const int32 Count = State.Options.Num();
 	const bool bList = Count > 0 && !FStoryFlowWheelLayout::Slots(Count).IsSet();
 	const int32 OnWheel = bList ? 0 : Count;
-	// A new line's wheel is a new one, its pointer at rest; the same line shown again keeps it unless its count changed
-	if (WheelArt && (How == EStoryFlowTemplateShow::New || OnWheel != WheelCount)) WheelArt->SetOptions(OnWheel);
+	// A new line's wheel is a new one, its pointer at rest; the same line shown again keeps it, its pointer and hover
+	// too, with its new count
+	if (WheelArt && How == EStoryFlowTemplateShow::New) WheelArt->SetOptions(OnWheel);
+	else if (WheelArt && OnWheel != WheelCount) WheelArt->ChangeOptionCount(OnWheel);
 	WheelCount = OnWheel;
 	for (int32 Index = 0; Index < MaxWheelOptions; ++Index)
 	{

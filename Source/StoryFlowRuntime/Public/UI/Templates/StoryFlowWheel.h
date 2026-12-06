@@ -58,7 +58,9 @@ STORYFLOWRUNTIME_API FStoryFlowWheelMesh BuildWheelMesh(const FStoryFlowWheelGeo
  * puts it at rest at angle 0, as each new wheel starts. Its motion runs as StepMotion steps it.
  *
  * Every colour is a property but the rims' and the pointer's: the rims draw in NormalFill and the pointer in
- * HighlightText, as StoryFlow Editor's Play draws them (ruling UP7). Colours are the sheet's sRGB as authored.
+ * HighlightText, as StoryFlow Editor's Play draws them (ruling UP7). The class's own colours are a neutral grey;
+ * WBP_Dialogue_Wheel sets the sheet's sRGB as authored. An option chooses on a click: a press over it takes the mouse,
+ * and a release over the same option clicks it.
  */
 UCLASS()
 class STORYFLOWRUNTIME_API UStoryFlowWheel : public UWidget
@@ -122,6 +124,12 @@ public:
 	 */
 	void SetOptions(int32 Count);
 
+	/**
+	 * The same wheel showing Count options now, as when a line is shown again with another count: the pointer and its
+	 * motion stay, and the option the pointer is over stays its own while still shown, else it is left (OnSegmentUnhovered)
+	 */
+	void ChangeOptionCount(int32 Count);
+
 	/** Lights the option at Index and turns the pointer to it; any other index lights none and rests the pointer */
 	void SetHighlight(int32 Index);
 
@@ -157,14 +165,19 @@ public:
 	FStoryFlowWheelSegmentEvent OnSegmentHovered;
 	/** The pointer left the option at Index's segment and label */
 	FStoryFlowWheelSegmentEvent OnSegmentUnhovered;
-	/** A press on the option at Index's segment or label */
+	/** A click on the option at Index's segment or label: pressed there and released over the same option */
 	FStoryFlowWheelSegmentEvent OnSegmentClicked;
 
 	// For SStoryFlowWheel
 	FStoryFlowWheelMesh BuildMesh(FVector2D Size) const;
 	void HandlePointerMove(FVector2D LocalDu, bool bMoved);
 	void HandlePointerLeave();
+	/** Takes a press over an option, remembering it until the release; false for a press on no option */
 	bool HandlePress(FVector2D LocalDu);
+	/** Ends a press: a release over the option pressed clicks it. False when no press was taken. */
+	bool HandleRelease(FVector2D LocalDu);
+	/** Forgets a press whose mouse capture went elsewhere, so its release clicks nothing */
+	void HandlePressLost();
 
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 #if WITH_EDITOR
@@ -180,6 +193,8 @@ private:
 	int32 HighlightIndex = INDEX_NONE;
 	/** The option the pointer is over, -1 for none */
 	int32 HoveredIndex = INDEX_NONE;
+	/** The option a press took, until its release; -1 for none */
+	int32 PressedIndex = INDEX_NONE;
 	TArray<FStoryFlowWheelRect> LabelBoxes;
 
 	// The pointer: the angle its next turn starts from, left unwrapped, and whether it is out; then as drawn, its angle

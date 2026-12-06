@@ -19,12 +19,6 @@ namespace StoryFlowWheelPrivate
 	/** The points round an ellipse: a rim or the rest circle */
 	constexpr int32 EllipsePoints = 96;
 
-	/** The sheet's sRGB colour 0xRRGGBBAA */
-	FLinearColor Srgb(const uint32 Hex)
-	{
-		return FLinearColor::FromSRGBColor(FColor(Hex >> 24 & 0xff, Hex >> 16 & 0xff, Hex >> 8 & 0xff, Hex & 0xff));
-	}
-
 	/** Color, its alpha scaled by Alpha, as sRGB with straight alpha */
 	FColor Ink(const FLinearColor& Color, const double Alpha = 1.0)
 	{
@@ -322,22 +316,10 @@ FStoryFlowWheelMesh BuildWheelMesh(const FStoryFlowWheelGeometry& G, const FStor
 UStoryFlowWheel::UStoryFlowWheel(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	using namespace StoryFlowWheelPrivate;
-	// The Wheel sheet's option style (section 3) and wheel parts (section 4), as authored in sRGB (ruling UP13)
-	const FColor Normal(0x82, 0x91, 0xa2, 0x8c);
-	const FColor Lit(0xff, 0x8a, 0x1f, 0xd9);
-	NormalFill = FLinearColor::FromSRGBColor(Normal);
-	HighlightFill = FLinearColor::FromSRGBColor(Lit);
-	DisabledFill = Srgb(0x8291a233);
-	ShadeLight = FLinearColor::White;
-	ShadeDark = FLinearColor::Black;
-	const TPair<FColor, FColor> Hub = FStoryFlowWheelLayout::HubFill(Normal);
-	HubFar = FLinearColor::FromSRGBColor(Hub.Key);
-	HubNear = FLinearColor::FromSRGBColor(Hub.Value);
-	NormalLeader = FLinearColor::FromSRGBColor(FStoryFlowWheelLayout::LeaderColor(Normal));
-	HighlightLeader = FLinearColor::FromSRGBColor(FStoryFlowWheelLayout::LeaderColor(Lit));
-	NormalText = Srgb(0xfcfdfeff);
-	HighlightText = Srgb(0xff8a1fff);
+	// A neutral grey: the Widget Blueprint sets each colour (WBP_Dialogue_Wheel the Wheel sheet's), so a colour changed
+	// here restyles no wheel that sets its own
+	NormalFill = HighlightFill = DisabledFill = ShadeLight = ShadeDark = HubFar = HubNear = NormalLeader = HighlightLeader = NormalText =
+		HighlightText = FLinearColor::Gray;
 }
 
 TSharedRef<SWidget> UStoryFlowWheel::RebuildWidget()
@@ -408,8 +390,24 @@ void UStoryFlowWheel::SetOptions(const int32 Count)
 	OptionCount = Count > 0 && FStoryFlowWheelLayout::Slots(Count).IsSet() ? Count : 0;
 	HighlightIndex = INDEX_NONE;
 	HoveredIndex = INDEX_NONE;
+	PressedIndex = INDEX_NONE;
 	LabelBoxes.Reset();
 	RestNow();
+}
+
+void UStoryFlowWheel::ChangeOptionCount(const int32 Count)
+{
+	OptionCount = Count > 0 && FStoryFlowWheelLayout::Slots(Count).IsSet() ? Count : 0;
+	if (HighlightIndex >= OptionCount) HighlightIndex = INDEX_NONE;
+	if (PressedIndex >= OptionCount) PressedIndex = INDEX_NONE;
+	if (LabelBoxes.Num() > OptionCount) LabelBoxes.SetNum(OptionCount);
+	Repaint();
+	if (HoveredIndex >= OptionCount)
+	{
+		const int32 Left = HoveredIndex;
+		HoveredIndex = INDEX_NONE;
+		OnSegmentUnhovered.Broadcast(Left);
+	}
 }
 
 void UStoryFlowWheel::SetHighlight(const int32 Index)
@@ -466,10 +464,22 @@ void UStoryFlowWheel::HandlePointerLeave()
 
 bool UStoryFlowWheel::HandlePress(const FVector2D LocalDu)
 {
-	const int32 Index = SegmentAt(LocalDu);
-	if (Index == INDEX_NONE) return false;
-	OnSegmentClicked.Broadcast(Index);
+	PressedIndex = SegmentAt(LocalDu);
+	return PressedIndex != INDEX_NONE;
+}
+
+bool UStoryFlowWheel::HandleRelease(const FVector2D LocalDu)
+{
+	const int32 Pressed = PressedIndex;
+	if (Pressed == INDEX_NONE) return false;
+	PressedIndex = INDEX_NONE;
+	if (SegmentAt(LocalDu) == Pressed) OnSegmentClicked.Broadcast(Pressed);
 	return true;
+}
+
+void UStoryFlowWheel::HandlePressLost()
+{
+	PressedIndex = INDEX_NONE;
 }
 
 // ============================================================================

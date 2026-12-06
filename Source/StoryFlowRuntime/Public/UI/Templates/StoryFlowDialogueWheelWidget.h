@@ -19,7 +19,7 @@ class UTextBlock;
  * "Speaker: text", or the text alone for narration, with each run of white space made one space. The Wheel, a canvas,
  * holds WheelArt, the ring, with Option1 to Option6, its segments' boxes, and OptionLabel1 to OptionLabel6 over it,
  * placed from FStoryFlowWheelLayout whenever WheelArt's size changes. With no options the Wheel hides, keeping its
- * place; from seven it collapses and List shows a row per option, ListGap apart. The wheel's hover and press reach the
+ * place; from seven it collapses and List shows a row per option, ListGap apart. The wheel's hover and click reach the
  * base's highlight and choice; the highlight turns the pointer and lights its label in WheelArt's HighlightText.
  */
 UCLASS()

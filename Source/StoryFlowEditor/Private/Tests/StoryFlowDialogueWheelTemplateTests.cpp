@@ -133,6 +133,26 @@ namespace StoryFlowDialogueWheelTemplateTests
 		return Text ? Text->GetColorAndOpacity() : FSlateColor();
 	}
 
+	/** The wheel's colours as the Wheel build sheet authors them in sRGB (ruling UP13), the pointer in the hover text colour (UP7) */
+	FStoryFlowWheelLook SheetLook()
+	{
+		const FColor Normal(0x82, 0x91, 0xa2, 0x8c);
+		const FColor Lit(0xff, 0x8a, 0x1f, 0xd9);
+		const TPair<FColor, FColor> Hub = FStoryFlowWheelLayout::HubFill(Normal);
+		FStoryFlowWheelLook Look;
+		Look.NormalFill = FLinearColor::FromSRGBColor(Normal);
+		Look.HighlightFill = FLinearColor::FromSRGBColor(Lit);
+		Look.DisabledFill = FLinearColor::FromSRGBColor(FColor(0x82, 0x91, 0xa2, 0x33));
+		Look.ShadeLight = FLinearColor::White;
+		Look.ShadeDark = FLinearColor::Black;
+		Look.HubFar = FLinearColor::FromSRGBColor(Hub.Key);
+		Look.HubNear = FLinearColor::FromSRGBColor(Hub.Value);
+		Look.NormalLeader = FLinearColor::FromSRGBColor(FStoryFlowWheelLayout::LeaderColor(Normal));
+		Look.HighlightLeader = FLinearColor::FromSRGBColor(FStoryFlowWheelLayout::LeaderColor(Lit));
+		Look.Pointer = FLinearColor::FromSRGBColor(FColor(0xff, 0x8a, 0x1f));
+		return Look;
+	}
+
 	void ExpectPoint(FAutomationTestBase& Test, const FString& What, const FVector2D Got, const double X, const double Y)
 	{
 		Test.TestEqual(What + TEXT(": x"), Got.X, X, 0.002);
@@ -210,9 +230,31 @@ bool FStoryFlowDialogueWheelHitTestTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a press on the wheel off the options is the template's"), Rig.PressAt(TEXT("WheelArt"), OnNoOption).IsEventHandled());
 	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
 
+	// A click chooses (section 3): a press takes the mouse, and only its release over the same option chooses it
 	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
 	TestEqual(TEXT("moving back onto segment 2 highlights option 2 again"), Rig.Template->GetHighlight(), 1);
-	TestTrue(TEXT("a press on segment 2 is the wheel's"), Rig.PressAt(TEXT("WheelArt"), InSegment2).IsEventHandled());
+	const FReply Press = Rig.PressAt(TEXT("WheelArt"), InSegment2);
+	TestTrue(TEXT("a press on segment 2 is the wheel's"), Press.IsEventHandled());
+	TestTrue(TEXT("and takes the mouse"), Press.GetMouseCaptor().IsValid());
+	TestEqual(TEXT("a press alone chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+	Rig.MoveTo(TEXT("WheelArt"), OnNoOption);
+	const FReply Off = Rig.ReleaseAt(TEXT("WheelArt"), OnNoOption);
+	TestTrue(TEXT("dragged off and released on no option, the release is the wheel's"), Off.IsEventHandled());
+	TestTrue(TEXT("and lets the mouse go"), Off.ShouldReleaseMouse());
+	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	Rig.PressAt(TEXT("WheelArt"), InSegment2);
+	Rig.MoveTo(TEXT("WheelArt"), InSegment3);
+	TestTrue(TEXT("pressed on option 2 and released on option 3, the mouse goes"), Rig.ReleaseAt(TEXT("WheelArt"), InSegment3).ShouldReleaseMouse());
+	TestEqual(TEXT("and nothing is chosen"), NodeOn(Rig), FString(ThreeOptions));
+	Rig.ReleaseAt(TEXT("WheelArt"), InSegment3);
+	TestEqual(TEXT("a release with no press before it chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	Rig.PressAt(TEXT("WheelArt"), InSegment2);
+	const FReply On = Rig.ReleaseAt(TEXT("WheelArt"), InSegment2);
+	TestTrue(TEXT("released on the option it pressed, the release is the wheel's"), On.IsEventHandled() && On.ShouldReleaseMouse());
 	TestEqual(TEXT("it chooses option 2"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
 	TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions));
 	return true;
@@ -378,6 +420,26 @@ bool FStoryFlowDialogueWheelPointerTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("2 reaches six options"), NodeOn(Rig), FString(SixOptions));
 	TestEqual(TEXT("the new line's pointer rests"), Art->GetPointerSlide(), 0.0);
 	TestEqual(TEXT("at angle 0"), Art->GetPointerAngle(), 0.0);
+
+	// The same line shown again with another count keeps its wheel: the pointer stays out, a hovered option still shown
+	// keeps the pointer's hover, and one no longer shown loses it
+	if (!TestTrue(TEXT("six options paint"), Rig.Paint(1920.f))) return false;
+	Rig.MoveTo(TEXT("WheelArt"), FVector2D(1100.0 - InSegment2.X, InSegment2.Y));
+	TestEqual(TEXT("moving onto option 5 highlights it"), Rig.Template->GetHighlight(), 4);
+	Rig.Show(WithOptions(Rig, 3));
+	TestEqual(TEXT("shown again with three options, option 5's highlight goes"), Rig.Template->GetHighlight(), -1);
+	TestEqual(TEXT("and the wheel lights nothing"), Art->GetHighlight(), -1);
+	Rig.Show(WithOptions(Rig, 6));
+	if (!TestTrue(TEXT("six options paint again"), Rig.Paint(1920.f))) return false;
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	Art->FinishMotion();
+	TestEqual(TEXT("option 2 is highlighted"), Rig.Template->GetHighlight(), 1);
+	Rig.Show(WithOptions(Rig, 3));
+	TestEqual(TEXT("shown again with three options, option 2 keeps its highlight"), Rig.Template->GetHighlight(), 1);
+	TestEqual(TEXT("and the pointer stays out"), Art->GetPointerSlide(), 1.0);
+	if (!TestTrue(TEXT("three options paint"), Rig.Paint(1920.f))) return false;
+	Rig.MoveTo(TEXT("WheelArt"), OnNoOption);
+	TestEqual(TEXT("moving off the options then takes the highlight away"), Rig.Template->GetHighlight(), -1);
 	return true;
 }
 
@@ -389,7 +451,7 @@ bool FStoryFlowDialogueWheelMeshTest::RunTest(const FString& Parameters)
 	using namespace StoryFlowDialogueWheelTemplateTests;
 
 	const FStoryFlowWheelGeometry G = FStoryFlowWheelLayout::Compute(1100.0, 320.0, 16.0);
-	const FStoryFlowWheelLook Look = GetDefault<UStoryFlowWheel>()->GetLook();
+	const FStoryFlowWheelLook Look = SheetLook();
 	struct FCase { int32 Count; int32 Highlight; double Turn; double Slide; };
 	for (const FCase& Case : { FCase{ 3, -1, 0.0, 0.0 }, FCase{ 6, 2, 50.0, 1.0 }, FCase{ 1, 0, 0.0, 0.5 }, FCase{ 6, 3, 230.0, 1.0 } })
 	{
@@ -516,6 +578,44 @@ bool FStoryFlowDialogueWheelFillTest::RunTest(const FString& Parameters)
 	const FColor Pixel = Pixels[880 * 1920 + 1094];
 	TestTrue(FString::Printf(TEXT("option 2's segment reads (56, 63, 69), not (%d, %d, %d)"), Pixel.R, Pixel.G, Pixel.B),
 		FMath::Abs(Pixel.R - 56) <= 2 && FMath::Abs(Pixel.G - 63) <= 2 && FMath::Abs(Pixel.B - 69) <= 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelColoursTest, "StoryFlow.Templates.DialogueWheel.Colours",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelColoursTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!Ready(*this, Rig)) return false;
+	const UStoryFlowWheel* Art = ArtOf(Rig);
+	if (!TestNotNull(TEXT("WheelArt is the wheel"), Art)) return false;
+
+	// The WBP sets every colour the sheet gives on WheelArt (UE12); the class's own are a neutral grey, so none comes
+	// from C++ and the outline records each
+	const FStoryFlowWheelLook Sheet = SheetLook();
+	const UStoryFlowWheel* Bare = GetDefault<UStoryFlowWheel>();
+	struct FCase { const TCHAR* Name; FLinearColor Got; FLinearColor Want; FLinearColor Default; };
+	const FCase Cases[] = {
+		{ TEXT("NormalFill"), Art->NormalFill, Sheet.NormalFill, Bare->NormalFill },
+		{ TEXT("HighlightFill"), Art->HighlightFill, Sheet.HighlightFill, Bare->HighlightFill },
+		{ TEXT("DisabledFill"), Art->DisabledFill, Sheet.DisabledFill, Bare->DisabledFill },
+		{ TEXT("ShadeLight"), Art->ShadeLight, Sheet.ShadeLight, Bare->ShadeLight },
+		{ TEXT("ShadeDark"), Art->ShadeDark, Sheet.ShadeDark, Bare->ShadeDark },
+		{ TEXT("HubFar"), Art->HubFar, Sheet.HubFar, Bare->HubFar },
+		{ TEXT("HubNear"), Art->HubNear, Sheet.HubNear, Bare->HubNear },
+		{ TEXT("NormalLeader"), Art->NormalLeader, Sheet.NormalLeader, Bare->NormalLeader },
+		{ TEXT("HighlightLeader"), Art->HighlightLeader, Sheet.HighlightLeader, Bare->HighlightLeader },
+		{ TEXT("NormalText"), Art->NormalText, FLinearColor::FromSRGBColor(FColor(0xfc, 0xfd, 0xfe)), Bare->NormalText },
+		{ TEXT("HighlightText"), Art->HighlightText, Sheet.Pointer, Bare->HighlightText } };
+	for (const FCase& Case : Cases)
+	{
+		TestTrue(FString::Printf(TEXT("WheelArt's %s is the sheet's %s, not %s"), Case.Name, *Case.Want.ToString(), *Case.Got.ToString()),
+			Case.Got.Equals(Case.Want, 0.0005f));
+		TestTrue(FString::Printf(TEXT("the class's own %s is grey, %s"), Case.Name, *Case.Default.ToString()), Case.Default.Equals(FLinearColor::Gray));
+	}
 	return true;
 }
 

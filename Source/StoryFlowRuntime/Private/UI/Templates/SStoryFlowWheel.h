@@ -10,7 +10,8 @@ class UStoryFlowWheel;
 /**
  * UStoryFlowWheel's Slate widget: it draws the wheel's mesh for the size it is given, FWheel::Width by FWheel::Height
  * when free to choose, and hands the pointer's moves and presses to the wheel, which hit-tests them through SegmentAt.
- * A press on an option is taken; any other press goes on to the widgets under it, the template's stage among them.
+ * A press on an option takes the mouse until its release, which chooses the option when it comes over the same one;
+ * any other press goes on to the widgets under it, the template's stage among them.
  */
 class SStoryFlowWheel : public SLeafWidget
 {
@@ -28,11 +29,13 @@ public:
 	virtual FReply OnMouseMove(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnMouseButtonDoubleClick(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
+	virtual FReply OnMouseButtonUp(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
+	virtual void OnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent) override;
 
 private:
 	TWeakObjectPtr<UStoryFlowWheel> Owner;
 
 	/** Hands a move to the wheel at the pointer's place in MyGeometry, with whether the pointer itself moved */
 	void PointerMoved(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) const;
-	FReply Pressed(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) const;
+	FReply Pressed(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent);
 };

@@ -171,6 +171,12 @@ namespace StoryFlowTemplateTests
 		 * as the second click of a double click.
 		 */
 		FReply PressAt(FName Part, FVector2D LocalDu, bool bDoubleClick = false);
+		/**
+		 * Releases the left button at LocalDu in Part, routed as Slate routes it: to the widget the last press captured the
+		 * mouse for, wherever the pointer is, else from the widget under the pointer up to the template, until one handles
+		 * it. A release that lets the mouse go ends the capture.
+		 */
+		FReply ReleaseAt(FName Part, FVector2D LocalDu);
 		/** Turns the mouse wheel by Delta over Part's centre with Modifiers held, routed as a press is. */
 		FReply WheelOver(FName Part, float Delta, const FModifierKeysState& Modifiers = FModifierKeysState());
 		/** Sends the template a key press as Slate's preview of it, with Modifiers held and the platform's KeyCode. */
@@ -180,6 +186,8 @@ namespace StoryFlowTemplateTests
 
 	private:
 		FVector2D Pointer = FVector2D(-10000.0, -10000.0);
+		/** The widget the last press captured the mouse for, until a release lets it go */
+		TWeakPtr<SWidget> Captor;
 		// Events point at these, so they live as long as the rig
 		TSet<FKey> NoButtons;
 		TSet<FKey> LeftButton = { EKeys::LeftMouseButton };

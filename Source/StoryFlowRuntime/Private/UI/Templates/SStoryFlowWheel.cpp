@@ -84,10 +84,26 @@ void SStoryFlowWheel::PointerMoved(const FGeometry& MyGeometry, const FPointerEv
 	Wheel->HandlePointerMove(FVector2D(Local.X, Local.Y), !MouseEvent.GetCursorDelta().IsNearlyZero());
 }
 
-FReply SStoryFlowWheel::Pressed(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) const
+FReply SStoryFlowWheel::OnMouseButtonUp(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
 {
 	UStoryFlowWheel* Wheel = Owner.Get();
 	if (!Wheel || MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
 	const FVector2f Local = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition());
-	return Wheel->HandlePress(FVector2D(Local.X, Local.Y)) ? FReply::Handled() : FReply::Unhandled();
+	// Only a release ending the wheel's own press is the wheel's, wherever it comes
+	return Wheel->HandleRelease(FVector2D(Local.X, Local.Y)) ? FReply::Handled().ReleaseMouseCapture() : FReply::Unhandled();
+}
+
+void SStoryFlowWheel::OnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	SLeafWidget::OnMouseCaptureLost(CaptureLostEvent);
+	if (UStoryFlowWheel* Wheel = Owner.Get()) Wheel->HandlePressLost();
+}
+
+FReply SStoryFlowWheel::Pressed(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
+{
+	UStoryFlowWheel* Wheel = Owner.Get();
+	if (!Wheel || MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+	const FVector2f Local = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition());
+	// A press on an option takes the mouse, so its release comes here even off the wheel
+	return Wheel->HandlePress(FVector2D(Local.X, Local.Y)) ? FReply::Handled().CaptureMouse(SharedThis(this)) : FReply::Unhandled();
 }

@@ -344,10 +344,32 @@ namespace StoryFlowTemplateTests
 		UWidget* Hit = Widget ? HitOf(Widget, Template) : nullptr;
 		if (!Hit) return FReply::Unhandled();
 		const FPointerEvent Event = PointerEventTo(AbsoluteOf(Widget, LocalDu), LeftButton, EKeys::LeftMouseButton);
-		return Route(Hit, [&Event, bDoubleClick](SWidget& Target, const FGeometry& Geometry)
+		const FReply Reply = Route(Hit, [&Event, bDoubleClick](SWidget& Target, const FGeometry& Geometry)
 		{
 			return bDoubleClick ? Target.OnMouseButtonDoubleClick(Geometry, Event) : Target.OnMouseButtonDown(Geometry, Event);
 		});
+		Captor = Reply.GetMouseCaptor();
+		return Reply;
+	}
+
+	FReply FTemplateRig::ReleaseAt(const FName Part, const FVector2D LocalDu)
+	{
+		using namespace StoryFlowTemplateTestKitPrivate;
+		UWidget* Widget = Template ? Template->FindPart(Part) : nullptr;
+		if (!Widget) return FReply::Unhandled();
+		const FPointerEvent Event = PointerEventTo(AbsoluteOf(Widget, LocalDu), NoButtons, EKeys::LeftMouseButton);
+		FReply Reply = FReply::Unhandled();
+		if (const TSharedPtr<SWidget> Captured = Captor.Pin())
+		{
+			// Slate sends a captured mouse's release to its captor alone
+			Reply = Captured->OnMouseButtonUp(Captured->GetTickSpaceGeometry(), Event);
+		}
+		else if (UWidget* Hit = HitOf(Widget, Template))
+		{
+			Reply = Route(Hit, [&Event](SWidget& Target, const FGeometry& Geometry) { return Target.OnMouseButtonUp(Geometry, Event); });
+		}
+		if (Reply.ShouldReleaseMouse()) Captor.Reset();
+		return Reply;
 	}
 
 	FReply FTemplateRig::WheelOver(const FName Part, const float Delta, const FModifierKeysState& Modifiers)
