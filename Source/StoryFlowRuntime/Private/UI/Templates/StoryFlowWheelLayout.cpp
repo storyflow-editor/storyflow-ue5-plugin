@@ -284,3 +284,47 @@ FStoryFlowWheelShade FStoryFlowWheelLayout::Shade(const FStoryFlowWheelGeometry&
 	Result.Light.Stops = {{Px3(FWheel::FShade::LightFrom * 100) / 100, 0}, {1, Px3(FWheel::FShade::Light)}};
 	return Result;
 }
+
+TArray<FVector2D> FStoryFlowWheelLayout::Placed(const FStoryFlowWheelShape& Shape)
+{
+	TArray<FVector2D> Outline;
+	Outline.Reserve(Shape.Points.Num());
+	for (const FVector2D& Point : Shape.Points)
+	{
+		Outline.Add(FVector2D(Shape.Box.X + Point.X, Shape.Box.Y + Point.Y));
+	}
+	return Outline;
+}
+
+FStoryFlowWheelRect FStoryFlowWheelLayout::LabelRect(const FStoryFlowWheelLabel& Label, const double Height)
+{
+	return {Label.X, Label.Y - Height / 2, Label.Width, Height};
+}
+
+FStoryFlowWheelRimLine FStoryFlowWheelLayout::RimLine(const FStoryFlowWheelGeometry& G, const bool bOuter)
+{
+	const FStoryFlowWheelRect Box = RimRect(G, bOuter);
+	const FVector2D Outer(Box.W / 2, Box.H / 2);
+	return {FVector2D(Box.X + Box.W / 2, Box.Y + Box.H / 2), Outer, Outer - FVector2D(FWheel::Rim, FWheel::Rim)};
+}
+
+FStoryFlowWheelPose FStoryFlowWheelLayout::PointerArrow(const FStoryFlowWheelGeometry& G, const bool bActive)
+{
+	return bActive ? FStoryFlowWheelPose{PointerOut(G), 1, 1} : FStoryFlowWheelPose{0, FWheelPointer::InScale, 0};
+}
+
+FStoryFlowWheelPose FStoryFlowWheelLayout::PointerCircle(const bool bActive)
+{
+	return bActive ? FStoryFlowWheelPose{0, FWheelPointer::InScale, 0} : FStoryFlowWheelPose{0, 1, FWheelPointer::RestOpacity};
+}
+
+FVector2D FStoryFlowWheelLayout::PointerChain(const FStoryFlowWheelGeometry& G, const FVector2D& Point, const double Angle, const double Distance,
+	const double Scale)
+{
+	const FStoryFlowWheelRect Box = PointerBox(G);
+	const double X = (Point.X - Box.W / 2) * Scale + Distance;
+	const double Y = (Point.Y - Box.H / 2) * Scale;
+	const double Rad = FMath::DegreesToRadians(Angle);
+	const double Cos = FMath::Cos(Rad), Sin = FMath::Sin(Rad);
+	return FVector2D(Box.X + Box.W / 2 + X * Cos - Y * Sin, Box.Y + Box.H / 2 + FWheel::Tilt * (X * Sin + Y * Cos));
+}

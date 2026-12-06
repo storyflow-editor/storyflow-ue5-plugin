@@ -1,0 +1,522 @@
+// Copyright 2026 StoryFlow. All Rights Reserved.
+
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "StoryFlowTemplateTestKit.h"
+#include "Components/Button.h"
+#include "Components/StoryFlowComponent.h"
+#include "Components/TextBlock.h"
+#include "InputCoreTypes.h"
+#include "UI/Templates/StoryFlowDialogueWheelWidget.h"
+#include "UI/Templates/StoryFlowWheel.h"
+
+/**
+ * The Dialogue Wheel template's Widget Blueprint, WBP_Dialogue_Wheel, bound to a real component on the fixture's parity
+ * story and painted at 1920 du: its parts where the Wheel build sheet's section 6 measures them at each parity state,
+ * the wheel's hit testing, pointer and mesh (section 4), the list past six options (section 4.8), the stage at other
+ * widths and the normal fill by pixel (ruling UP13). Its assets are checked by StoryFlow.Templates.DialogueWheel.Assets,
+ * with the other templates' assets.
+ */
+namespace StoryFlowDialogueWheelTemplateTests
+{
+	using namespace StoryFlowTemplateTests;
+
+	const TCHAR* const WheelClassPath = TEXT("/StoryFlowPlugin/Templates/WBP_Dialogue_Wheel.WBP_Dialogue_Wheel_C");
+
+	/** The sheet's tolerance: 2 du, or 4 for the parts whose size follows a text */
+	constexpr double Exact = 2.0;
+	constexpr double TextSized = 4.0;
+
+	/** The sheet's section 6 at options-6: Option1 to Option6, segment boxes on the 1920 stage */
+	const FStoryFlowWheelRect SixOptionRects[] = {
+		{ 994.0, 806.0, 104.0, 41.0 }, { 1075.0, 848.0, 38.0, 64.0 }, { 994.0, 901.0, 104.0, 53.0 },
+		{ 822.0, 806.0, 104.0, 41.0 }, { 807.0, 848.0, 38.0, 64.0 }, { 822.0, 901.0, 104.0, 53.0 } };
+
+	/** Points on the template's wheel, in its 1100 x 320 du: inside segment 2 (right-middle) and 3 (right-bottom), and
+	 * on the wheel but on no option */
+	const FVector2D InSegment2(689.0, 160.0);
+	const FVector2D InSegment3(639.8, 210.5);
+	const FVector2D OnNoOption(550.0, 20.0);
+
+	/** A rig on the parity story with WBP_Dialogue_Wheel, started and painted at 1920 du. */
+	bool Ready(FAutomationTestBase& Test, FTemplateRig& Rig)
+	{
+		if (!CanPaint(Test)) return false;
+		UClass* Class = LoadClass<UStoryFlowDialogueWheelWidget>(nullptr, WheelClassPath);
+		if (!Test.TestNotNull(TEXT("WBP_Dialogue_Wheel loads as a Dialogue Wheel template"), Class)) return false;
+		if (!Rig.Init(Test, TEXT("parity"), Class)) return false;
+		Rig.Start();
+		return Test.TestNotNull(TEXT("starting a dialogue makes the Dialogue Wheel template"), Cast<UStoryFlowDialogueWheelWidget>(Rig.Template))
+			&& Test.TestTrue(TEXT("the template paints"), Rig.Paint(1920.f));
+	}
+
+	/** Ready, then Space twice to the line with three options, settled and painted at 1920 du. */
+	bool ReadyAtThreeOptions(FAutomationTestBase& Test, FTemplateRig& Rig)
+	{
+		if (!Ready(Test, Rig)) return false;
+		Rig.Template->PressKey(EKeys::SpaceBar);
+		Rig.Template->PressKey(EKeys::SpaceBar);
+		return Test.TestEqual(TEXT("Space twice reaches three options"), NodeOn(Rig), FString(ThreeOptions))
+			&& Test.TestTrue(TEXT("the template paints"), Rig.Paint(1920.f));
+	}
+
+	UStoryFlowWheel* ArtOf(const FTemplateRig& Rig)
+	{
+		return Cast<UStoryFlowWheel>(Rig.Template->FindPart(TEXT("WheelArt")));
+	}
+
+	/** Option Index's segment box on a WidthDu stage among Count options: Compute's box for its slot, at the Wheel's place */
+	FStoryFlowWheelRect SegmentRect(const int32 Count, const int32 Index, const double WidthDu)
+	{
+		const FStoryFlowWheelGeometry G = FStoryFlowWheelLayout::Compute(1100.0, 320.0, 16.0);
+		const FStoryFlowWheelRect& Box = G.Slots[FStoryFlowWheelLayout::Slots(Count).GetValue()[Index]].Box;
+		return FStoryFlowWheelRect{ (WidthDu - 1100.0) / 2.0 + Box.X, 720.0 + Box.Y, Box.W, Box.H };
+	}
+
+	/**
+	 * Expects the parts where the sheet's section 6 measures them at 1920 du: the Line always, the Wheel and Count
+	 * segments when the line has options, Back as asked and Leave always. A part not shown is absent.
+	 */
+	void ExpectState(FAutomationTestBase& Test, const FTemplateRig& Rig, const FString& State, const int32 Count, const bool bBack)
+	{
+		Test.AddInfo(FString::Printf(TEXT("At the %s state:"), *State));
+		ExpectRect(Test, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 520.0, 667.0, 880.0, 27.0 }, TextSized);
+		if (Count > 0)
+		{
+			ExpectRect(Test, Rig, TEXT("Wheel"), 1920.0, FStoryFlowWheelRect{ 410.0, 720.0, 1100.0, 320.0 }, Exact);
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const FString Name = FString::Printf(TEXT("Option%d"), Index + 1);
+				ExpectRect(Test, Rig, *Name, 1920.0, Count == 6 ? SixOptionRects[Index] : SegmentRect(Count, Index, 1920.0), Exact);
+			}
+			for (int32 Index = Count; Index < 6; ++Index)
+			{
+				ExpectAbsent(Test, Rig, *FString::Printf(TEXT("Option%d"), Index + 1), State);
+			}
+		}
+		else
+		{
+			ExpectAbsent(Test, Rig, TEXT("Wheel"), State);
+			ExpectAbsent(Test, Rig, TEXT("Option1"), State);
+		}
+		ExpectAbsent(Test, Rig, TEXT("List"), State);
+		if (bBack) ExpectRect(Test, Rig, TEXT("Back"), 1920.0, FStoryFlowWheelRect{ 24.0, 1024.0, 32.0, 32.0 }, Exact);
+		else ExpectAbsent(Test, Rig, TEXT("Back"), State);
+		ExpectRect(Test, Rig, TEXT("Leave"), 1920.0, FStoryFlowWheelRect{ 1864.0, 1024.0, 32.0, 32.0 }, Exact);
+	}
+
+	/**
+	 * Expects the six labels where section 4.4 puts them on the 1920 stage: the right ones from x 1209.472 and the left
+	 * ones to x 710.528, centred on y 772.925, 880 and 987.075, each reading its option
+	 */
+	void ExpectLabels(FAutomationTestBase& Test, const FTemplateRig& Rig)
+	{
+		const double Centres[] = { 772.925, 880.0, 987.075 };
+		for (int32 Index = 0; Index < 6; ++Index)
+		{
+			const FString Name = FString::Printf(TEXT("OptionLabel%d"), Index + 1);
+			const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(*Name);
+			if (!Test.TestTrue(Name + TEXT(" shows"), Rect.IsSet())) continue;
+			if (Index < 3) Test.TestEqual(Name + TEXT(" starts 16 du after its leader"), Rect->X, 1209.472, Exact);
+			else Test.TestEqual(Name + TEXT(" ends 16 du before its leader"), Rect->X + Rect->W, 710.528, Exact);
+			Test.TestEqual(Name + TEXT(" centres on its slot's height"), Rect->Y + Rect->H / 2.0, Centres[Index % 3], Exact);
+			const UTextBlock* Text = Cast<UTextBlock>(Rig.Template->FindPart(*Name));
+			Test.TestTrue(Name + TEXT(" reads its option"), Text && !Text->GetText().IsEmpty());
+		}
+	}
+
+	FSlateColor LabelColour(const FTemplateRig& Rig, const int32 Index)
+	{
+		const UTextBlock* Text = Cast<UTextBlock>(Rig.Template->FindPart(*FString::Printf(TEXT("OptionLabel%d"), Index + 1)));
+		return Text ? Text->GetColorAndOpacity() : FSlateColor();
+	}
+
+	void ExpectPoint(FAutomationTestBase& Test, const FString& What, const FVector2D Got, const double X, const double Y)
+	{
+		Test.TestEqual(What + TEXT(": x"), Got.X, X, 0.002);
+		Test.TestEqual(What + TEXT(": y"), Got.Y, Y, 0.002);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelRectsTest, "StoryFlow.Templates.DialogueWheel.Rects",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelRectsTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!Ready(*this, Rig)) return false;
+	UStoryFlowTemplateWidget* Template = Rig.Template;
+	// The parity walk: advance, advance, choose 1, choose 1, Back
+	ExpectState(*this, Rig, TEXT("narration"), 0, false);
+
+	Template->PressKey(EKeys::SpaceBar);
+	if (!TestEqual(TEXT("Space reaches the speaker's line"), NodeOn(Rig), FString(Speaker)) || !Rig.Paint(1920.f)) return false;
+	ExpectState(*this, Rig, TEXT("speaker"), 0, true);
+
+	Template->PressKey(EKeys::SpaceBar);
+	if (!TestEqual(TEXT("Space reaches three options"), NodeOn(Rig), FString(ThreeOptions)) || !Rig.Paint(1920.f)) return false;
+	ExpectState(*this, Rig, TEXT("options-3"), 3, true);
+
+	Template->PressKey(EKeys::One);
+	if (!TestEqual(TEXT("1 reaches six options"), NodeOn(Rig), FString(SixOptions)) || !Rig.Paint(1920.f)) return false;
+	ExpectState(*this, Rig, TEXT("options-6"), 6, true);
+	ExpectLabels(*this, Rig);
+
+	Template->PressKey(EKeys::One);
+	if (!TestEqual(TEXT("1 reaches the log line"), NodeOn(Rig), FString(LastLine)) || !Rig.Paint(1920.f)) return false;
+	ExpectState(*this, Rig, TEXT("log"), 0, true);
+
+	Template->Back->OnClicked.Broadcast();
+	if (!TestEqual(TEXT("Back returns to six options"), NodeOn(Rig), FString(SixOptions)) || !Rig.Paint(1920.f)) return false;
+	ExpectState(*this, Rig, TEXT("back"), 6, true);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelHitTestTest, "StoryFlow.Templates.DialogueWheel.HitTest",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelHitTestTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	UStoryFlowWheel* Art = ArtOf(Rig);
+	if (!TestNotNull(TEXT("WheelArt is the wheel"), Art)) return false;
+
+	TestEqual(TEXT("a point inside segment 2's outline is option 2's"), Art->SegmentAt(InSegment2), 1);
+	const FStoryFlowWheelRect Box = FStoryFlowWheelLayout::Compute(1100.0, 320.0, 16.0).Slots[TEXT("right-middle")].Box;
+	TestEqual(TEXT("the top right corner of Option2's box lies outside its outline, on no option"),
+		Art->SegmentAt(FVector2D(Box.X + Box.W - 0.5, Box.Y + 0.5)), -1);
+	TestEqual(TEXT("a point inside segment 3 is option 3's"), Art->SegmentAt(InSegment3), 2);
+	TestEqual(TEXT("option 3's label takes the pointer for it"), Art->SegmentAt(FVector2D(805.0, 267.075)), 2);
+	TestEqual(TEXT("an unused slot is no option's"), Art->SegmentAt(FVector2D(1100.0 - InSegment2.X, InSegment2.Y)), -1);
+	TestEqual(TEXT("the wheel above the ring is no option's"), Art->SegmentAt(OnNoOption), -1);
+
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	TestEqual(TEXT("moving onto segment 2 highlights option 2"), Rig.Template->GetHighlight(), 1);
+	TestEqual(TEXT("the wheel lights option 2"), Art->GetHighlight(), 1);
+	TestTrue(TEXT("option 2's label takes the highlight text colour"), LabelColour(Rig, 1) == FSlateColor(Art->HighlightText));
+	TestTrue(TEXT("option 1's label keeps the normal text colour"), LabelColour(Rig, 0) == FSlateColor(Art->NormalText));
+
+	Rig.MoveTo(TEXT("WheelArt"), OnNoOption);
+	TestEqual(TEXT("leaving the segment for no option takes the highlight away"), Rig.Template->GetHighlight(), -1);
+	TestTrue(TEXT("option 2's label goes back to the normal text colour"), LabelColour(Rig, 1) == FSlateColor(Art->NormalText));
+
+	TestTrue(TEXT("a press on the wheel off the options is the template's"), Rig.PressAt(TEXT("WheelArt"), OnNoOption).IsEventHandled());
+	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	TestEqual(TEXT("moving back onto segment 2 highlights option 2 again"), Rig.Template->GetHighlight(), 1);
+	TestTrue(TEXT("a press on segment 2 is the wheel's"), Rig.PressAt(TEXT("WheelArt"), InSegment2).IsEventHandled());
+	TestEqual(TEXT("it chooses option 2"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
+	TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelCountsTest, "StoryFlow.Templates.DialogueWheel.Counts",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelCountsTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+
+	// Past six the options list in the Wheel's place (section 4.8): rows 40 tall, 16 apart, 1100 wide and centred, the
+	// list's bottom at 1040, so the Line rises with it
+	for (const int32 Count : { 7, 10 })
+	{
+		Rig.Show(WithOptions(Rig, Count));
+		if (!TestTrue(FString::Printf(TEXT("%d options paint"), Count), Rig.Paint(1920.f))) return false;
+		const FString With = FString::Printf(TEXT("with %d options"), Count);
+		TestTrue(TEXT("the Wheel collapses ") + With, IsVisibility(Rig.Template->FindPart(TEXT("Wheel")), ESlateVisibility::Collapsed));
+		ExpectAbsent(*this, Rig, TEXT("Wheel"), With);
+		ExpectAbsent(*this, Rig, TEXT("Option1"), With);
+		const double Top = 1040.0 - (Count * 40.0 + (Count - 1) * 16.0);
+		ExpectRect(*this, Rig, TEXT("List"), 1920.0, FStoryFlowWheelRect{ 410.0, Top, 1100.0, 1040.0 - Top }, Exact);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FString Name = FString::Printf(TEXT("ListOption%d"), Index + 1);
+			ExpectRect(*this, Rig, *Name, 1920.0, FStoryFlowWheelRect{ 410.0, Top + Index * 56.0, 1100.0, 40.0 }, Exact);
+			const UStoryFlowTemplateOptionRow* Row = Cast<UStoryFlowTemplateOptionRow>(Rig.Template->FindPart(*Name));
+			if (TestTrue(Name + TEXT(" is a row with a Button and a Label"), Row && Row->Button && Row->Label))
+			{
+				TestEqual(Name + TEXT(" reads its option"), Row->Label->GetText().ToString(), FString::Printf(TEXT("Option %d"), Index + 1));
+				// Hover reaches a row only through its Button, so the Button covers the whole row
+				const FVector2f RowSize = Row->GetCachedGeometry().GetAbsoluteSize();
+				const FVector2f ButtonSize = Row->Button->GetCachedGeometry().GetAbsoluteSize();
+				TestTrue(Name + TEXT("'s Button covers the row"), RowSize.Equals(ButtonSize, 0.01f)
+					&& Row->GetCachedGeometry().GetAbsolutePosition().Equals(Row->Button->GetCachedGeometry().GetAbsolutePosition(), 0.01f));
+			}
+		}
+		ExpectAbsent(*this, Rig, *FString::Printf(TEXT("ListOption%d"), Count + 1), With);
+		ExpectRect(*this, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 520.0, Top - 16.0 - 10.0 - 27.0, 880.0, 27.0 }, TextSized);
+	}
+
+	Rig.Show(WithOptions(Rig, 1));
+	if (!TestTrue(TEXT("one option paints"), Rig.Paint(1920.f))) return false;
+	ExpectAbsent(*this, Rig, TEXT("List"), TEXT("with one option"));
+	ExpectRect(*this, Rig, TEXT("Wheel"), 1920.0, FStoryFlowWheelRect{ 410.0, 720.0, 1100.0, 320.0 }, Exact);
+	const FStoryFlowWheelRect Middle = SegmentRect(1, 0, 1920.0);
+	TestEqual(TEXT("one option takes right-middle"), FStoryFlowWheelLayout::Slots(1).GetValue()[0], FString(TEXT("right-middle")));
+	ExpectRect(*this, Rig, TEXT("Option1"), 1920.0, Middle, Exact);
+	TestEqual(TEXT("right-middle's box is the sheet's Option2 box"), Middle.X, 1074.838, 0.001);
+	ExpectAbsent(*this, Rig, TEXT("Option2"), TEXT("with one option"));
+
+	// Keys reach only the options shown
+	Rig.Show(WithOptions(Rig, 6));
+	const int32 Logged = Rig.W.Component->GetDialogueLog().Num();
+	TestTrue(TEXT("9 is the template's key"), Rig.Template->PressKey(EKeys::Nine));
+	TestEqual(TEXT("9 on six options chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+	TestEqual(TEXT("and logs no reply"), Rig.W.Component->GetDialogueLog().Num(), Logged);
+	TestEqual(TEXT("and highlights nothing"), Rig.Template->GetHighlight(), -1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelKeysTest, "StoryFlow.Templates.DialogueWheel.Keys",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelKeysTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	UStoryFlowTemplateWidget* Template = Rig.Template;
+	const FStoryFlowDialogueState Three = Rig.W.Component->GetCurrentDialogue();
+
+	// From 7 options the list shows instead of the wheel, and a key past its rows does nothing
+	Rig.Show(WithOptions(Rig, 7));
+	if (!TestTrue(TEXT("seven options paint"), Rig.Paint(1920.f))) return false;
+	const int32 Logged = Rig.W.Component->GetDialogueLog().Num();
+	TestTrue(TEXT("8 is the template's key"), Template->PressKey(EKeys::Eight));
+	TestEqual(TEXT("8 on seven options chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+	TestEqual(TEXT("and logs no reply"), Rig.W.Component->GetDialogueLog().Num(), Logged);
+	Template->PressKey(EKeys::Up);
+	TestEqual(TEXT("Up highlights the last shown row"), Template->GetHighlight(), 6);
+	const UStoryFlowTemplateOptionRow* Last = Cast<UStoryFlowTemplateOptionRow>(Template->FindPart(TEXT("ListOption7")));
+	TestTrue(TEXT("ListOption7 wears the highlight"), Last && Last->IsHighlighted());
+	TestEqual(TEXT("the wheel lights nothing while the list shows"), ArtOf(Rig)->GetHighlight(), -1);
+
+	// The wheel's own options: 4 on three options does nothing, 2 chooses option 2
+	Rig.Show(Three);
+	if (!TestTrue(TEXT("three options paint again"), Rig.Paint(1920.f))) return false;
+	Template->PressKey(EKeys::Four);
+	TestEqual(TEXT("4 on three options chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+	Template->PressKey(EKeys::Two);
+	TestEqual(TEXT("2 chooses option 2"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
+	TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelPointerTest, "StoryFlow.Templates.DialogueWheel.Pointer",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelPointerTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	UStoryFlowWheel* Art = ArtOf(Rig);
+	if (!TestNotNull(TEXT("WheelArt is the wheel"), Art)) return false;
+	TestEqual(TEXT("a new line's pointer rests at angle 0"), Art->GetPointerAngle(), 0.0);
+	TestEqual(TEXT("in the hub"), Art->GetPointerSlide(), 0.0);
+	TestTrue(TEXT("the template is settled"), Rig.Template->IsSettled());
+
+	// Highlighted from rest facing another angle, the pointer faces it at once and slides out over 150 ms
+	Rig.MoveTo(TEXT("WheelArt"), InSegment3);
+	TestEqual(TEXT("moving onto segment 3 highlights option 3"), Rig.Template->GetHighlight(), 2);
+	TestEqual(TEXT("the pointer faces right-bottom at once"), Art->GetPointerAngle(), FStoryFlowWheelLayout::SlotAngle(TEXT("right-bottom")));
+	TestTrue(TEXT("its slide keeps the template unsettled"), Art->IsMoving() && !Rig.Template->IsSettled());
+	Art->StepMotion(0.075f);
+	TestTrue(TEXT("halfway through the turn it is partway out"), Art->GetPointerSlide() > 0.0 && Art->GetPointerSlide() < 1.0);
+	Art->StepMotion(0.075f);
+	TestEqual(TEXT("settled, the pointer is at right-bottom"), Art->GetPointerAngle(), FStoryFlowWheelLayout::SlotAngle(TEXT("right-bottom")));
+	TestEqual(TEXT("and out"), Art->GetPointerSlide(), 1.0);
+	TestTrue(TEXT("and the template is settled"), Rig.Template->IsSettled());
+
+	// Out already, it turns the short way round to the next option
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	Art->StepMotion(0.15f);
+	TestEqual(TEXT("turned to right-middle"), Art->GetPointerAngle(), FStoryFlowWheelLayout::SlotAngle(TEXT("right-middle")));
+	TestEqual(TEXT("still out"), Art->GetPointerSlide(), 1.0);
+
+	// The highlight goes: 450 ms later the pointer slides back into the hub at its angle, over 150 ms
+	Rig.MoveTo(TEXT("WheelArt"), OnNoOption);
+	TestEqual(TEXT("leaving the options takes the highlight away"), Rig.Template->GetHighlight(), -1);
+	TestFalse(TEXT("a rest still to come keeps the template unsettled"), Rig.Template->IsSettled());
+	Art->StepMotion(0.4f);
+	TestEqual(TEXT("0.4 s after, the pointer is still out"), Art->GetPointerSlide(), 1.0);
+	Art->StepMotion(0.05f);
+	Art->StepMotion(0.15f);
+	TestEqual(TEXT("0.45 s after, it goes to rest, back in the hub 150 ms later"), Art->GetPointerSlide(), 0.0);
+	TestEqual(TEXT("at the angle it had"), Art->GetPointerAngle(), FStoryFlowWheelLayout::SlotAngle(TEXT("right-middle")));
+	TestTrue(TEXT("the template settles"), Rig.Template->IsSettled());
+
+	// A highlight back within the 450 ms keeps it out
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	Art->StepMotion(0.15f);
+	Rig.MoveTo(TEXT("WheelArt"), OnNoOption);
+	Art->StepMotion(0.3f);
+	Rig.MoveTo(TEXT("WheelArt"), InSegment3);
+	Art->StepMotion(0.5f);
+	TestEqual(TEXT("highlighted again before its rest, it stays out"), Art->GetPointerSlide(), 1.0);
+	TestEqual(TEXT("turned to right-bottom"), Art->GetPointerAngle(), FStoryFlowWheelLayout::SlotAngle(TEXT("right-bottom")));
+
+	// The keys move the pointer too, and a new line's wheel starts at rest at angle 0
+	Rig.Template->PressKey(EKeys::Up);
+	Art->FinishMotion();
+	TestEqual(TEXT("Up turns the pointer to right-middle"), Art->GetPointerAngle(), FStoryFlowWheelLayout::SlotAngle(TEXT("right-middle")));
+	Rig.Template->PressKey(EKeys::Two);
+	TestEqual(TEXT("2 reaches six options"), NodeOn(Rig), FString(SixOptions));
+	TestEqual(TEXT("the new line's pointer rests"), Art->GetPointerSlide(), 0.0);
+	TestEqual(TEXT("at angle 0"), Art->GetPointerAngle(), 0.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelMeshTest, "StoryFlow.Templates.DialogueWheel.Mesh",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelMeshTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	const FStoryFlowWheelGeometry G = FStoryFlowWheelLayout::Compute(1100.0, 320.0, 16.0);
+	const FStoryFlowWheelLook Look = GetDefault<UStoryFlowWheel>()->GetLook();
+	struct FCase { int32 Count; int32 Highlight; double Turn; double Slide; };
+	for (const FCase& Case : { FCase{ 3, -1, 0.0, 0.0 }, FCase{ 6, 2, 50.0, 1.0 }, FCase{ 1, 0, 0.0, 0.5 }, FCase{ 6, 3, 230.0, 1.0 } })
+	{
+		const FString What = FString::Printf(TEXT("%d options, highlight %d, pointer at %.0f out %.1f"), Case.Count, Case.Highlight, Case.Turn, Case.Slide);
+		const FStoryFlowWheelMesh Mesh = BuildWheelMesh(G, Look, Case.Count, Case.Highlight, Case.Turn, Case.Slide);
+		if (!TestTrue(What + TEXT(": the mesh is not empty"), Mesh.Indices.Num() > 0)) continue;
+		TestEqual(What + TEXT(": a colour per position"), Mesh.Colors.Num(), Mesh.Positions.Num());
+		TestEqual(What + TEXT(": whole triangles"), Mesh.Indices.Num() % 3, 0);
+		int32 Outside = 0;
+		for (const FVector2f& Position : Mesh.Positions)
+		{
+			if (Position.X < 0.f || Position.Y < 0.f || Position.X > 1100.f || Position.Y > 320.f) ++Outside;
+		}
+		TestEqual(What + TEXT(": every position lies inside [0, 0, 1100, 320]"), Outside, 0);
+		int32 Stray = 0;
+		for (const uint32 Index : Mesh.Indices)
+		{
+			if (Index >= static_cast<uint32>(Mesh.Positions.Num())) ++Stray;
+		}
+		TestEqual(What + TEXT(": every index names a position"), Stray, 0);
+		// Section 4.2's order: the first option's segment comes first, in its state's fill as authored in sRGB
+		const FColor First = Mesh.Colors[0];
+		const FColor Expected = Case.Highlight == 0 ? FColor(0xff, 0x8a, 0x1f, 0xd9) : FColor(0x82, 0x91, 0xa2, 0x8c);
+		TestTrue(What + FString::Printf(TEXT(": the first segment is option 1's fill, not (%d, %d, %d, %d)"), First.R, First.G, First.B, First.A), First == Expected);
+	}
+	TestEqual(TEXT("no options draw nothing"), BuildWheelMesh(G, Look, 0, -1, 0.0, 0.0).Indices.Num(), 0);
+	TestEqual(TEXT("seven options draw no wheel"), BuildWheelMesh(G, Look, 7, -1, 0.0, 0.0).Indices.Num(), 0);
+
+	// wheelLabelCss, worked out by hand at [1100, 320] gap 16: the ring's middle radius is (153.6 + 125.952) / 2 =
+	// 139.776, so right-top's label centres on 160 + 139.776 sin(-50 deg) = 52.925, a 24 du label from 40.925 to 64.925
+	const FStoryFlowWheelLabel& Label = G.Slots[TEXT("right-top")].Label;
+	TestEqual(TEXT("right-top's label centres on 52.925"), Label.Y, 52.925, 0.001);
+	const FStoryFlowWheelRect LabelBox = FStoryFlowWheelLayout::LabelRect(Label, 24.0);
+	TestEqual(TEXT("its box's x"), LabelBox.X, 799.472, 0.001);
+	TestEqual(TEXT("its box's y, translateY(-50%)"), LabelBox.Y, 40.925, 0.001);
+	TestEqual(TEXT("its box's width"), LabelBox.W, 300.528, 0.001);
+	TestEqual(TEXT("its box's height"), LabelBox.H, 24.0, 0.001);
+
+	// wheelSegmentCss: a shape's outline placed at its box's corner
+	const FStoryFlowWheelSlot& RightMiddle = G.Slots[TEXT("right-middle")];
+	const TArray<FVector2D> Placed = FStoryFlowWheelLayout::Placed(RightMiddle);
+	if (TestEqual(TEXT("a segment's outline has its points placed"), Placed.Num(), RightMiddle.Points.Num()))
+	{
+		TestEqual(TEXT("placed at its box's x"), Placed[0].X, RightMiddle.Box.X + RightMiddle.Points[0].X, 0.0001);
+		TestEqual(TEXT("and its box's y"), Placed[0].Y, RightMiddle.Box.Y + RightMiddle.Points[0].Y, 0.0001);
+	}
+
+	// The rims' inward border: the outer rim's line between its box's ellipse and one 1 du inside it
+	const FStoryFlowWheelRimLine Rim = FStoryFlowWheelLayout::RimLine(G, true);
+	ExpectPoint(*this, TEXT("the outer rim's centre"), Rim.Centre, 550.0, 160.0);
+	ExpectPoint(*this, TEXT("the outer rim's outer radii"), Rim.Outer, 153.6, 76.8);
+	ExpectPoint(*this, TEXT("the outer rim's inner radii"), Rim.Inner, 152.6, 75.8);
+	const FStoryFlowWheelRimLine InnerRim = FStoryFlowWheelLayout::RimLine(G, false);
+	ExpectPoint(*this, TEXT("the inner rim's centre, the hub's"), InnerRim.Centre, 550.0, 153.856);
+	ExpectPoint(*this, TEXT("the inner rim's outer radii"), InnerRim.Outer, 125.952, 62.976);
+
+	// wheelPointerTurnCss and wheelPointerCircleTurnCss, worked out by hand at [1100, 320] gap 16: the arrow's box is
+	// [534.64, 138.496, 30.72, 30.72] about (550, 153.856), its tip (28.262, 15.36) in it, 12.902 right of the middle.
+	// Out, translateX(310.5%) is 95.3856, so the tip lies 108.2876 along the angle: at -50 deg that is
+	// (69.6059, -82.9529), squashed by scaleY(0.5) to (69.6059, -41.4764), so (619.6059, 112.3794).
+	const FStoryFlowWheelPose Out = FStoryFlowWheelLayout::PointerArrow(G, true);
+	const FStoryFlowWheelPose Rest = FStoryFlowWheelLayout::PointerArrow(G, false);
+	TestEqual(TEXT("out, the arrow slides 310.5% of its box"), Out.Out, 95.3856, 0.0011);
+	TestEqual(TEXT("at full size"), Out.Scale, 1.0);
+	TestEqual(TEXT("and strength"), Out.Opacity, 1.0);
+	TestEqual(TEXT("at rest, the arrow is in the hub"), Rest.Out, 0.0);
+	TestEqual(TEXT("at 0.35"), Rest.Scale, 0.35);
+	TestEqual(TEXT("and gone"), Rest.Opacity, 0.0);
+	const FStoryFlowWheelPose CircleRest = FStoryFlowWheelLayout::PointerCircle(false);
+	const FStoryFlowWheelPose CircleOut = FStoryFlowWheelLayout::PointerCircle(true);
+	TestTrue(TEXT("at rest the circle is whole at 0.4"), CircleRest.Scale == 1.0 && CircleRest.Opacity == 0.4);
+	TestTrue(TEXT("with the arrow out it shrinks to 0.35 and goes"), CircleOut.Scale == 0.35 && CircleOut.Opacity == 0.0);
+	const TArray<FVector2D> Points = FStoryFlowWheelLayout::PointerPoints(G);
+	ExpectPoint(*this, TEXT("the tip out at right-top"), FStoryFlowWheelLayout::PointerChain(G, Points[0], -50.0, Out.Out, 1.0), 619.6059, 112.3794);
+	// The notch, (9.83, 15.36), 5.53 left of the middle: 89.8556 along -50 deg is (57.7581, -68.8335), so
+	// (607.7581, 119.4393) after the squash
+	ExpectPoint(*this, TEXT("the notch out at right-top"), FStoryFlowWheelLayout::PointerChain(G, Points[2], -50.0, Out.Out, 1.0), 607.7581, 119.4393);
+	// At rest, scale(0.35) about the middle at 0 deg: the tip 12.902 x 0.35 = 4.5157 right, the back corner
+	// (2.458, 0.614) 12.902 left and 14.746 up, x 0.35 then halved: (545.4843, 151.2755)
+	ExpectPoint(*this, TEXT("the tip at rest"), FStoryFlowWheelLayout::PointerChain(G, Points[0], 0.0, Rest.Out, Rest.Scale), 554.5157, 153.856);
+	ExpectPoint(*this, TEXT("a back corner at rest"), FStoryFlowWheelLayout::PointerChain(G, Points[1], 0.0, Rest.Out, Rest.Scale), 545.4843, 151.2755);
+	ExpectPoint(*this, TEXT("the tip out at right-bottom"), FStoryFlowWheelLayout::PointerChain(G, Points[0], 50.0, Out.Out, 1.0), 619.6059, 195.3326);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelStageTest, "StoryFlow.Templates.DialogueWheel.Stage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelStageTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	for (const double Width : { 1440.0, 2520.0 })
+	{
+		if (!TestTrue(FString::Printf(TEXT("the template paints at %.0f du"), Width), Rig.Paint(static_cast<float>(Width)))) return false;
+		ExpectRect(*this, Rig, TEXT("Wheel"), Width, FStoryFlowWheelRect{ (Width - 1100.0) / 2.0, 720.0, 1100.0, 320.0 }, Exact);
+		ExpectRect(*this, Rig, TEXT("Line"), Width, FStoryFlowWheelRect{ (Width - 880.0) / 2.0, 667.0, 880.0, 27.0 }, TextSized);
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			ExpectRect(*this, Rig, *FString::Printf(TEXT("Option%d"), Index + 1), Width, SegmentRect(3, Index, Width), Exact);
+		}
+		ExpectRect(*this, Rig, TEXT("Back"), Width, FStoryFlowWheelRect{ 24.0, 1024.0, 32.0, 32.0 }, Exact);
+		ExpectRect(*this, Rig, TEXT("Leave"), Width, FStoryFlowWheelRect{ Width - 56.0, 1024.0, 32.0, 32.0 }, Exact);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelFillTest, "StoryFlow.Templates.DialogueWheel.Fill",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelFillTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	TArray<FColor> Pixels;
+	if (!TestTrue(TEXT("the options line draws at 1920x1080"), Rig.Draw(FIntPoint(1920, 1080), 1.f, &Pixels))) return false;
+
+	// Option 2's segment, unlit, over black: the editor's options-3 capture reads (56, 63, 69) at (1094, 880), the
+	// normal fill #8291a28c under its shade. A fill taken through linear light would read far brighter.
+	const FColor Pixel = Pixels[880 * 1920 + 1094];
+	TestTrue(FString::Printf(TEXT("option 2's segment reads (56, 63, 69), not (%d, %d, %d)"), Pixel.R, Pixel.G, Pixel.B),
+		FMath::Abs(Pixel.R - 56) <= 2 && FMath::Abs(Pixel.G - 63) <= 2 && FMath::Abs(Pixel.B - 69) <= 2);
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

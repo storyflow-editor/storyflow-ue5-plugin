@@ -5,6 +5,7 @@
 #include "Components/Button.h"
 #include "Components/PanelWidget.h"
 #include "Components/StoryFlowComponent.h"
+#include "Components/VerticalBoxSlot.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "StoryFlowRuntime.h"
@@ -353,6 +354,20 @@ void UStoryFlowTemplateWidget::ShowRows(const TArray<FStoryFlowDialogueOption>& 
 	}
 }
 
+void UStoryFlowTemplateWidget::SpaceRows(const float Gap)
+{
+	UPanelWidget* Panel = GetOptionsPanel();
+	if (!Panel) return;
+	// Rows are added in option order, so a row's place in the panel is its index
+	for (int32 Index = 0; Index < Panel->GetChildrenCount(); ++Index)
+	{
+		if (UVerticalBoxSlot* RowSlot = Cast<UVerticalBoxSlot>(Panel->GetChildAt(Index)->Slot))
+		{
+			RowSlot->SetPadding(FMargin(0.f, Index > 0 ? Gap : 0.f, 0.f, 0.f));
+		}
+	}
+}
+
 UStoryFlowTemplateOptionRow* UStoryFlowTemplateWidget::GetRow(const int32 Index) const
 {
 	return Index >= 0 && Index < ShownRowCount ? Rows[Index].Get() : nullptr;
@@ -370,18 +385,13 @@ void UStoryFlowTemplateWidget::HandleRowHovered(UStoryFlowTemplateOptionRow* Row
 	const int32 Index = ShownIndexOf(Row);
 	if (Index == INDEX_NONE || !IsFollowing() || PointerRow.Get() == Row) return;
 	PointerRow = Row;
-	Highlight(Index, EStoryFlowHighlightSource::Hover);
+	HoverOption(Index);
 }
 
 void UStoryFlowTemplateWidget::HandleRowUnhovered(UStoryFlowTemplateOptionRow* Row)
 {
 	if (PointerRow.Get() == Row) PointerRow = nullptr;
-	// A highlight the pointer gave goes with it; one the keys gave stays
-	const int32 Index = ShownIndexOf(Row);
-	if (Index != INDEX_NONE && Index == HighlightIndex && HighlightSource == EStoryFlowHighlightSource::Hover)
-	{
-		Highlight(INDEX_NONE, EStoryFlowHighlightSource::Hover);
-	}
+	UnhoverOption(ShownIndexOf(Row));
 }
 
 void UStoryFlowTemplateWidget::HandleRowClicked(UStoryFlowTemplateOptionRow* Row)
@@ -428,6 +438,20 @@ void UStoryFlowTemplateWidget::Highlight(const int32 Index, const EStoryFlowHigh
 	OnHighlightChanged(HighlightIndex);
 }
 
+void UStoryFlowTemplateWidget::HoverOption(const int32 Index)
+{
+	if (IsFollowing() && ShownState.Options.IsValidIndex(Index)) Highlight(Index, EStoryFlowHighlightSource::Hover);
+}
+
+void UStoryFlowTemplateWidget::UnhoverOption(const int32 Index)
+{
+	// A highlight the pointer gave goes with it; one the keys gave stays
+	if (Index != INDEX_NONE && Index == HighlightIndex && HighlightSource == EStoryFlowHighlightSource::Hover)
+	{
+		Highlight(INDEX_NONE, EStoryFlowHighlightSource::Hover);
+	}
+}
+
 UWidget* UStoryFlowTemplateWidget::FindPart(const FName Name) const
 {
 	if (UWidget* Part = GetWidgetFromName(Name)) return Part;
@@ -443,6 +467,12 @@ UWidget* UStoryFlowTemplateWidget::OptionsGroup() const
 	// The options fade as one group: the Options of a template that lists them, else the Wheel
 	if (UWidget* Options = FindPart(TEXT("Options"))) return Options;
 	return FindPart(TEXT("Wheel"));
+}
+
+FString UStoryFlowTemplateWidget::SubtitleOf(const FStoryFlowDialogueState& State)
+{
+	if (State.Text.IsEmpty()) return FString();
+	return State.Character.Name.IsEmpty() ? State.Text : State.Character.Name + TEXT(": ") + State.Text;
 }
 
 FString UStoryFlowTemplateWidget::CollapseWhiteSpace(const FString& Text)

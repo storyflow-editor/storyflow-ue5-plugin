@@ -5,17 +5,6 @@
 #include "Components/PanelWidget.h"
 #include "Components/StoryFlowComponent.h"
 #include "Components/TextBlock.h"
-#include "Components/VerticalBoxSlot.h"
-
-namespace StoryFlowSubtitlesWidgetPrivate
-{
-	/** The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration, nothing without text */
-	FString SubtitleOf(const FStoryFlowDialogueState& State)
-	{
-		if (State.Text.IsEmpty()) return FString();
-		return State.Character.Name.IsEmpty() ? State.Text : State.Character.Name + TEXT(": ") + State.Text;
-	}
-}
 
 void UStoryFlowSubtitlesWidget::NativeOnInitialized()
 {
@@ -47,7 +36,7 @@ void UStoryFlowSubtitlesWidget::ShowState(const FStoryFlowDialogueState& State, 
 {
 	if (LineText)
 	{
-		const FString Subtitle = CollapseWhiteSpace(StoryFlowSubtitlesWidgetPrivate::SubtitleOf(State));
+		const FString Subtitle = CollapseWhiteSpace(SubtitleOf(State));
 		LineText->SetText(FText::FromString(Subtitle));
 		// An empty line shows no text, so the Line shrinks to its padding
 		LineText->SetVisibility(Subtitle.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
@@ -59,16 +48,9 @@ void UStoryFlowSubtitlesWidget::ShowState(const FStoryFlowDialogueState& State, 
 		Option.Text = CollapseWhiteSpace(Option.Text);
 	}
 	ShowRows(Shown);
+	SpaceRows(RowGap);
 	if (Options)
 	{
-		// Rows are added in option order, so a row's place in Options is its index
-		for (int32 Index = 0; Index < Options->GetChildrenCount(); ++Index)
-		{
-			if (UVerticalBoxSlot* RowSlot = Cast<UVerticalBoxSlot>(Options->GetChildAt(Index)->Slot))
-			{
-				RowSlot->SetPadding(FMargin(0.f, Index > 0 ? RowGap : 0.f, 0.f, 0.f));
-			}
-		}
 		// With no rows Options takes no space, and Replies keeps the space under it, so the Line never moves
 		Options->SetVisibility(Shown.Num() > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}

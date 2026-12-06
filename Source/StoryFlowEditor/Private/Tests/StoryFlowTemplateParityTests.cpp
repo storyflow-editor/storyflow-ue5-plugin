@@ -42,6 +42,14 @@ namespace StoryFlowTemplateParityProbe
 	 */
 	const TCHAR* const TextParts[] = { TEXT("Line"), TEXT("Speaker"), TEXT("Log"), TEXT("Option1"), TEXT("Option2"), TEXT("Option3"),
 		TEXT("Option4"), TEXT("Option5"), TEXT("Option6"), TEXT("ShowReplies"), TEXT("Leave") };
+	/**
+	 * The Dialogue Wheel's parts that hold text in place of its Option1 to Option6, which are segments: its labels and
+	 * the rows of its list past six options
+	 */
+	const TCHAR* const WheelTextParts[] = { TEXT("Line"), TEXT("Leave"), TEXT("OptionLabel1"), TEXT("OptionLabel2"), TEXT("OptionLabel3"),
+		TEXT("OptionLabel4"), TEXT("OptionLabel5"), TEXT("OptionLabel6"), TEXT("ListOption1"), TEXT("ListOption2"), TEXT("ListOption3"),
+		TEXT("ListOption4"), TEXT("ListOption5"), TEXT("ListOption6"), TEXT("ListOption7"), TEXT("ListOption8"), TEXT("ListOption9"),
+		TEXT("ListOption10") };
 	/** The luma a text part's brightest pixel must pass: drawn text reads 224 to 254 even mid-fade, blank text 0. */
 	constexpr int32 TextLumaFloor = 128;
 
@@ -115,6 +123,18 @@ namespace StoryFlowTemplateParityProbe
 			for (const TSharedPtr<FJsonValue>& Part : *Parts) Template.Parts.Add(Part->AsString());
 		}
 		return true;
+	}
+
+	/** The parts of Template that hold text: the wheel's own list, or the contract's text parts it has */
+	TArray<const TCHAR*> TextPartsOf(const FTemplate& Template)
+	{
+		if (Template.Id == TEXT("dialogue-wheel")) return TArray<const TCHAR*>(WheelTextParts, UE_ARRAY_COUNT(WheelTextParts));
+		TArray<const TCHAR*> Parts;
+		for (const TCHAR* Part : TextParts)
+		{
+			if (Template.Parts.Contains(Part)) Parts.Add(Part);
+		}
+		return Parts;
 	}
 
 	using FJsonOut = TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>;
@@ -331,9 +351,9 @@ namespace StoryFlowTemplateParityProbe
 				Error = FString::Printf(TEXT("%s shows nothing (%d colours)"), *Name, Colors.Num());
 				return false;
 			}
-			for (const TCHAR* Part : TextParts)
+			for (const TCHAR* Part : TextPartsOf(Template))
 			{
-				const TOptional<FStoryFlowWheelRect> Rect = Template.Parts.Contains(Part) ? Rig.RectOf(Part) : TOptional<FStoryFlowWheelRect>();
+				const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
 				if (!Rect.IsSet() || Rect->W <= 0.0 || Rect->H <= 0.0) continue;
 				const int32 Brightest = BrightestLuma(Pixels, *Rect);
 				if (Brightest <= TextLumaFloor)

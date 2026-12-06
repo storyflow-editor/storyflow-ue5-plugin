@@ -11,6 +11,7 @@
 #include "Engine/Texture2D.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "UI/Templates/StoryFlowDialogueWheelWidget.h"
 #include "UI/Templates/StoryFlowSubtitlesWidget.h"
 #include "UI/Templates/StoryFlowTemplateOptionRow.h"
 
@@ -227,6 +228,18 @@ bool FStoryFlowTemplateAssetsSubtitlesTest::RunTest(const FString& Parameters)
 		UStoryFlowSubtitlesWidget::StaticClass(),
 		TEXT("/StoryFlowPlugin/Templates/Rows/WBP_DialogueOptionRow_Subtitles"),
 		{ TEXT("Line"), TEXT("Options"), TEXT("Back"), TEXT("ShowReplies"), TEXT("Leave") }});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowTemplateAssetsDialogueWheelTest, "StoryFlow.Templates.DialogueWheel.Assets", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowTemplateAssetsDialogueWheelTest::RunTest(const FString& Parameters)
+{
+	ExpectTemplateBlueprint(*this, FTemplateBlueprint{
+		TEXT("/StoryFlowPlugin/Templates/WBP_Dialogue_Wheel"),
+		UStoryFlowDialogueWheelWidget::StaticClass(),
+		TEXT("/StoryFlowPlugin/Templates/Rows/WBP_DialogueOptionRow_WheelList"),
+		{ TEXT("Line"), TEXT("Wheel"), TEXT("Option1"), TEXT("Option2"), TEXT("Option3"), TEXT("Option4"), TEXT("Option5"), TEXT("Option6"),
+			TEXT("Back"), TEXT("Leave") }});
 	return true;
 }
 

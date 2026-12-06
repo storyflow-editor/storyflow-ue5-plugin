@@ -174,6 +174,9 @@ protected:
 	/** Shows a row per option in GetOptionsPanel, making the rows it lacks, and hides the rest */
 	void ShowRows(const TArray<FStoryFlowDialogueOption>& Options);
 
+	/** Puts Gap du between each row in a vertical GetOptionsPanel and the one above it */
+	void SpaceRows(float Gap);
+
 	/** The row showing the option at Index, null when none shows it */
 	UStoryFlowTemplateOptionRow* GetRow(int32 Index) const;
 
@@ -195,11 +198,20 @@ protected:
 	/** Highlights the shown option at Index, none for any other index */
 	void Highlight(int32 Index, EStoryFlowHighlightSource Source);
 
+	/** The pointer came onto the shown option at Index: it takes the highlight, as a row the pointer moves onto does */
+	void HoverOption(int32 Index);
+
+	/** The pointer left the option at Index: a highlight the pointer gave it goes, one the keys gave stays */
+	void UnhoverOption(int32 Index);
+
 	/** Fades Widget's render opacity from From to To over Duration seconds, after Delay, replacing a fade it runs */
 	void Fade(UWidget* Widget, float From, float To, float Duration, EStoryFlowTemplateEase Ease, float Delay = 0.f);
 
 	/** Text with each run of white space made one space and none at either end, as CSS shows it */
 	static FString CollapseWhiteSpace(const FString& Text);
+
+	/** The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration, nothing without text */
+	static FString SubtitleOf(const FStoryFlowDialogueState& State);
 
 private:
 	UPROPERTY(Transient)

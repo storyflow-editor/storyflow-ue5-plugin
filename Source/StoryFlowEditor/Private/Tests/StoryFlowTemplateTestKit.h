@@ -200,6 +200,9 @@ namespace StoryFlowTemplateTests
 	/** The node of the line the rig's component shows. */
 	FString NodeOn(const FTemplateRig& Rig);
 
+	/** The text of the newest reply in the rig's dialogue log: the option chosen last, empty before any. */
+	FString LastReply(const FTemplateRig& Rig);
+
 	bool IsVisibility(const UWidget* Widget, ESlateVisibility Visibility);
 
 	/** Shows the line on screen again as one that advances when its audio ends, which the player may not skip. */

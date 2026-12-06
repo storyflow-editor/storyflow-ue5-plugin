@@ -404,6 +404,16 @@ namespace StoryFlowTemplateTests
 		return Rig.W.Component->GetCurrentDialogue().NodeId;
 	}
 
+	FString LastReply(const FTemplateRig& Rig)
+	{
+		const TArray<FStoryFlowDialogueLogEntry> Log = Rig.W.Component->GetDialogueLog();
+		for (int32 Index = Log.Num() - 1; Index >= 0; --Index)
+		{
+			if (Log[Index].Kind == EStoryFlowDialogueLogEntryKind::Reply) return Log[Index].Text;
+		}
+		return FString();
+	}
+
 	bool IsVisibility(const UWidget* Widget, const ESlateVisibility Visibility)
 	{
 		return Widget && Widget->GetVisibility() == Visibility;

@@ -79,6 +79,25 @@ struct FStoryFlowWheelShade
 	FStoryFlowWheelGradient Light;
 };
 
+/** A rim's line: the ring about Centre between the ellipse of radii Outer and the one of radii Inner inside it */
+struct FStoryFlowWheelRimLine
+{
+	FVector2D Centre = FVector2D::ZeroVector;
+	FVector2D Outer = FVector2D::ZeroVector;
+	FVector2D Inner = FVector2D::ZeroVector;
+};
+
+/**
+ * Where a part of the pointer is at one end of its motion: slid Out du along its angle (the arrow only), drawn at Scale
+ * about its centre and at Opacity
+ */
+struct FStoryFlowWheelPose
+{
+	double Out = 0;
+	double Scale = 1;
+	double Opacity = 1;
+};
+
 /**
  * The Dialogue Wheel's geometry: a port of the wheel helpers of StoryFlow Editor's runtime-layout.js, the one home of
  * the wheel's proportions, so the templates draw the ring the editor draws. StoryFlow.Templates.WheelLayout holds it to
@@ -254,4 +273,40 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 	 * state. Each layer's At is its centre from the box's corner, so every section shades as one ring.
 	 */
 	static FStoryFlowWheelShade Shade(const FStoryFlowWheelGeometry& G, const FStoryFlowWheelRect& ShapeBox);
+
+	/**
+	 * Shape's outline on the widget, a slot's segment, a stretch or a leader line: its points moved to its box's place,
+	 * as wheelSegmentCss places the shape at its box and clips it to its outline
+	 */
+	static TArray<FVector2D> Placed(const FStoryFlowWheelShape& Shape);
+
+	/**
+	 * A slot's Label's box for a text Height tall: from its X across its Width, centred on its Y, as wheelLabelCss's
+	 * translateY(-50%) centres it
+	 */
+	static FStoryFlowWheelRect LabelRect(const FStoryFlowWheelLabel& Label, double Height);
+
+	/**
+	 * One of the ring's two rims' line on G, the outer one when bOuter: the ring between the ellipse of RimRect and the
+	 * one FWheel::Rim inside it, as the runtime's border drawn inward in its box lies
+	 */
+	static FStoryFlowWheelRimLine RimLine(const FStoryFlowWheelGeometry& G, bool bOuter);
+
+	/**
+	 * The arrow out (bActive) or at rest on G, as wheelPointerTurnCss gives it: slid PointerOut along its angle at full
+	 * size and strength, or in the hub at FWheelPointer::InScale and gone
+	 */
+	static FStoryFlowWheelPose PointerArrow(const FStoryFlowWheelGeometry& G, bool bActive);
+
+	/**
+	 * The rest circle while the arrow is out (bActive) or at rest, as wheelPointerCircleTurnCss gives it: shrunk to
+	 * FWheelPointer::InScale about the hub's centre and gone, or whole at FWheelPointer::RestOpacity
+	 */
+	static FStoryFlowWheelPose PointerCircle(bool bActive);
+
+	/**
+	 * Point, a point in PointerBox such as one of PointerPoints, on the widget once the runtime's chain turns the box
+	 * about its centre: scaleY(Tilt) rotate(Angle) translateX(Distance) scale(Scale), the last applied first
+	 */
+	static FVector2D PointerChain(const FStoryFlowWheelGeometry& G, const FVector2D& Point, double Angle, double Distance, double Scale);
 };

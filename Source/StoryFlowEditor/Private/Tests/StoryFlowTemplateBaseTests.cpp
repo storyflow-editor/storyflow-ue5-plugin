@@ -40,17 +40,6 @@ namespace StoryFlowTemplateBaseTests
 		return Cast<UStoryFlowTestTemplate>(Rig.Template);
 	}
 
-	/** The newest reply's text in the component's log, empty when it has none. */
-	FString LastReply(const FTemplateRig& Rig)
-	{
-		const TArray<FStoryFlowDialogueLogEntry> Log = Rig.W.Component->GetDialogueLog();
-		for (int32 Index = Log.Num() - 1; Index >= 0; --Index)
-		{
-			if (Log[Index].Kind == EStoryFlowDialogueLogEntryKind::Reply) return Log[Index].Text;
-		}
-		return FString();
-	}
-
 	/** A rig on Case with the test template, started and painted at 1920 du. */
 	bool Ready(FAutomationTestBase& Test, FTemplateRig& Rig, const TCHAR* Case = TEXT("parity"), const bool bRollback = true)
 	{
