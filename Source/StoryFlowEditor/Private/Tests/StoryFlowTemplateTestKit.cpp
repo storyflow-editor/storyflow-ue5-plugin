@@ -390,6 +390,13 @@ namespace StoryFlowTemplateTests
 		return Slate->OnPreviewKeyDown(Template->GetCachedGeometry(), Event);
 	}
 
+	FReply FTemplateRig::StickTo(const FKey& Axis, const float Value)
+	{
+		if (!Template || !Slate.IsValid()) return FReply::Unhandled();
+		const FAnalogInputEvent Event(Axis, FModifierKeysState(), FSlateApplicationBase::CursorUserIndex, false, 0, 0, Value);
+		return Slate->OnAnalogValueChanged(Template->GetCachedGeometry(), Event);
+	}
+
 	FTemplateRig::~FTemplateRig()
 	{
 		if (IsValid(W.Component)) W.Component->StopDialogue();

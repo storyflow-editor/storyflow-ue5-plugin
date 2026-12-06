@@ -353,7 +353,20 @@ bool FStoryFlowDialogueWheelKeysTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("4 on three options chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
 	Template->PressKey(EKeys::Two);
 	TestEqual(TEXT("2 chooses option 2"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
-	TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions));
+	if (!TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions))) return false;
+
+	// A gamepad reaches the wheel's options through the same highlight: the D-pad or the left stick moves it, the south
+	// button chooses
+	Template->FinishReveal();
+	TestTrue(TEXT("the D-pad's Down is the template's"), Rig.KeyDown(EKeys::Gamepad_DPad_Down).IsEventHandled());
+	Rig.KeyDown(EKeys::Gamepad_LeftStick_Down);
+	TestEqual(TEXT("the D-pad and the stick move the highlight to option 2"), Template->GetHighlight(), 1);
+	TestEqual(TEXT("which the wheel lights"), ArtOf(Rig)->GetHighlight(), 1);
+	TestTrue(TEXT("the D-pad's Left is the template's, so Slate's navigation keeps away"), Rig.KeyDown(EKeys::Gamepad_DPad_Left).IsEventHandled());
+	TestEqual(TEXT("and leaves the highlight"), Template->GetHighlight(), 1);
+	TestTrue(TEXT("the south button is the template's"), Rig.KeyDown(EKeys::Virtual_Accept).IsEventHandled());
+	TestEqual(TEXT("and chooses option 2"), LastReply(Rig), FString(TEXT("Head for the river.")));
+	TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine));
 	return true;
 }
 

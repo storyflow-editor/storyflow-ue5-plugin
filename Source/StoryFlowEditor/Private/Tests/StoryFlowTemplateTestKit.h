@@ -60,6 +60,8 @@ public:
 	// The base's helpers, for the tests
 	UStoryFlowTemplateOptionRow* RowAt(const int32 Index) const { return GetRow(Index); }
 	bool CanAdvance() const { return CanAdvanceNow(); }
+	/** Highlights the shown option at Index as the keys do, whatever the fades, as a pointer resting on a row can. */
+	void HighlightForTest(const int32 Index) { Highlight(Index, EStoryFlowHighlightSource::Keys); }
 	static FString Collapse(const FString& Text) { return CollapseWhiteSpace(Text); }
 
 protected:
@@ -182,6 +184,10 @@ namespace StoryFlowTemplateTests
 		FReply WheelOver(FName Part, float Delta, const FModifierKeysState& Modifiers = FModifierKeysState());
 		/** Sends the template a key press as Slate's preview of it, with Modifiers held and the platform's KeyCode. */
 		FReply KeyDown(const FKey& Key, const FModifierKeysState& Modifiers = FModifierKeysState(), bool bRepeat = false, uint32 KeyCode = 0);
+		/** Sends the template a gamepad axis's new Value as Slate does, along the focus path to the template. */
+		FReply StickTo(const FKey& Axis, float Value);
+		/** Whether a press took the mouse and no release let it go yet: Slate then sends every pointer event to the captor. */
+		bool HasCaptor() const { return Captor.IsValid(); }
 
 		~FTemplateRig();
 

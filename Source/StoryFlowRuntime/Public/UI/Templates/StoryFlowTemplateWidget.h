@@ -47,8 +47,8 @@ struct FStoryFlowTemplateFade
  * The base of StoryFlow Editor's dialogue UI templates. It does what every template shares, so a template's own class
  * lays out its parts and shows a line in them through ShowState:
  * - Back shows only while the base enables it, and Leave ends the dialogue;
- * - from its construction until the dialogue ends it holds the player's input, reading the keys, the mouse wheel and the
- *   clicks no button takes;
+ * - from its construction until the dialogue ends it holds the player's input, reading the keys, a gamepad's D-pad, left
+ *   stick and south button, the mouse wheel and the clicks no button takes;
  * - it keeps a highlight over the shown options, which the keys, the wheel and the pointer move;
  * - it makes a row per shown option from OptionRowClass in GetOptionsPanel and keeps the rows for later lines;
  * - it fades the frame in as a dialogue starts, and the Line and its options in on each new line.
@@ -132,6 +132,7 @@ protected:
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	virtual FReply NativeOnAnalogValueChanged(const FGeometry& InGeometry, const FAnalogInputEvent& InAnalogEvent) override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;

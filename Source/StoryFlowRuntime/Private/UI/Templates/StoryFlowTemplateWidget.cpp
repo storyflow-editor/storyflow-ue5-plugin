@@ -37,10 +37,32 @@ namespace StoryFlowTemplateWidgetPrivate
 		return 0;
 	}
 
+	/** Up, and the gamepad's D-pad and left stick pushed up */
+	bool IsUpKey(const FKey& Key)
+	{
+		return Key == EKeys::Up || Key == EKeys::Gamepad_DPad_Up || Key == EKeys::Gamepad_LeftStick_Up;
+	}
+
+	bool IsDownKey(const FKey& Key)
+	{
+		return Key == EKeys::Down || Key == EKeys::Gamepad_DPad_Down || Key == EKeys::Gamepad_LeftStick_Down;
+	}
+
+	/** The gamepad's sideways directions, which Slate would turn into navigation away from the template */
+	bool IsSidewaysKey(const FKey& Key)
+	{
+		return Key == EKeys::Gamepad_DPad_Left || Key == EKeys::Gamepad_DPad_Right || Key == EKeys::Gamepad_LeftStick_Left
+			|| Key == EKeys::Gamepad_LeftStick_Right;
+	}
+
+	/**
+	 * The keys the dialogue uses. A gamepad's accept is its south face button on every platform the plugin ships for
+	 * (FGenericPlatformInput::GetGamepadAcceptKey); its back button is left to the game.
+	 */
 	bool IsDialogueKey(const FKey& Key)
 	{
-		return Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Enter || Key == EKeys::F || Key == EKeys::SpaceBar
-			|| Key == EKeys::Escape;
+		return IsUpKey(Key) || IsDownKey(Key) || IsSidewaysKey(Key) || Key == EKeys::Enter || Key == EKeys::F || Key == EKeys::SpaceBar
+			|| Key == EKeys::Escape || Key == EKeys::Virtual_Accept;
 	}
 }
 
@@ -225,6 +247,16 @@ FReply UStoryFlowTemplateWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 }
 
+FReply UStoryFlowTemplateWidget::NativeOnAnalogValueChanged(const FGeometry& InGeometry, const FAnalogInputEvent& InAnalogEvent)
+{
+	// The left stick moves the highlight through its Up and Down keys. Its axes are taken too, else Slate turns them into
+	// navigation that can move the focus away from the template
+	const FKey Axis = InAnalogEvent.GetKey();
+	const bool bModified = InAnalogEvent.IsControlDown() || InAnalogEvent.IsAltDown() || InAnalogEvent.IsCommandDown();
+	if (!bModified && IsFollowing() && (Axis == EKeys::Gamepad_LeftX || Axis == EKeys::Gamepad_LeftY)) return FReply::Handled();
+	return Super::NativeOnAnalogValueChanged(InGeometry, InAnalogEvent);
+}
+
 FReply UStoryFlowTemplateWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	// Only a press no button took reaches the template
@@ -258,15 +290,20 @@ bool UStoryFlowTemplateWidget::HandleKey(const FKey& Key, const uint32 KeyCode, 
 	if (!IsFollowing()) return false;
 	const int32 Digit = DigitOf(Key, KeyCode);
 	if (Digit == 0 && !IsDialogueKey(Key)) return false;
-	const bool bMove = Key == EKeys::Up || Key == EKeys::Down;
+	const bool bDown = IsDownKey(Key);
+	const bool bMove = bDown || IsUpKey(Key);
 	// A held key repeats only Up and Down
 	if (bRepeat && !bMove) return true;
 	if (Key == EKeys::Escape) LeaveDialogue();
 	else if (Key == EKeys::SpaceBar) Advance();
+	// A gamepad's accept advances as Space does, and otherwise chooses as Enter does
+	else if (Key == EKeys::Virtual_Accept && CanAdvanceNow()) Advance();
+	// Taken and left alone, so the focus stays with the template
+	else if (IsSidewaysKey(Key)) return true;
 	// The options take no input while they fade in, nor while the frame does as the dialogue starts
 	else if (!OptionsAcceptInput()) return true;
 	else if (Digit > 0) Choose(Digit - 1);
-	else if (bMove) MoveHighlight(Key == EKeys::Down ? 1 : -1);
+	else if (bMove) MoveHighlight(bDown ? 1 : -1);
 	else if (HighlightIndex != INDEX_NONE) Choose(HighlightIndex);
 	return true;
 }

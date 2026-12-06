@@ -129,6 +129,23 @@ bool FStoryFlowTemplateBaseKeysTest::RunTest(const FString& Parameters)
 {
 	using namespace StoryFlowTemplateBaseTests;
 
+	{
+		// While the frame fades in at the start, the gamepad's south button chooses nothing, as Enter does
+		FTemplateRig Revisit;
+		if (!CanPaint(*this) || !Revisit.Init(*this, TEXT("revisit"), UStoryFlowTestTemplate::StaticClass())) return false;
+		Revisit.Start();
+		UStoryFlowTestTemplate* AtStart = TestTemplateOf(Revisit);
+		if (!TestNotNull(TEXT("starting a dialogue with options makes the test template"), AtStart)) return false;
+		AtStart->HighlightForTest(0);
+		AtStart->StepFades(0.2f);
+		TestTrue(TEXT("the south button is the template's while the frame fades in"), AtStart->PressKey(EKeys::Virtual_Accept));
+		TestEqual(TEXT("but chooses nothing yet"), AtStart->Shows.Num(), 1);
+		AtStart->StepFades(0.3f);
+		TestTrue(TEXT("the frame is in"), AtStart->IsSettled());
+		AtStart->PressKey(EKeys::Virtual_Accept);
+		TestEqual(TEXT("then the south button chooses the highlighted option"), AtStart->Shows.Num(), 2);
+	}
+
 	FTemplateRig Rig;
 	if (!Ready(*this, Rig)) return false;
 	UStoryFlowTemplateWidget* Template = Rig.Template;
@@ -235,6 +252,68 @@ bool FStoryFlowTemplateBaseKeysTest::RunTest(const FString& Parameters)
 		Rig.KeyDown(EKeys::Ampersand, FModifierKeysState(), false, '1').IsEventHandled());
 	TestEqual(TEXT("and chooses the first option"), LastReply(Rig), FString(TEXT("Tell me what happened.")));
 #endif
+
+	// A gamepad: the D-pad and the left stick move the highlight as Up and Down do, the south button advances as Space
+	// does or chooses as Enter does, and the other directions are the template's, so Slate's navigation can't move the
+	// focus away from it. The east button is left to the game.
+	Rig.Start();
+	UStoryFlowTestTemplate* Pad = TestTemplateOf(Rig);
+	if (!TestNotNull(TEXT("a start for the gamepad makes a template"), Pad)) return false;
+	TestTrue(TEXT("the south button is the template's"), Rig.KeyDown(EKeys::Virtual_Accept).IsEventHandled());
+	TestEqual(TEXT("it advances a line that can advance, while the frame fades in too"), NodeOn(Rig), FString(Speaker));
+	Pad->FinishReveal();
+	Pad->PressKey(EKeys::Virtual_Accept);
+	if (!TestEqual(TEXT("and again to the line with three options"), NodeOn(Rig), FString(ThreeOptions))) return false;
+	TestFalse(TEXT("its options are fading in"), Pad->IsSettled());
+	Pad->HighlightForTest(1);
+	TestTrue(TEXT("the south button is the template's while the options fade in"), Pad->PressKey(EKeys::Virtual_Accept));
+	TestEqual(TEXT("but chooses nothing then, though an option is highlighted"), NodeOn(Rig), FString(ThreeOptions));
+	Pad->FinishReveal();
+
+	TestTrue(TEXT("the D-pad's Down is the template's"), Rig.KeyDown(EKeys::Gamepad_DPad_Down).IsEventHandled());
+	TestEqual(TEXT("and moves the highlight down"), Pad->GetHighlight(), 2);
+	TestTrue(TEXT("a held D-pad Up's repeat is the template's"), Rig.KeyDown(EKeys::Gamepad_DPad_Up, FModifierKeysState(), true).IsEventHandled());
+	TestEqual(TEXT("and moves the highlight up"), Pad->GetHighlight(), 1);
+	TestTrue(TEXT("the left stick's Up is the template's"), Rig.KeyDown(EKeys::Gamepad_LeftStick_Up).IsEventHandled());
+	TestEqual(TEXT("and moves the highlight up"), Pad->GetHighlight(), 0);
+	TestTrue(TEXT("a held left stick Down's repeat is the template's"),
+		Rig.KeyDown(EKeys::Gamepad_LeftStick_Down, FModifierKeysState(), true).IsEventHandled());
+	TestEqual(TEXT("and moves the highlight down"), Pad->GetHighlight(), 1);
+	for (const FKey& Key : { EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right, EKeys::Gamepad_LeftStick_Left, EKeys::Gamepad_LeftStick_Right })
+	{
+		const FReply Reply = Rig.KeyDown(Key);
+		TestTrue(FString::Printf(TEXT("%s is the template's"), *Key.ToString()), Reply.IsEventHandled());
+		TestTrue(FString::Printf(TEXT("and %s asks Slate for no navigation"), *Key.ToString()), Reply.GetNavigationType() == EUINavigation::Invalid);
+	}
+	for (const FKey& Axis : { EKeys::Gamepad_LeftX, EKeys::Gamepad_LeftY })
+	{
+		for (const float Value : { 1.f, -1.f })
+		{
+			const FReply Reply = Rig.StickTo(Axis, Value);
+			const FString Turn = FString::Printf(TEXT("%s at %.0f"), *Axis.ToString(), Value);
+			TestTrue(Turn + TEXT(" is the template's"), Reply.IsEventHandled());
+			TestTrue(Turn + TEXT(" asks Slate for no navigation"), Reply.GetNavigationType() == EUINavigation::Invalid);
+		}
+	}
+	TestEqual(TEXT("and none of the other directions moves the highlight"), Pad->GetHighlight(), 1);
+	TestFalse(TEXT("the east button is the game's"), Rig.KeyDown(EKeys::Virtual_Back).IsEventHandled());
+	TestTrue(TEXT("a held south button's repeat is the template's"), Rig.KeyDown(EKeys::Virtual_Accept, FModifierKeysState(), true).IsEventHandled());
+	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+	TestFalse(TEXT("the south button with Ctrl held is the game's"), Rig.KeyDown(EKeys::Virtual_Accept, Held(true, false, false)).IsEventHandled());
+	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+	TestTrue(TEXT("the south button through Slate is the template's"), Rig.KeyDown(EKeys::Virtual_Accept).IsEventHandled());
+	TestEqual(TEXT("and chooses the highlighted option"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
+	if (!TestEqual(TEXT("which leads to the line with six options"), NodeOn(Rig), FString(SixOptions))) return false;
+	Pad->FinishReveal();
+	Pad->PressKey(EKeys::Virtual_Accept);
+	TestEqual(TEXT("the south button chooses nothing without a highlight"), NodeOn(Rig), FString(SixOptions));
+	Pad->PressKey(EKeys::Gamepad_DPad_Down);
+	TestEqual(TEXT("the D-pad's Down from none highlights the first option"), Pad->GetHighlight(), 0);
+	Pad->PressKey(EKeys::Virtual_Accept);
+	TestEqual(TEXT("the south button chooses it"), LastReply(Rig), FString(TEXT("Stay here.")));
+	if (!TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine))) return false;
+	Pad->PressKey(EKeys::Virtual_Accept);
+	TestFalse(TEXT("the south button advances a line that can advance, here to the end"), Rig.W.Component->IsDialogueActive());
 	return true;
 }
 
