@@ -195,8 +195,8 @@ namespace StoryFlowWheelPrivate
 		const FColor Top = Ink(Far), Bottom = Ink(Near);
 		const FVector2D Centre(Box.X + Box.W / 2, Box.Y + Box.H / 2);
 		const FVector2D Radii(Box.W / 2, Box.H / 2);
-		FVector2D Left, Right;
-		FColor Previous;
+		FVector2D Left = FVector2D::ZeroVector, Right = FVector2D::ZeroVector;
+		FColor Previous = FColor::Transparent;
 		for (int32 Step = 0; Step <= HubSteps; ++Step)
 		{
 			const double Turn = PI * Step / HubSteps;

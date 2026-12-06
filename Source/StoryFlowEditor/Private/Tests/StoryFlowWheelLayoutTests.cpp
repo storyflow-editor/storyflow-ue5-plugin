@@ -66,7 +66,11 @@ namespace StoryFlowWheelLayoutTests
 		TArray<FString> Keys;
 		if (IsType(Value, EJson::Object))
 		{
-			Value->AsObject()->Values.GetKeys(Keys);
+			// Through the pairs, as the importer reads them, so the key type of any engine version converts
+			for (const auto& Pair : Value->AsObject()->Values)
+			{
+				Keys.Add(FString(*Pair.Key));
+			}
 		}
 		Keys.Sort([](const FString& A, const FString& B) { return A.Compare(B, ESearchCase::CaseSensitive) < 0; });
 		return Keys;
@@ -117,7 +121,7 @@ namespace StoryFlowWheelLayoutTests
 			TArray<FString> Fields;
 			for (const FString& Key : SortedKeys(Value))
 			{
-				Fields.Add(Key + TEXT(": ") + Show(Value->AsObject()->Values.FindChecked(Key)));
+				Fields.Add(Key + TEXT(": ") + Show(Value->AsObject()->TryGetField(Key)));
 			}
 			return TEXT("{") + FString::Join(Fields, TEXT(", ")) + TEXT("}");
 		}
@@ -202,7 +206,7 @@ namespace StoryFlowWheelLayoutTests
 				}
 				for (const FString& Key : GoldenKeys)
 				{
-					Compare(Label + TEXT(".") + Key, Actual->AsObject()->Values.FindChecked(Key), Expected->AsObject()->Values.FindChecked(Key));
+					Compare(Label + TEXT(".") + Key, Actual->AsObject()->TryGetField(Key), Expected->AsObject()->TryGetField(Key));
 				}
 				return;
 			}
