@@ -152,6 +152,21 @@ namespace StoryFlowVisualNovelTemplateTests
 		return Brightest;
 	}
 
+	/** The darkest luma of the frame's pixels in [X0, X1) x [Y0, Y1) of a Width-pixel-wide frame */
+	int32 DarkestLuma(const TArray<FColor>& Pixels, const int32 Width, const int32 X0, const int32 Y0, const int32 X1, const int32 Y1)
+	{
+		int32 Darkest = 255;
+		for (int32 Y = Y0; Y < Y1; ++Y)
+		{
+			for (int32 X = X0; X < X1; ++X)
+			{
+				const FColor& Pixel = Pixels[Y * Width + X];
+				Darkest = FMath::Min(Darkest, (299 * Pixel.R + 587 * Pixel.G + 114 * Pixel.B) / 1000);
+			}
+		}
+		return Darkest;
+	}
+
 	FString LineTextOf(const FTemplateRig& Rig)
 	{
 		const UTextBlock* Line = Cast<UTextBlock>(Rig.Template->FindPart(TEXT("Line")));
@@ -547,6 +562,16 @@ bool FStoryFlowVisualNovelFillTest::RunTest(const FString& Parameters)
 	ExpectPixel(*this, Pixels, 1920, 1000, 300, FColor(0, 0, 0), TEXT("the stage above the options"));
 	// The plate is opaque #e2b04a
 	ExpectPixel(*this, Pixels, 1920, 52, 762, FColor(226, 176, 74), TEXT("the name plate's corner"));
+	// and the name draws on it in #14171c: the plate reads luma 181, the name's glyphs near 22. The probe's brightest-pixel
+	// check passes on the gold alone, so this is what proves the name reaches the frame
+	const TOptional<FStoryFlowWheelRect> Name = Rig.RectOf(TEXT("SpeakerName"));
+	if (TestTrue(TEXT("the speaker's name shows"), Name.IsSet() && Name->W > 0.0 && Name->H > 0.0))
+	{
+		const int32 NameLuma = DarkestLuma(Pixels, 1920, FMath::FloorToInt32(Name->X), FMath::FloorToInt32(Name->Y),
+			FMath::CeilToInt32(Name->X + Name->W), FMath::CeilToInt32(Name->Y + Name->H));
+		AddInfo(FString::Printf(TEXT("the name's darkest pixel reads luma %d"), NameLuma));
+		TestTrue(FString::Printf(TEXT("the name draws dark on the plate (darkest luma %d, under 60)"), NameLuma), NameLuma < 60);
+	}
 
 	// The highlighted row wears the hover fill #8291a2a6: (85, 94, 105)
 	Rig.Template->PressKey(EKeys::Down);
