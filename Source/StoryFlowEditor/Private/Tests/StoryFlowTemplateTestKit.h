@@ -177,6 +177,35 @@ namespace StoryFlowTemplateTests
 			const FModifierKeysState& Modifiers = FModifierKeysState());
 		FReply Route(UWidget* From, TFunctionRef<FReply(SWidget&, const FGeometry&)> Send) const;
 	};
+
+	// The parity story's lines (the fixture's parity case): narration, a speaker, three options, six options, then one
+	// more line before the end
+	inline const TCHAR* const Narration = TEXT("b9568c11723c4fe883682894e51e5c40");
+	inline const TCHAR* const Speaker = TEXT("0dc413f68bdc4bc29f42dbce73719fdd");
+	inline const TCHAR* const ThreeOptions = TEXT("3b13255852244761b557e85c684c5198");
+	inline const TCHAR* const SixOptions = TEXT("82444aa3015e4e529f6e88441314c307");
+	inline const TCHAR* const LastLine = TEXT("a39ca5eb08c94383b689b035e2a3eb7e");
+
+	/** The node of the line the rig's component shows. */
+	FString NodeOn(const FTemplateRig& Rig);
+
+	bool IsVisibility(const UWidget* Widget, ESlateVisibility Visibility);
+
+	/** Shows the line on screen again as one that advances when its audio ends, which the player may not skip. */
+	void ShowWaitingForAudio(FTemplateRig& Rig);
+
+	/** The line on screen with Count options of its own, "Option 1" and so on, as a state Rig.Show takes. */
+	FStoryFlowDialogueState WithOptions(const FTemplateRig& Rig, int32 Count);
+
+	/**
+	 * Expects Part to show at Expected, each value within Tolerance du, and to lie inside the WidthDu x 1080 frame, as
+	 * the last paint placed it.
+	 */
+	void ExpectRect(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, double WidthDu, const FStoryFlowWheelRect& Expected,
+		double Tolerance = 0.01);
+
+	/** Expects Part not to show: hidden, collapsed, transparent or of no size, as the parity captures leave it out. */
+	void ExpectAbsent(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const FString& When);
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

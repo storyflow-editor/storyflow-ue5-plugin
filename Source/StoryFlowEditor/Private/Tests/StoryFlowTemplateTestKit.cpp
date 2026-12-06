@@ -374,6 +374,57 @@ namespace StoryFlowTemplateTests
 		}
 		return FReply::Unhandled();
 	}
+
+	FString NodeOn(const FTemplateRig& Rig)
+	{
+		return Rig.W.Component->GetCurrentDialogue().NodeId;
+	}
+
+	bool IsVisibility(const UWidget* Widget, const ESlateVisibility Visibility)
+	{
+		return Widget && Widget->GetVisibility() == Visibility;
+	}
+
+	void ShowWaitingForAudio(FTemplateRig& Rig)
+	{
+		FStoryFlowDialogueState State = Rig.W.Component->GetCurrentDialogue();
+		State.bAudioAdvanceOnEnd = true;
+		State.bAudioAllowSkip = false;
+		Rig.Show(State);
+	}
+
+	FStoryFlowDialogueState WithOptions(const FTemplateRig& Rig, const int32 Count)
+	{
+		FStoryFlowDialogueState State = Rig.W.Component->GetCurrentDialogue();
+		State.Options.Reset();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			FStoryFlowDialogueOption& Option = State.Options.AddDefaulted_GetRef();
+			Option.Id = FString::Printf(TEXT("test-option-%d"), Index + 1);
+			Option.Text = FString::Printf(TEXT("Option %d"), Index + 1);
+		}
+		return State;
+	}
+
+	void ExpectRect(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const double WidthDu, const FStoryFlowWheelRect& Expected,
+		const double Tolerance)
+	{
+		const FString At = FString::Printf(TEXT("%s at %.0f du"), Part, WidthDu);
+		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
+		if (!Test.TestTrue(At + TEXT(" shows"), Rect.IsSet())) return;
+		const FStoryFlowWheelRect& Got = Rect.GetValue();
+		Test.TestEqual(At + TEXT(": x"), Got.X, Expected.X, Tolerance);
+		Test.TestEqual(At + TEXT(": y"), Got.Y, Expected.Y, Tolerance);
+		Test.TestEqual(At + TEXT(": width"), Got.W, Expected.W, Tolerance);
+		Test.TestEqual(At + TEXT(": height"), Got.H, Expected.H, Tolerance);
+		Test.TestTrue(At + TEXT(" lies inside the frame"), Got.X >= 0.0 && Got.Y >= 0.0 && Got.X + Got.W <= WidthDu && Got.Y + Got.H <= 1080.0);
+	}
+
+	void ExpectAbsent(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const FString& When)
+	{
+		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
+		Test.TestTrue(FString::Printf(TEXT("%s does not show %s"), Part, *When), !Rect.IsSet() || Rect->W <= 0.0 || Rect->H <= 0.0);
+	}
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

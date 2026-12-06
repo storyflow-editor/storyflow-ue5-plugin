@@ -1,17 +1,24 @@
 // Copyright 2026 StoryFlow. All Rights Reserved.
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Button.h"
+#include "Components/Image.h"
+#include "Components/TextBlock.h"
 #include "Engine/Font.h"
 #include "Engine/FontFace.h"
 #include "Engine/Texture2D.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "UI/Templates/StoryFlowSubtitlesWidget.h"
+#include "UI/Templates/StoryFlowTemplateOptionRow.h"
 
 /**
  * The shared assets of the dialogue templates, as the template generator of StoryFlow Editor's repository
  * (tests/integration/unreal-templates/) writes them into Content/Templates/: each image loads with the settings the
- * templates draw it with, and the fonts the templates use load with Rubik-LICENSE.txt beside their faces. The template
- * tasks add their Widget Blueprints here.
+ * templates draw it with, the fonts the templates use load with Rubik-LICENSE.txt beside their faces, and each
+ * template's Widget Blueprint and option row load as the templates need them (ExpectTemplateBlueprint).
  */
 namespace StoryFlowTemplateAssetsTests
 {
@@ -51,6 +58,97 @@ namespace StoryFlowTemplateAssetsTests
 	{
 		const FString Imported = FString::Printf(TEXT("%s/Rubik_Regular"), StyleFolder);
 		return FPackageName::DoesPackageExist(Imported) ? FString(StyleFolder) : FString(ExamplesStyleFolder);
+	}
+
+	/** A template's Widget Blueprint, its class, its option row's Widget Blueprint and its parts in the parity contract */
+	struct FTemplateBlueprint
+	{
+		const TCHAR* Path;
+		UClass* TemplateClass;
+		const TCHAR* RowPath;
+		TArray<FName> Parts;
+	};
+
+	/** The generated class of the Widget Blueprint at the long package name Path */
+	UWidgetBlueprintGeneratedClass* LoadBlueprintClass(const TCHAR* Path)
+	{
+		const FString Name = FPackageName::GetShortName(Path);
+		return Cast<UWidgetBlueprintGeneratedClass>(LoadObject<UClass>(nullptr, *FString::Printf(TEXT("%s.%s_C"), Path, *Name)));
+	}
+
+	/**
+	 * Every widget of Class's tree as the Widget Blueprint saved it: texts and images are HitTestInvisible, so a click
+	 * on them reaches what lies under them, buttons never take the keyboard focus (UE10), and exactly Parts are
+	 * Blueprint variables. Returns the tree's root.
+	 */
+	UWidget* ExpectTree(FAutomationTestBase& Test, const UWidgetBlueprintGeneratedClass* Class, const TArray<FName>& Parts)
+	{
+		UWidgetTree* Tree = Class->GetWidgetTreeArchetype();
+		if (!Test.TestNotNull(FString::Printf(TEXT("%s has a widget tree"), *Class->GetName()), Tree)) return nullptr;
+		Tree->ForEachWidget([&Test, &Parts, Class](UWidget* Widget)
+		{
+			const FString What = FString::Printf(TEXT("%s's %s"), *Class->GetName(), *Widget->GetName());
+			if (Widget->IsA<UTextBlock>() || Widget->IsA<UImage>())
+			{
+				Test.TestEqual(What + TEXT(" is HitTestInvisible"), static_cast<int32>(Widget->GetVisibility()),
+					static_cast<int32>(ESlateVisibility::HitTestInvisible));
+			}
+			if (const UButton* Button = Cast<UButton>(Widget))
+			{
+				Test.TestFalse(What + TEXT(" can't take the focus"), Button->GetIsFocusable());
+			}
+			Test.TestEqual(What + TEXT(" is a Blueprint variable exactly when it is a part"), static_cast<bool>(Widget->bIsVariable), Parts.Contains(Widget->GetFName()));
+		});
+		return Tree->RootWidget;
+	}
+
+	/**
+	 * A template's Widget Blueprint loads, derives from its class, names its option row's class and can take the focus;
+	 * its root takes hits and its tree is as ExpectTree says. Its row derives from the option row class and its tree is
+	 * as ExpectTree says, with no parts.
+	 */
+	void ExpectTemplateBlueprint(FAutomationTestBase& Test, const FTemplateBlueprint& Expected)
+	{
+		UWidgetBlueprintGeneratedClass* Class = LoadBlueprintClass(Expected.Path);
+		UWidgetBlueprintGeneratedClass* Row = LoadBlueprintClass(Expected.RowPath);
+		if (!Test.TestNotNull(FString::Printf(TEXT("%s loads"), Expected.Path), Class)
+			|| !Test.TestNotNull(FString::Printf(TEXT("%s loads"), Expected.RowPath), Row))
+		{
+			return;
+		}
+		Test.TestTrue(FString::Printf(TEXT("%s derives from %s"), *Class->GetName(), *Expected.TemplateClass->GetName()), Class->IsChildOf(Expected.TemplateClass));
+		Test.TestTrue(FString::Printf(TEXT("%s derives from the option row"), *Row->GetName()), Row->IsChildOf(UStoryFlowTemplateOptionRow::StaticClass()));
+		if (const UStoryFlowTemplateWidget* Defaults = Cast<UStoryFlowTemplateWidget>(Class->GetDefaultObject()))
+		{
+			Test.TestTrue(FString::Printf(TEXT("%s names its row class"), *Class->GetName()), Defaults->OptionRowClass.Get() == Row);
+			Test.TestTrue(FString::Printf(TEXT("%s can take the focus"), *Class->GetName()), Defaults->IsFocusable());
+		}
+		else
+		{
+			Test.AddError(FString::Printf(TEXT("%s's defaults are no template"), *Class->GetName()));
+		}
+
+		const UWidget* Root = ExpectTree(Test, Class, Expected.Parts);
+		if (Test.TestNotNull(FString::Printf(TEXT("%s has a root"), *Class->GetName()), Root))
+		{
+			Test.TestEqual(FString::Printf(TEXT("%s's root takes hits"), *Class->GetName()), static_cast<int32>(Root->GetVisibility()),
+				static_cast<int32>(ESlateVisibility::Visible));
+		}
+		for (const TCHAR* Corner : { TEXT("Back"), TEXT("Leave") })
+		{
+			const UButton* Button = Cast<UButton>(Class->GetWidgetTreeArchetype()->FindWidget(Corner));
+			if (Test.TestNotNull(FString::Printf(TEXT("%s has a button %s"), *Class->GetName(), Corner), Button))
+			{
+				Test.TestFalse(FString::Printf(TEXT("%s's %s can't take the focus"), *Class->GetName(), Corner), Button->GetIsFocusable());
+			}
+		}
+
+		ExpectTree(Test, Row, TArray<FName>());
+		const UButton* RowButton = Cast<UButton>(Row->GetWidgetTreeArchetype()->FindWidget(TEXT("Button")));
+		if (Test.TestNotNull(FString::Printf(TEXT("%s has its Button"), *Row->GetName()), RowButton))
+		{
+			Test.TestFalse(FString::Printf(TEXT("%s's Button can't take the focus"), *Row->GetName()), RowButton->GetIsFocusable());
+		}
 	}
 }
 
@@ -118,6 +216,17 @@ bool FStoryFlowTemplateAssetsFontsTest::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("Rubik-LICENSE.txt lies beside %s"), *Face->GetPathName()), FPaths::FileExists(Licence));
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowTemplateAssetsSubtitlesTest, "StoryFlow.Templates.Subtitles.Assets", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowTemplateAssetsSubtitlesTest::RunTest(const FString& Parameters)
+{
+	ExpectTemplateBlueprint(*this, FTemplateBlueprint{
+		TEXT("/StoryFlowPlugin/Templates/WBP_Dialogue_Subtitles"),
+		UStoryFlowSubtitlesWidget::StaticClass(),
+		TEXT("/StoryFlowPlugin/Templates/Rows/WBP_DialogueOptionRow_Subtitles"),
+		{ TEXT("Line"), TEXT("Options"), TEXT("Back"), TEXT("ShowReplies"), TEXT("Leave") }});
 	return true;
 }
 

@@ -35,21 +35,9 @@ namespace StoryFlowTemplateBaseTests
 {
 	using namespace StoryFlowTemplateTests;
 
-	// The parity story's lines: narration, a speaker, three options, six options, then one more line before the end
-	const TCHAR* const Narration = TEXT("b9568c11723c4fe883682894e51e5c40");
-	const TCHAR* const Speaker = TEXT("0dc413f68bdc4bc29f42dbce73719fdd");
-	const TCHAR* const ThreeOptions = TEXT("3b13255852244761b557e85c684c5198");
-	const TCHAR* const SixOptions = TEXT("82444aa3015e4e529f6e88441314c307");
-	const TCHAR* const LastLine = TEXT("a39ca5eb08c94383b689b035e2a3eb7e");
-
 	UStoryFlowTestTemplate* TestTemplateOf(const FTemplateRig& Rig)
 	{
 		return Cast<UStoryFlowTestTemplate>(Rig.Template);
-	}
-
-	FString NodeOn(const FTemplateRig& Rig)
-	{
-		return Rig.W.Component->GetCurrentDialogue().NodeId;
 	}
 
 	/** The newest reply's text in the component's log, empty when it has none. */
@@ -75,33 +63,6 @@ namespace StoryFlowTemplateBaseTests
 	FModifierKeysState Held(const bool bControl, const bool bAlt, const bool bCommand)
 	{
 		return FModifierKeysState(false, false, bControl, false, bAlt, false, bCommand, false, false);
-	}
-
-	/** Shows the line on screen again as one that advances when its audio ends, which the player may not skip. */
-	void ShowWaitingForAudio(FTemplateRig& Rig)
-	{
-		FStoryFlowDialogueState State = Rig.W.Component->GetCurrentDialogue();
-		State.bAudioAdvanceOnEnd = true;
-		State.bAudioAllowSkip = false;
-		Rig.Show(State);
-	}
-
-	bool IsVisibility(const UWidget* Widget, const ESlateVisibility Visibility)
-	{
-		return Widget && Widget->GetVisibility() == Visibility;
-	}
-
-	void ExpectRect(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const double Width, const FStoryFlowWheelRect& Expected)
-	{
-		const FString At = FString::Printf(TEXT("%s at %.0f du"), Part, Width);
-		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
-		if (!Test.TestTrue(At + TEXT(" shows"), Rect.IsSet())) return;
-		const FStoryFlowWheelRect& Got = Rect.GetValue();
-		Test.TestEqual(At + TEXT(": x"), Got.X, Expected.X, 0.01);
-		Test.TestEqual(At + TEXT(": y"), Got.Y, Expected.Y, 0.01);
-		Test.TestEqual(At + TEXT(": width"), Got.W, Expected.W, 0.01);
-		Test.TestEqual(At + TEXT(": height"), Got.H, Expected.H, 0.01);
-		Test.TestTrue(At + TEXT(" lies inside the frame"), Got.X >= 0.0 && Got.Y >= 0.0 && Got.X + Got.W <= Width && Got.Y + Got.H <= 1080.0);
 	}
 }
 
