@@ -34,6 +34,8 @@ public:
 
 private:
 	TWeakObjectPtr<UStoryFlowWheel> Owner;
+	/** Whether a press asked for the mouse and no release or loss of the capture came since */
+	bool bCapturing = false;
 
 	/** Hands a move to the wheel at the pointer's place in MyGeometry, with whether the pointer itself moved */
 	void PointerMoved(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) const;

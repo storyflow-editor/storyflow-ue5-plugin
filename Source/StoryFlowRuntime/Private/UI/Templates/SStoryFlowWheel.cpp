@@ -86,16 +86,22 @@ void SStoryFlowWheel::PointerMoved(const FGeometry& MyGeometry, const FPointerEv
 
 FReply SStoryFlowWheel::OnMouseButtonUp(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
 {
-	UStoryFlowWheel* Wheel = Owner.Get();
-	if (!Wheel || MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+	if (MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
 	const FVector2f Local = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition());
-	// Only a release ending the wheel's own press is the wheel's, wherever it comes
-	return Wheel->HandleRelease(FVector2D(Local.X, Local.Y)) ? FReply::Handled().ReleaseMouseCapture() : FReply::Unhandled();
+	// It chooses only when the wheel still remembers the press, over the same option
+	UStoryFlowWheel* Wheel = Owner.Get();
+	const bool bPressTaken = Wheel && Wheel->HandleRelease(FVector2D(Local.X, Local.Y));
+	// The mouse goes on any release while the wheel holds it, even when a new line made the wheel forget its press, as
+	// Slate keeps a captor until it lets go
+	if (!bPressTaken && !bCapturing && !HasMouseCapture()) return FReply::Unhandled();
+	bCapturing = false;
+	return FReply::Handled().ReleaseMouseCapture();
 }
 
 void SStoryFlowWheel::OnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
 {
 	SLeafWidget::OnMouseCaptureLost(CaptureLostEvent);
+	bCapturing = false;
 	if (UStoryFlowWheel* Wheel = Owner.Get()) Wheel->HandlePressLost();
 }
 
@@ -105,5 +111,7 @@ FReply SStoryFlowWheel::Pressed(const FGeometry& MyGeometry, const FPointerEvent
 	if (!Wheel || MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
 	const FVector2f Local = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition());
 	// A press on an option takes the mouse, so its release comes here even off the wheel
-	return Wheel->HandlePress(FVector2D(Local.X, Local.Y)) ? FReply::Handled().CaptureMouse(SharedThis(this)) : FReply::Unhandled();
+	if (!Wheel->HandlePress(FVector2D(Local.X, Local.Y))) return FReply::Unhandled();
+	bCapturing = true;
+	return FReply::Handled().CaptureMouse(SharedThis(this));
 }

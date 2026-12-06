@@ -256,7 +256,42 @@ bool FStoryFlowDialogueWheelHitTestTest::RunTest(const FString& Parameters)
 	const FReply On = Rig.ReleaseAt(TEXT("WheelArt"), InSegment2);
 	TestTrue(TEXT("released on the option it pressed, the release is the wheel's"), On.IsEventHandled() && On.ShouldReleaseMouse());
 	TestEqual(TEXT("it chooses option 2"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
-	TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions));
+	if (!TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions))) return false;
+
+	// A press the wheel forgets while the button is held, as when the game writes the line's options or a key chooses,
+	// still lets the mouse go on its release and chooses nothing, so the next press goes where the pointer is
+	const FStoryFlowDialogueState Six = Rig.W.Component->GetCurrentDialogue();
+	if (!TestTrue(TEXT("six options paint"), Rig.Paint(1920.f))) return false;
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	TestTrue(TEXT("a press on segment 2 takes the mouse"), Rig.PressAt(TEXT("WheelArt"), InSegment2).GetMouseCaptor().IsValid());
+	Rig.Show(WithOptions(Rig, 1));
+	const FReply Forgotten = Rig.ReleaseAt(TEXT("WheelArt"), InSegment2);
+	TestTrue(TEXT("released after the line shows one option, the release is the wheel's"), Forgotten.IsEventHandled());
+	TestTrue(TEXT("and lets the mouse go"), Forgotten.ShouldReleaseMouse());
+	TestFalse(TEXT("so nothing holds the mouse"), Rig.HasCaptor());
+	TestEqual(TEXT("and nothing is chosen"), NodeOn(Rig), FString(SixOptions));
+
+	Rig.Show(Six);
+	if (!TestTrue(TEXT("six options paint again"), Rig.Paint(1920.f))) return false;
+	Rig.MoveTo(TEXT("WheelArt"), InSegment2);
+	TestTrue(TEXT("another press on segment 2 takes the mouse"), Rig.PressAt(TEXT("WheelArt"), InSegment2).GetMouseCaptor().IsValid());
+	Rig.Template->PressKey(EKeys::Two);
+	TestEqual(TEXT("2 chooses while the button is held"), LastReply(Rig), FString(TEXT("Head for the river.")));
+	if (!TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine))) return false;
+	const FReply AfterKey = Rig.ReleaseAt(TEXT("WheelArt"), InSegment2);
+	TestTrue(TEXT("the release after the new line lets the mouse go"), AfterKey.IsEventHandled() && AfterKey.ShouldReleaseMouse());
+	TestFalse(TEXT("so nothing holds the mouse"), Rig.HasCaptor());
+	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(LastLine));
+	if (!TestTrue(TEXT("the last line paints"), Rig.Paint(1920.f))) return false;
+	const TOptional<FStoryFlowWheelRect> Back = Rig.RectOf(TEXT("Back"));
+	if (!TestTrue(TEXT("Back shows on the last line"), Back.IsSet())) return false;
+	const FVector2D Middle(Back->W / 2.0, Back->H / 2.0);
+	// SButton clicks and lets the mouse go only under Slate's own hover and capture, which the rig does not give, so this
+	// checks that the press and its release reach Back and no longer the wheel
+	const FReply BackPress = Rig.PressAt(TEXT("Back"), Middle);
+	TestTrue(TEXT("a later press on Back is Back's"), BackPress.IsEventHandled());
+	TestTrue(TEXT("and takes the mouse for Back"), BackPress.GetMouseCaptor().IsValid() && BackPress.GetMouseCaptor() != ArtOf(Rig)->GetCachedWidget());
+	TestTrue(TEXT("and its release reaches Back"), Rig.ReleaseAt(TEXT("Back"), Middle).IsEventHandled());
 	return true;
 }
 
