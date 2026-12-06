@@ -316,10 +316,20 @@ FStoryFlowWheelMesh BuildWheelMesh(const FStoryFlowWheelGeometry& G, const FStor
 UStoryFlowWheel::UStoryFlowWheel(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	// A neutral grey: the Widget Blueprint sets each colour (WBP_Dialogue_Wheel the Wheel sheet's), so a colour changed
-	// here restyles no wheel that sets its own
-	NormalFill = HighlightFill = DisabledFill = ShadeLight = ShadeDark = HubFar = HubNear = NormalLeader = HighlightLeader = NormalText =
-		HighlightText = FLinearColor::Gray;
+	// Distinct neutral greys, so a wheel a game drops into its own Widget Blueprint shows its highlight before it is
+	// coloured. The Widget Blueprint sets each colour (WBP_Dialogue_Wheel the Wheel sheet's, none of them one of these),
+	// so a colour changed here restyles no wheel that sets its own
+	NormalFill = FLinearColor(0.15f, 0.15f, 0.15f, 0.85f);
+	HighlightFill = FLinearColor(0.55f, 0.55f, 0.55f, 0.9f);
+	DisabledFill = FLinearColor(0.08f, 0.08f, 0.08f, 0.6f);
+	ShadeLight = FLinearColor(0.9f, 0.9f, 0.9f);
+	ShadeDark = FLinearColor(0.02f, 0.02f, 0.02f);
+	HubFar = FLinearColor(0.1f, 0.1f, 0.1f);
+	HubNear = FLinearColor(0.05f, 0.05f, 0.05f);
+	NormalLeader = FLinearColor(0.4f, 0.4f, 0.4f);
+	HighlightLeader = FLinearColor::White;
+	NormalText = FLinearColor(0.75f, 0.75f, 0.75f);
+	HighlightText = FLinearColor::White;
 }
 
 TSharedRef<SWidget> UStoryFlowWheel::RebuildWidget()

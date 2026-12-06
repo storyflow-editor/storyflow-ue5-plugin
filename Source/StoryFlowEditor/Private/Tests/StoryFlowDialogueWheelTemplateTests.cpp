@@ -641,8 +641,8 @@ bool FStoryFlowDialogueWheelColoursTest::RunTest(const FString& Parameters)
 	const UStoryFlowWheel* Art = ArtOf(Rig);
 	if (!TestNotNull(TEXT("WheelArt is the wheel"), Art)) return false;
 
-	// The WBP sets every colour the sheet gives on WheelArt (UE12); the class's own are a neutral grey, so none comes
-	// from C++ and the outline records each
+	// The WBP sets every colour the sheet gives on WheelArt (UE12); the class's own are distinct neutral greys, none of
+	// them the sheet's, so none comes from C++ and the outline records each
 	const FStoryFlowWheelLook Sheet = SheetLook();
 	const UStoryFlowWheel* Bare = GetDefault<UStoryFlowWheel>();
 	struct FCase { const TCHAR* Name; FLinearColor Got; FLinearColor Want; FLinearColor Default; };
@@ -662,8 +662,13 @@ bool FStoryFlowDialogueWheelColoursTest::RunTest(const FString& Parameters)
 	{
 		TestTrue(FString::Printf(TEXT("WheelArt's %s is the sheet's %s, not %s"), Case.Name, *Case.Want.ToString(), *Case.Got.ToString()),
 			Case.Got.Equals(Case.Want, 0.0005f));
-		TestTrue(FString::Printf(TEXT("the class's own %s is grey, %s"), Case.Name, *Case.Default.ToString()), Case.Default.Equals(FLinearColor::Gray));
+		TestFalse(FString::Printf(TEXT("the class's own %s, %s, is not the sheet's"), Case.Name, *Case.Default.ToString()), Case.Default.Equals(Case.Want, 0.0005f));
 	}
+	// A wheel a game drops into its own Widget Blueprint shows its highlight before it is coloured
+	TestTrue(TEXT("the class's own normal fill differs from its highlight fill"), !Bare->NormalFill.Equals(Bare->HighlightFill));
+	TestTrue(TEXT("and from its normal text"), !Bare->NormalFill.Equals(Bare->NormalText));
+	TestTrue(TEXT("its normal text differs from its highlight text"), !Bare->NormalText.Equals(Bare->HighlightText));
+	TestTrue(TEXT("and its normal leader from its highlight leader"), !Bare->NormalLeader.Equals(Bare->HighlightLeader));
 	return true;
 }
 

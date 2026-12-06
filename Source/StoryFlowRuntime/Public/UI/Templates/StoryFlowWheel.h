@@ -58,9 +58,9 @@ STORYFLOWRUNTIME_API FStoryFlowWheelMesh BuildWheelMesh(const FStoryFlowWheelGeo
  * puts it at rest at angle 0, as each new wheel starts. Its motion runs as StepMotion steps it.
  *
  * Every colour is a property but the rims' and the pointer's: the rims draw in NormalFill and the pointer in
- * HighlightText, as StoryFlow Editor's Play draws them (ruling UP7). The class's own colours are a neutral grey;
- * WBP_Dialogue_Wheel sets the sheet's sRGB as authored. An option chooses on a click: a press over it takes the mouse,
- * and a release over the same option clicks it.
+ * HighlightText, as StoryFlow Editor's Play draws them (ruling UP7). The class's own colours are distinct neutral
+ * greys, so an uncoloured wheel still shows its highlight; WBP_Dialogue_Wheel sets the sheet's sRGB as authored. An
+ * option chooses on a click: a press over it takes the mouse, and a release over the same option clicks it.
  */
 UCLASS()
 class STORYFLOWRUNTIME_API UStoryFlowWheel : public UWidget
