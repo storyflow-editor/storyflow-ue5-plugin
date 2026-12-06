@@ -83,6 +83,7 @@ private:
 
 class APlayerController;
 class UStoryFlowProjectAsset;
+class UTexture2D;
 
 namespace StoryFlowTemplateTests
 {
@@ -220,14 +221,18 @@ namespace StoryFlowTemplateTests
 	FStoryFlowDialogueState WithOptions(const FTemplateRig& Rig, int32 Count);
 
 	/**
-	 * Expects Part to show at Expected, each value within Tolerance du, and to lie inside the WidthDu x 1080 frame, as
-	 * the last paint placed it.
+	 * Expects Part to show at Expected, each value within Tolerance du, and, with bInFrame, to lie inside the WidthDu x
+	 * 1080 frame, as the last paint placed it. A part that may run past the frame's edges, as the Visual Novel's portrait
+	 * does, is checked with bInFrame false.
 	 */
 	void ExpectRect(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, double WidthDu, const FStoryFlowWheelRect& Expected,
-		double Tolerance = 0.01);
+		double Tolerance = 0.01, bool bInFrame = true);
 
 	/** Expects Part not to show: hidden, collapsed, transparent or of no size, as the parity captures leave it out. */
 	void ExpectAbsent(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const FString& When);
+
+	/** A transient Width x Height texture filled with Colour, as a picture the story sets: a backdrop or a portrait. */
+	UTexture2D* TransientTexture(int32 Width, int32 Height, FColor Colour);
 
 	/**
 	 * Expects the pixel at (X, Y) of a Width-pixel-wide frame Draw read back to read Expected, each channel within

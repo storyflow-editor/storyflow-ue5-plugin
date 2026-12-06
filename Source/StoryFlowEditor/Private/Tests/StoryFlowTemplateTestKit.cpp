@@ -104,6 +104,7 @@ UPanelWidget* UStoryFlowTestTemplate::GetOptionsPanel() const
 #include "EditorAssetLibrary.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -463,7 +464,7 @@ namespace StoryFlowTemplateTests
 	}
 
 	void ExpectRect(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const double WidthDu, const FStoryFlowWheelRect& Expected,
-		const double Tolerance)
+		const double Tolerance, const bool bInFrame)
 	{
 		const FString At = FString::Printf(TEXT("%s at %.0f du"), Part, WidthDu);
 		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
@@ -473,13 +474,29 @@ namespace StoryFlowTemplateTests
 		Test.TestEqual(At + TEXT(": y"), Got.Y, Expected.Y, Tolerance);
 		Test.TestEqual(At + TEXT(": width"), Got.W, Expected.W, Tolerance);
 		Test.TestEqual(At + TEXT(": height"), Got.H, Expected.H, Tolerance);
-		Test.TestTrue(At + TEXT(" lies inside the frame"), Got.X >= 0.0 && Got.Y >= 0.0 && Got.X + Got.W <= WidthDu && Got.Y + Got.H <= 1080.0);
+		if (bInFrame)
+		{
+			Test.TestTrue(At + TEXT(" lies inside the frame"), Got.X >= 0.0 && Got.Y >= 0.0 && Got.X + Got.W <= WidthDu && Got.Y + Got.H <= 1080.0);
+		}
 	}
 
 	void ExpectAbsent(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const FString& When)
 	{
 		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
 		Test.TestTrue(FString::Printf(TEXT("%s does not show %s"), Part, *When), !Rect.IsSet() || Rect->W <= 0.0 || Rect->H <= 0.0);
+	}
+
+	UTexture2D* TransientTexture(const int32 Width, const int32 Height, const FColor Colour)
+	{
+		UTexture2D* Texture = UTexture2D::CreateTransient(Width, Height, PF_B8G8R8A8);
+		if (!Texture) return nullptr;
+		FTexture2DMipMap& Mip = Texture->GetPlatformData()->Mips[0];
+		FColor* Texels = static_cast<FColor*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
+		for (int32 Index = 0; Index < Width * Height; ++Index) Texels[Index] = Colour;
+		Mip.BulkData.Unlock();
+		Texture->SRGB = true;
+		Texture->UpdateResource();
+		return Texture;
 	}
 
 	void ExpectPixel(FAutomationTestBase& Test, const TArray<FColor>& Pixels, const int32 Width, const int32 X, const int32 Y, const FColor Expected,

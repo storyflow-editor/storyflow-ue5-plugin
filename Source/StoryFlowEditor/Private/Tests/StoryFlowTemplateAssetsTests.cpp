@@ -16,6 +16,7 @@
 #include "UI/Templates/StoryFlowSideLogWidget.h"
 #include "UI/Templates/StoryFlowSubtitlesWidget.h"
 #include "UI/Templates/StoryFlowTemplateOptionRow.h"
+#include "UI/Templates/StoryFlowVisualNovelWidget.h"
 
 /**
  * The shared assets of the dialogue templates, as the template generator of StoryFlow Editor's repository
@@ -253,6 +254,18 @@ bool FStoryFlowTemplateAssetsSideLogTest::RunTest(const FString& Parameters)
 		UStoryFlowSideLogWidget::StaticClass(),
 		TEXT("/StoryFlowPlugin/Templates/Rows/WBP_DialogueOptionRow_SideLog"),
 		{ TEXT("Panel"), TEXT("Log"), TEXT("Options"), TEXT("Continue"), TEXT("Back"), TEXT("Leave") }});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowTemplateAssetsVisualNovelTest, "StoryFlow.Templates.VisualNovel.Assets", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowTemplateAssetsVisualNovelTest::RunTest(const FString& Parameters)
+{
+	ExpectTemplateBlueprint(*this, FTemplateBlueprint{
+		TEXT("/StoryFlowPlugin/Templates/WBP_Dialogue_VisualNovel"),
+		UStoryFlowVisualNovelWidget::StaticClass(),
+		TEXT("/StoryFlowPlugin/Templates/Rows/WBP_DialogueOptionRow_VisualNovel"),
+		{ TEXT("Background"), TEXT("Portrait"), TEXT("TextBox"), TEXT("Speaker"), TEXT("Line"), TEXT("Options"), TEXT("Continue"),
+			TEXT("Back"), TEXT("Leave") }});
 	return true;
 }
 

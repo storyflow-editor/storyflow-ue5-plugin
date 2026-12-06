@@ -7,6 +7,7 @@
 #include "StoryFlowTemplateTestKit.h"
 #include "Components/Button.h"
 #include "Components/StoryFlowComponent.h"
+#include "Components/TextBlock.h"
 #include "Data/StoryFlowDialogueLogTypes.h"
 #include "Data/StoryFlowProjectAsset.h"
 #include "Dom/JsonObject.h"
@@ -24,6 +25,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "ShaderCompiler.h"
+#include "UI/Templates/StoryFlowTemplateOptionRow.h"
 #include "UObject/StrongObjectPtr.h"
 
 // Captures the plugin's dialogue templates for the screenshot parity with StoryFlow Editor's (ruling UE15 of the
@@ -53,6 +55,9 @@ namespace StoryFlowTemplateParityProbe
 	/** The Side Log's parts that hold text: its log entries and its option rows, not its icon buttons */
 	const TCHAR* const SideLogTextParts[] = { TEXT("Log"), TEXT("Option1"), TEXT("Option2"), TEXT("Option3"), TEXT("Option4"), TEXT("Option5"),
 		TEXT("Option6") };
+	/** The Visual Novel's parts that hold text: its Line, its name plate and its option rows, not its icon buttons */
+	const TCHAR* const VisualNovelTextParts[] = { TEXT("Line"), TEXT("Speaker"), TEXT("Option1"), TEXT("Option2"), TEXT("Option3"),
+		TEXT("Option4"), TEXT("Option5"), TEXT("Option6") };
 	/** The luma a text part's brightest pixel must pass: drawn text reads 224 to 254 even mid-fade, blank text 0. */
 	constexpr int32 TextLumaFloor = 128;
 
@@ -128,11 +133,27 @@ namespace StoryFlowTemplateParityProbe
 		return true;
 	}
 
-	/** The parts of Template that hold text: the wheel's and the Side Log's own lists, or the contract's text parts it has */
+	/**
+	 * Where Part's text draws in Rig's template: an option row's Label when the row has one, so the white option icon
+	 * beside it never stands in for its text, else the part's own rect
+	 */
+	TOptional<FStoryFlowWheelRect> TextRectOf(const StoryFlowTemplateTests::FTemplateRig& Rig, const TCHAR* Part)
+	{
+		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
+		const UStoryFlowTemplateOptionRow* Row = Rect.IsSet() ? Cast<UStoryFlowTemplateOptionRow>(Rig.Template->FindPart(Part)) : nullptr;
+		if (!Row || !Row->Label) return Rect;
+		const FGeometry& Label = Row->Label->GetCachedGeometry();
+		const FVector2f Position = FVector2f(Label.GetAbsolutePosition()) - FVector2f(Rig.Template->GetCachedGeometry().GetAbsolutePosition());
+		const FVector2f Size = Label.GetAbsoluteSize();
+		return FStoryFlowWheelRect{ Position.X, Position.Y, Size.X, Size.Y };
+	}
+
+	/** The parts of Template that hold text: the wheel's, the Side Log's and the Visual Novel's own lists, or the contract's text parts it has */
 	TArray<const TCHAR*> TextPartsOf(const FTemplate& Template)
 	{
 		if (Template.Id == TEXT("dialogue-wheel")) return TArray<const TCHAR*>(WheelTextParts, UE_ARRAY_COUNT(WheelTextParts));
 		if (Template.Id == TEXT("side-log")) return TArray<const TCHAR*>(SideLogTextParts, UE_ARRAY_COUNT(SideLogTextParts));
+		if (Template.Id == TEXT("visual-novel")) return TArray<const TCHAR*>(VisualNovelTextParts, UE_ARRAY_COUNT(VisualNovelTextParts));
 		TArray<const TCHAR*> Parts;
 		for (const TCHAR* Part : TextParts)
 		{
@@ -357,7 +378,7 @@ namespace StoryFlowTemplateParityProbe
 			}
 			for (const TCHAR* Part : TextPartsOf(Template))
 			{
-				const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
+				const TOptional<FStoryFlowWheelRect> Rect = TextRectOf(Rig, Part);
 				if (!Rect.IsSet() || Rect->W <= 0.0 || Rect->H <= 0.0) continue;
 				const int32 Brightest = BrightestLuma(Pixels, *Rect);
 				if (Brightest <= TextLumaFloor)
