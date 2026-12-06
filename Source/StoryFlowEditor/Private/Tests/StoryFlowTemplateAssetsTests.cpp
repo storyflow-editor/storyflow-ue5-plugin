@@ -12,6 +12,8 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "UI/Templates/StoryFlowDialogueWheelWidget.h"
+#include "UI/Templates/StoryFlowLogEntryText.h"
+#include "UI/Templates/StoryFlowSideLogWidget.h"
 #include "UI/Templates/StoryFlowSubtitlesWidget.h"
 #include "UI/Templates/StoryFlowTemplateOptionRow.h"
 
@@ -78,8 +80,8 @@ namespace StoryFlowTemplateAssetsTests
 	}
 
 	/**
-	 * Every widget of Class's tree as the Widget Blueprint saved it: texts and images are HitTestInvisible, so a click
-	 * on them reaches what lies under them, buttons never take the keyboard focus (UE10), and exactly Parts are
+	 * Every widget of Class's tree as the Widget Blueprint saved it: texts, log texts and images are HitTestInvisible, so
+	 * a click on them reaches what lies under them, buttons never take the keyboard focus (UE10), and exactly Parts are
 	 * Blueprint variables. Returns the tree's root.
 	 */
 	UWidget* ExpectTree(FAutomationTestBase& Test, const UWidgetBlueprintGeneratedClass* Class, const TArray<FName>& Parts)
@@ -89,7 +91,7 @@ namespace StoryFlowTemplateAssetsTests
 		Tree->ForEachWidget([&Test, &Parts, Class](UWidget* Widget)
 		{
 			const FString What = FString::Printf(TEXT("%s's %s"), *Class->GetName(), *Widget->GetName());
-			if (Widget->IsA<UTextBlock>() || Widget->IsA<UImage>())
+			if (Widget->IsA<UTextBlock>() || Widget->IsA<UStoryFlowLogEntryText>() || Widget->IsA<UImage>())
 			{
 				Test.TestEqual(What + TEXT(" is HitTestInvisible"), static_cast<int32>(Widget->GetVisibility()),
 					static_cast<int32>(ESlateVisibility::HitTestInvisible));
@@ -240,6 +242,17 @@ bool FStoryFlowTemplateAssetsDialogueWheelTest::RunTest(const FString& Parameter
 		TEXT("/StoryFlowPlugin/Templates/Rows/WBP_DialogueOptionRow_WheelList"),
 		{ TEXT("Line"), TEXT("Wheel"), TEXT("Option1"), TEXT("Option2"), TEXT("Option3"), TEXT("Option4"), TEXT("Option5"), TEXT("Option6"),
 			TEXT("Back"), TEXT("Leave") }});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowTemplateAssetsSideLogTest, "StoryFlow.Templates.SideLog.Assets", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowTemplateAssetsSideLogTest::RunTest(const FString& Parameters)
+{
+	ExpectTemplateBlueprint(*this, FTemplateBlueprint{
+		TEXT("/StoryFlowPlugin/Templates/WBP_Dialogue_SideLog"),
+		UStoryFlowSideLogWidget::StaticClass(),
+		TEXT("/StoryFlowPlugin/Templates/Rows/WBP_DialogueOptionRow_SideLog"),
+		{ TEXT("Panel"), TEXT("Log"), TEXT("Options"), TEXT("Continue"), TEXT("Back"), TEXT("Leave") }});
 	return true;
 }
 

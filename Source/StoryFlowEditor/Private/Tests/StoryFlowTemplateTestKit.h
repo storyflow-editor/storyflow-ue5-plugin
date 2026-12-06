@@ -228,6 +228,13 @@ namespace StoryFlowTemplateTests
 
 	/** Expects Part not to show: hidden, collapsed, transparent or of no size, as the parity captures leave it out. */
 	void ExpectAbsent(FAutomationTestBase& Test, const FTemplateRig& Rig, const TCHAR* Part, const FString& When);
+
+	/**
+	 * Expects the pixel at (X, Y) of a Width-pixel-wide frame Draw read back to read Expected, each channel within
+	 * Tolerance. What names the pixel in the message.
+	 */
+	void ExpectPixel(FAutomationTestBase& Test, const TArray<FColor>& Pixels, int32 Width, int32 X, int32 Y, FColor Expected, const FString& What,
+		int32 Tolerance = 2);
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -50,6 +50,9 @@ namespace StoryFlowTemplateParityProbe
 		TEXT("OptionLabel4"), TEXT("OptionLabel5"), TEXT("OptionLabel6"), TEXT("ListOption1"), TEXT("ListOption2"), TEXT("ListOption3"),
 		TEXT("ListOption4"), TEXT("ListOption5"), TEXT("ListOption6"), TEXT("ListOption7"), TEXT("ListOption8"), TEXT("ListOption9"),
 		TEXT("ListOption10") };
+	/** The Side Log's parts that hold text: its log entries and its option rows, not its icon buttons */
+	const TCHAR* const SideLogTextParts[] = { TEXT("Log"), TEXT("Option1"), TEXT("Option2"), TEXT("Option3"), TEXT("Option4"), TEXT("Option5"),
+		TEXT("Option6") };
 	/** The luma a text part's brightest pixel must pass: drawn text reads 224 to 254 even mid-fade, blank text 0. */
 	constexpr int32 TextLumaFloor = 128;
 
@@ -125,10 +128,11 @@ namespace StoryFlowTemplateParityProbe
 		return true;
 	}
 
-	/** The parts of Template that hold text: the wheel's own list, or the contract's text parts it has */
+	/** The parts of Template that hold text: the wheel's and the Side Log's own lists, or the contract's text parts it has */
 	TArray<const TCHAR*> TextPartsOf(const FTemplate& Template)
 	{
 		if (Template.Id == TEXT("dialogue-wheel")) return TArray<const TCHAR*>(WheelTextParts, UE_ARRAY_COUNT(WheelTextParts));
+		if (Template.Id == TEXT("side-log")) return TArray<const TCHAR*>(SideLogTextParts, UE_ARRAY_COUNT(SideLogTextParts));
 		TArray<const TCHAR*> Parts;
 		for (const TCHAR* Part : TextParts)
 		{

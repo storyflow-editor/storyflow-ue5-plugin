@@ -481,6 +481,17 @@ namespace StoryFlowTemplateTests
 		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
 		Test.TestTrue(FString::Printf(TEXT("%s does not show %s"), Part, *When), !Rect.IsSet() || Rect->W <= 0.0 || Rect->H <= 0.0);
 	}
+
+	void ExpectPixel(FAutomationTestBase& Test, const TArray<FColor>& Pixels, const int32 Width, const int32 X, const int32 Y, const FColor Expected,
+		const FString& What, const int32 Tolerance)
+	{
+		const int32 Index = Y * Width + X;
+		if (!Test.TestTrue(FString::Printf(TEXT("%s at (%d, %d) lies in the frame"), *What, X, Y), X >= 0 && X < Width && Y >= 0 && Pixels.IsValidIndex(Index))) return;
+		const FColor Got = Pixels[Index];
+		Test.TestTrue(FString::Printf(TEXT("%s at (%d, %d) reads (%d, %d, %d), not (%d, %d, %d)"), *What, X, Y, Expected.R, Expected.G, Expected.B,
+			Got.R, Got.G, Got.B),
+			FMath::Abs(Got.R - Expected.R) <= Tolerance && FMath::Abs(Got.G - Expected.G) <= Tolerance && FMath::Abs(Got.B - Expected.B) <= Tolerance);
+	}
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS
