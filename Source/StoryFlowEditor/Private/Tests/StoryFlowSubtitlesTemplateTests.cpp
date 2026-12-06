@@ -264,4 +264,31 @@ bool FStoryFlowSubtitlesCountsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowSubtitlesFillTest, "StoryFlow.Templates.Subtitles.Fill",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowSubtitlesFillTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowSubtitlesTemplateTests;
+
+	FTemplateRig Rig;
+	if (!Ready(*this, Rig)) return false;
+	Rig.Template->PressKey(EKeys::SpaceBar);
+	Rig.Template->PressKey(EKeys::SpaceBar);
+	if (!TestEqual(TEXT("Space twice reaches three options"), NodeOn(Rig), FString(ThreeOptions)) || !Rig.Paint(1920.f)) return false;
+	TArray<FColor> Pixels;
+	if (!TestTrue(TEXT("the options line draws at 1920x1080"), Rig.Draw(FIntPoint(1920, 1080), 1.f, &Pixels))) return false;
+
+	// An unlit row over black reads as the editor's #8291a2 at 0.4 does, (52, 58, 65), in its right padding
+	for (const TCHAR* Part : { TEXT("Option1"), TEXT("Option2"), TEXT("Option3") })
+	{
+		const TOptional<FStoryFlowWheelRect> Rect = Rig.RectOf(Part);
+		if (!TestTrue(FString::Printf(TEXT("%s shows"), Part), Rect.IsSet())) continue;
+		const FColor Pixel = Pixels[FMath::RoundToInt32(Rect->Y + Rect->H * 0.5) * 1920 + FMath::RoundToInt32(Rect->X + Rect->W - 4.0)];
+		TestTrue(FString::Printf(TEXT("%s's fill reads (52, 58, 65), not (%d, %d, %d)"), Part, Pixel.R, Pixel.G, Pixel.B),
+			FMath::Abs(Pixel.R - 52) <= 2 && FMath::Abs(Pixel.G - 58) <= 2 && FMath::Abs(Pixel.B - 65) <= 2);
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

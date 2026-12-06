@@ -274,8 +274,11 @@ namespace StoryFlowTemplateTests
 	{
 		if (!Template || !Slate.IsValid()) return false;
 		const FVector2D Size(Frame.X, Frame.Y);
+		// Gamma-corrected drawing into an 8-bit target with no sRGB write, as Slate draws into a game's back buffer. The
+		// target CreateTargetFor makes for gamma correction writes sRGB, which encodes the gamma-corrected colours again
+		// and blends them in linear light: an opaque #808080 would read 188.
 		FWidgetRenderer Renderer(true, true);
-		const TStrongObjectPtr<UTextureRenderTarget2D> Target(FWidgetRenderer::CreateTargetFor(Size, TF_Bilinear, true));
+		const TStrongObjectPtr<UTextureRenderTarget2D> Target(FWidgetRenderer::CreateTargetFor(Size, TF_Bilinear, false));
 		if (!Target.IsValid()) return false;
 		Renderer.DrawWidget(Target.Get(), Slate.ToSharedRef(), Scale, Size, 0.f);
 		TArray<FColor> Read;
