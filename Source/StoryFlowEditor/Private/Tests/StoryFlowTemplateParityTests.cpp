@@ -36,6 +36,14 @@ namespace StoryFlowTemplateParityProbe
 	const TCHAR* const ContentRoot = TEXT("/Game/StoryFlowTemplateParity/");
 	/** The height the templates lay out in, in du. */
 	constexpr double LayoutHeight = 1080.0;
+	/**
+	 * The contract's parts that hold text, each checked to draw some where it shows: a RetainerBox read too early or an
+	 * effect material not yet compiled leaves its text blank inside a rect that is still right.
+	 */
+	const TCHAR* const TextParts[] = { TEXT("Line"), TEXT("Speaker"), TEXT("Log"), TEXT("Option1"), TEXT("Option2"), TEXT("Option3"),
+		TEXT("Option4"), TEXT("Option5"), TEXT("Option6"), TEXT("ShowReplies"), TEXT("Leave") };
+	/** The luma a text part's brightest pixel must pass: drawn text reads 224 to 254 even mid-fade, blank text 0. */
+	constexpr int32 TextLumaFloor = 128;
 
 	struct FTemplate
 	{
@@ -248,6 +256,25 @@ namespace StoryFlowTemplateParityProbe
 			return true;
 		}
 
+		/** The highest luma (0.299 R + 0.587 G + 0.114 B) of Pixels inside Rect, cut to the frame; -1 for none. */
+		int32 BrightestLuma(const TArray<FColor>& Pixels, const FStoryFlowWheelRect& Rect) const
+		{
+			int32 Brightest = -1;
+			const int32 Left = FMath::Clamp(FMath::FloorToInt32(Rect.X), 0, Frame.X);
+			const int32 Right = FMath::Clamp(FMath::CeilToInt32(Rect.X + Rect.W), 0, Frame.X);
+			const int32 Top = FMath::Clamp(FMath::FloorToInt32(Rect.Y), 0, Frame.Y);
+			const int32 Bottom = FMath::Clamp(FMath::CeilToInt32(Rect.Y + Rect.H), 0, Frame.Y);
+			for (int32 Y = Top; Y < Bottom; ++Y)
+			{
+				for (int32 X = Left; X < Right; ++X)
+				{
+					const FColor& Pixel = Pixels[Y * Frame.X + X];
+					Brightest = FMath::Max(Brightest, (299 * Pixel.R + 587 * Pixel.G + 114 * Pixel.B) / 1000);
+				}
+			}
+			return Brightest;
+		}
+
 		/** Takes one step of the walk: advance, choose:<n> or back. */
 		bool Step(const FString& Step, const FString& At, FString& Error)
 		{
@@ -303,6 +330,17 @@ namespace StoryFlowTemplateParityProbe
 			{
 				Error = FString::Printf(TEXT("%s shows nothing (%d colours)"), *Name, Colors.Num());
 				return false;
+			}
+			for (const TCHAR* Part : TextParts)
+			{
+				const TOptional<FStoryFlowWheelRect> Rect = Template.Parts.Contains(Part) ? Rig.RectOf(Part) : TOptional<FStoryFlowWheelRect>();
+				if (!Rect.IsSet() || Rect->W <= 0.0 || Rect->H <= 0.0) continue;
+				const int32 Brightest = BrightestLuma(Pixels, *Rect);
+				if (Brightest <= TextLumaFloor)
+				{
+					Error = FString::Printf(TEXT("%s: %s shows but draws no text (brightest luma %d, floor %d)"), *Name, Part, Brightest, TextLumaFloor);
+					return false;
+				}
 			}
 			if (!FImageUtils::SaveImageByExtension(*FPaths::Combine(Run.Out, Name + TEXT(".png")), FImageView(Pixels.GetData(), Frame.X, Frame.Y)))
 			{
