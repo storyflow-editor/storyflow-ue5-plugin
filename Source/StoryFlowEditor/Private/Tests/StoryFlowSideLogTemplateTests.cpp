@@ -9,6 +9,10 @@
 #include "Components/ScrollBox.h"
 #include "Components/StoryFlowComponent.h"
 #include "InputCoreTypes.h"
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
+#include "Internationalization/TextTransformer.h"
+#include "Misc/ScopeExit.h"
 #include "UI/Templates/StoryFlowLogEntryText.h"
 #include "UI/Templates/StoryFlowSideLogWidget.h"
 
@@ -211,6 +215,35 @@ bool FStoryFlowSideLogEntriesTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("the log holds five entries"), Rig.W.Component->GetDialogueLog().Num(), 5);
 		ExpectAbsent(*this, Rig, TEXT("Entry6"), TEXT("after Back"));
 		ExpectRect(*this, Rig, TEXT("Entry5"), 1920.0, FStoryFlowWheelRect{ 1312.0, 279.0, 576.0, 27.0 }, TextSized);
+	}
+
+	{
+		// Names upper-case by invariant rules whatever the game's culture (Side Log sheet 7.2): Turkish would dot the I
+		FTemplateRig Rig;
+		if (!Ready(*this, Rig)) return false;
+		UStoryFlowLogEntryText* Entry = EntryAt(Rig, 0);
+		if (!TestNotNull(TEXT("the narration's entry shows"), Entry)) return false;
+		FInternationalization& I18N = FInternationalization::Get();
+		const FString Language = I18N.GetCurrentLanguage()->GetName();
+		const FString Locale = I18N.GetCurrentLocale()->GetName();
+		// The culture goes back before the rig's locals go
+		ON_SCOPE_EXIT
+		{
+			I18N.SetCurrentLanguage(Language);
+			I18N.SetCurrentLocale(Locale);
+		};
+		if (!TestTrue(TEXT("the culture turns Turkish"), I18N.SetCurrentLanguageAndLocale(TEXT("tr-TR")))) return false;
+		TestEqual(TEXT("the Turkish culture dots an upper-case i, so the case below means something"), FTextTransformer::ToUpper(TEXT("i")),
+			FString(TEXT("\u0130")));
+		FStoryFlowDialogueLogEntry Line;
+		Line.Text = TEXT("Hello.");
+		Line.Speaker = TEXT("Mira");
+		Entry->SetEntry(Line);
+		TestEqual(TEXT("under a Turkish culture Mira's name reads MIRA"), Entry->GetShownText(), FString(TEXT("MIRAHello.")));
+		Line.Speaker = TEXT("\u00c9va \u00df");
+		Entry->SetEntry(Line);
+		TestEqual(TEXT("a name beyond ASCII upper-cases too, an e acute and a sharp s included"), Entry->GetShownText(),
+			FString(TEXT("\u00c9VA SSHello.")));
 	}
 
 	// A line's blocks each take a line of their own, and an empty text takes none

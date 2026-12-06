@@ -3,11 +3,17 @@
 #include "UI/Templates/StoryFlowLogEntryText.h"
 #include "Data/StoryFlowDialogueLogTypes.h"
 #include "Engine/Font.h"
-#include "Internationalization/TextTransformer.h"
 #include "Styling/SlateStyle.h"
 #include "StoryFlowLogRunParser.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Widgets/Text/SRichTextBlock.h"
+
+#if UE_ENABLE_ICU
+THIRD_PARTY_INCLUDES_START
+#include <unicode/locid.h>
+#include <unicode/unistr.h>
+THIRD_PARTY_INCLUDES_END
+#endif
 
 namespace StoryFlowLogEntryTextPrivate
 {
@@ -15,6 +21,23 @@ namespace StoryFlowLogEntryTextPrivate
 	const FName TextRun(TEXT("Text"));
 	const FName ReplyRun(TEXT("Reply"));
 	const FName NumberRun(TEXT("Number"));
+
+	/**
+	 * Text upper-cased by invariant rules, the same in every culture: ICU's root locale, so a Turkish game still shows
+	 * MIRA and not a dotted I, and letters beyond ASCII upper-case too. Without ICU, ASCII alone.
+	 */
+	FString ToUpperInvariant(const FString& Text)
+	{
+#if UE_ENABLE_ICU
+		const FTCHARToUTF16 Source(*Text, Text.Len());
+		icu::UnicodeString Upper(reinterpret_cast<const UChar*>(Source.Get()), Source.Length());
+		Upper.toUpper(icu::Locale::getRoot());
+		const FUTF16ToTCHAR Back(reinterpret_cast<const UTF16CHAR*>(Upper.getBuffer()), Upper.length());
+		return FString(Back.Length(), Back.Get());
+#else
+		return Text.ToUpper();
+#endif
+	}
 
 	/** Text with every "\r\n" and lone "\r" made "\n" */
 	FString WithLineFeeds(const FString& Text)
@@ -66,8 +89,8 @@ void UStoryFlowLogEntryText::SetEntry(const FStoryFlowDialogueLogEntry& Entry)
 	{
 		if (!Entry.Speaker.IsEmpty())
 		{
-			// Upper case for display only, by the culture's full Unicode rules
-			Add(NameRun, FTextTransformer::ToUpper(Entry.Speaker), false);
+			// Upper case for display only, by invariant rules
+			Add(NameRun, ToUpperInvariant(Entry.Speaker), false);
 			Runs.Add(FStoryFlowLogRun{ FStoryFlowLogRunParser::GapStyle, FString() });
 		}
 		Add(TextRun, Entry.Text, false);

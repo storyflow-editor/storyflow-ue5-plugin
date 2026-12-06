@@ -27,5 +27,10 @@ public class StoryFlowRuntime : ModuleRules
 		PrivateDependencyModuleNames.Add("AnimGraphRuntime");
 		// The dialogue templates read their keys as EKeys
 		PrivateDependencyModuleNames.Add("InputCore");
+		// The Side Log upper-cases speaker names by ICU's invariant rules
+		if (Target.bCompileICU)
+		{
+			AddEngineThirdPartyPrivateStaticDependencies(Target, "ICU");
+		}
 	}
 }
