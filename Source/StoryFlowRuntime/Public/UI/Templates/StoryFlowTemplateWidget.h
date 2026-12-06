@@ -108,8 +108,8 @@ public:
 	/** Moves every fade on by DeltaSeconds, as the tick does */
 	void StepFades(float DeltaSeconds);
 
-	/** Acts on a press of Key, as the key handler does. Returns whether the key is the template's */
-	bool PressKey(const FKey& Key);
+	/** Acts on a press of Key with the platform's KeyCode, as the key handler does. Returns whether the key is the template's */
+	bool PressKey(const FKey& Key, uint32 KeyCode = 0);
 
 	/** Moves the highlight as the mouse wheel turned by WheelDelta does. Returns whether the template takes the turn */
 	bool ScrollHighlight(float WheelDelta);
@@ -225,7 +225,7 @@ private:
 	bool IsFollowing() const;
 	void Present(const FStoryFlowDialogueState& State);
 	void UpdateBack();
-	bool HandleKey(const FKey& Key, bool bRepeat);
+	bool HandleKey(const FKey& Key, uint32 KeyCode, bool bRepeat);
 	void MoveHighlight(int32 Step);
 	int32 ShownIndexOf(const UStoryFlowTemplateOptionRow* Row) const;
 	UWidget* OptionsGroup() const;

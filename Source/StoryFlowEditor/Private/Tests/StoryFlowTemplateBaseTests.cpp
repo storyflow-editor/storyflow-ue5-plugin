@@ -268,6 +268,23 @@ bool FStoryFlowTemplateBaseKeysTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine));
 	TestTrue(TEXT("Escape is the template's key"), Template->PressKey(EKeys::Escape));
 	TestFalse(TEXT("Escape leaves"), Rig.W.Component->IsDialogueActive());
+
+	// The number row chooses by its place whatever its label, as AZERTY's top row gives Ampersand for 1
+	Rig.Start();
+	Template = Rig.Template;
+	if (!TestNotNull(TEXT("another start makes a template"), Template)) return false;
+	Template->FinishReveal();
+	Template->PressKey(EKeys::SpaceBar);
+	Template->PressKey(EKeys::SpaceBar);
+	Template->FinishReveal();
+	if (!TestEqual(TEXT("two advances reach the line with three options again"), NodeOn(Rig), FString(ThreeOptions))) return false;
+	TestFalse(TEXT("Ampersand with no key code is the game's"), Rig.KeyDown(EKeys::Ampersand).IsEventHandled());
+	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
+#if PLATFORM_WINDOWS
+	TestTrue(TEXT("Ampersand on the key of 1 is the template's"),
+		Rig.KeyDown(EKeys::Ampersand, FModifierKeysState(), false, '1').IsEventHandled());
+	TestEqual(TEXT("and chooses the first option"), LastReply(Rig), FString(TEXT("Tell me what happened.")));
+#endif
 	return true;
 }
 

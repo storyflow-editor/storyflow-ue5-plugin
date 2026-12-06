@@ -336,10 +336,10 @@ namespace StoryFlowTemplateTests
 		return Route(Hit, [&Event](SWidget& Target, const FGeometry& Geometry) { return Target.OnMouseWheel(Geometry, Event); });
 	}
 
-	FReply FTemplateRig::KeyDown(const FKey& Key, const FModifierKeysState& Modifiers, const bool bRepeat)
+	FReply FTemplateRig::KeyDown(const FKey& Key, const FModifierKeysState& Modifiers, const bool bRepeat, const uint32 KeyCode)
 	{
 		if (!Template || !Slate.IsValid()) return FReply::Unhandled();
-		const FKeyEvent Event(Key, Modifiers, FSlateApplicationBase::CursorUserIndex, bRepeat, 0, 0);
+		const FKeyEvent Event(Key, Modifiers, FSlateApplicationBase::CursorUserIndex, bRepeat, 0, KeyCode);
 		return Slate->OnPreviewKeyDown(Template->GetCachedGeometry(), Event);
 	}
 

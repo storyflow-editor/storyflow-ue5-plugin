@@ -162,8 +162,8 @@ namespace StoryFlowTemplateTests
 		FReply PressAt(FName Part, FVector2D LocalDu, bool bDoubleClick = false);
 		/** Turns the mouse wheel by Delta over Part's centre with Modifiers held, routed as a press is. */
 		FReply WheelOver(FName Part, float Delta, const FModifierKeysState& Modifiers = FModifierKeysState());
-		/** Sends the template a key press as Slate's preview of it, with Modifiers held. */
-		FReply KeyDown(const FKey& Key, const FModifierKeysState& Modifiers = FModifierKeysState(), bool bRepeat = false);
+		/** Sends the template a key press as Slate's preview of it, with Modifiers held and the platform's KeyCode. */
+		FReply KeyDown(const FKey& Key, const FModifierKeysState& Modifiers = FModifierKeysState(), bool bRepeat = false, uint32 KeyCode = 0);
 
 		~FTemplateRig();
 

@@ -14,11 +14,16 @@
 namespace StoryFlowTemplateWidgetPrivate
 {
 	/**
-	 * The option 1 to 9 a key chooses, 0 for none. Keys go by their label: the number row's digits and the keypad's,
-	 * which are labelled Left, Home and the like while NumLock is off.
+	 * The option 1 to 9 a key chooses, 0 for none. The number row goes by its place: on Windows its virtual key codes
+	 * are '1' to '9' whatever the layout labels it, as AZERTY's Ampersand, E_AccentAigu and the rest. Elsewhere it goes
+	 * by its digit labels. The keypad goes by its label, which reads Left, Home and the like while NumLock is off; those
+	 * keys' codes are never '1' to '9'.
 	 */
-	int32 DigitOf(const FKey& Key)
+	int32 DigitOf(const FKey& Key, const uint32 KeyCode)
 	{
+#if PLATFORM_WINDOWS
+		if (KeyCode >= '1' && KeyCode <= '9') return static_cast<int32>(KeyCode - '0');
+#endif
 		static const FKey Row[] = {
 			EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine };
 		static const FKey Pad[] = {
@@ -215,7 +220,7 @@ FReply UStoryFlowTemplateWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 {
 	// A key pressed with Ctrl, Alt or Command held is the game's
 	const bool bModified = InKeyEvent.IsControlDown() || InKeyEvent.IsAltDown() || InKeyEvent.IsCommandDown();
-	if (!bModified && HandleKey(InKeyEvent.GetKey(), InKeyEvent.IsRepeat())) return FReply::Handled();
+	if (!bModified && HandleKey(InKeyEvent.GetKey(), InKeyEvent.GetKeyCode(), InKeyEvent.IsRepeat())) return FReply::Handled();
 	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 }
 
@@ -241,16 +246,16 @@ FReply UStoryFlowTemplateWidget::NativeOnMouseWheel(const FGeometry& InGeometry,
 	return Super::NativeOnMouseWheel(InGeometry, InMouseEvent);
 }
 
-bool UStoryFlowTemplateWidget::PressKey(const FKey& Key)
+bool UStoryFlowTemplateWidget::PressKey(const FKey& Key, const uint32 KeyCode)
 {
-	return HandleKey(Key, false);
+	return HandleKey(Key, KeyCode, false);
 }
 
-bool UStoryFlowTemplateWidget::HandleKey(const FKey& Key, const bool bRepeat)
+bool UStoryFlowTemplateWidget::HandleKey(const FKey& Key, const uint32 KeyCode, const bool bRepeat)
 {
 	using namespace StoryFlowTemplateWidgetPrivate;
 	if (!IsFollowing()) return false;
-	const int32 Digit = DigitOf(Key);
+	const int32 Digit = DigitOf(Key, KeyCode);
 	if (Digit == 0 && !IsDialogueKey(Key)) return false;
 	const bool bMove = Key == EKeys::Up || Key == EKeys::Down;
 	// A held key repeats only Up and Down
