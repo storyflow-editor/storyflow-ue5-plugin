@@ -116,6 +116,7 @@ UPanelWidget* UStoryFlowTestTemplate::GetOptionsPanel() const
 #include "Slate/WidgetRenderer.h"
 #include "Subsystems/StoryFlowSubsystem.h"
 #include "TextureResource.h"
+#include "UObject/StrongObjectPtr.h"
 
 namespace StoryFlowTemplateTestKitPrivate
 {
@@ -215,6 +216,16 @@ namespace StoryFlowTemplateTests
 
 	bool FTemplateRig::Init(FAutomationTestBase& Test, const TCHAR* LogCase, UClass* TemplateClass, const bool bRollback)
 	{
+		Content = TEXT("/Game/StoryFlowTemplateTests/") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		const FString Fixtures = FPaths::Combine(IPluginManager::Get().FindPlugin(TEXT("StoryFlowPlugin"))->GetBaseDir(), TEXT("TestContent/dialogue-log-v1"));
+		UStoryFlowProjectAsset* Imported = UStoryFlowImporter::ImportProject(FPaths::Combine(Fixtures, LogCase), Content);
+		if (!Test.TestNotNull(FString::Printf(TEXT("the %s case imports"), LogCase), Imported)) return false;
+		Imported->Metadata.DialogueRollback.bEnabled = bRollback;
+		return Init(Test, Imported, TemplateClass);
+	}
+
+	bool FTemplateRig::Init(FAutomationTestBase& Test, UStoryFlowProjectAsset* InProject, UClass* TemplateClass)
+	{
 		if (!Test.TestTrue(TEXT("the world starts"), W.Init())) return false;
 		// The component makes its widget for the world's first player controller, which must be a local one. A world
 		// that has not begun play registers no controller, and CreateLocalPlayer ensures on the missing game viewport,
@@ -227,11 +238,7 @@ namespace StoryFlowTemplateTests
 		LocalPlayer->PlayerController = Player;
 		W.World->AddController(Player);
 
-		Content = TEXT("/Game/StoryFlowTemplateTests/") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
-		const FString Fixtures = FPaths::Combine(IPluginManager::Get().FindPlugin(TEXT("StoryFlowPlugin"))->GetBaseDir(), TEXT("TestContent/dialogue-log-v1"));
-		Project = UStoryFlowImporter::ImportProject(FPaths::Combine(Fixtures, LogCase), Content);
-		if (!Test.TestNotNull(FString::Printf(TEXT("the %s case imports"), LogCase), Project)) return false;
-		Project->Metadata.DialogueRollback.bEnabled = bRollback;
+		Project = InProject;
 		W.Subsystem->SetProject(Project);
 		W.Component->bTraceEnabled = false;
 		W.Component->DialogueWidgetClass = TemplateClass;
@@ -260,6 +267,20 @@ namespace StoryFlowTemplateTests
 			TArray<FColor> Pixels;
 			if (!Target || !Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels)) return false;
 		}
+		return true;
+	}
+
+	bool FTemplateRig::Draw(const FIntPoint Frame, const float Scale, TArray<FColor>* Pixels)
+	{
+		if (!Template || !Slate.IsValid()) return false;
+		const FVector2D Size(Frame.X, Frame.Y);
+		FWidgetRenderer Renderer(true, true);
+		const TStrongObjectPtr<UTextureRenderTarget2D> Target(FWidgetRenderer::CreateTargetFor(Size, TF_Bilinear, true));
+		if (!Target.IsValid()) return false;
+		Renderer.DrawWidget(Target.Get(), Slate.ToSharedRef(), Scale, Size, 0.f);
+		TArray<FColor> Read;
+		if (!Target->GameThread_GetRenderTargetResource()->ReadPixels(Read) || Read.Num() != Frame.X * Frame.Y) return false;
+		if (Pixels) *Pixels = MoveTemp(Read);
 		return true;
 	}
 

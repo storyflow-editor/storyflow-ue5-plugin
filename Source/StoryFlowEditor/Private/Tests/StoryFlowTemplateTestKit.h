@@ -133,6 +133,8 @@ namespace StoryFlowTemplateTests
 
 		/** Imports TestContent/dialogue-log-v1/<LogCase> as FFixture does and has the component make TemplateClass. */
 		bool Init(FAutomationTestBase& Test, const TCHAR* LogCase, UClass* TemplateClass, bool bRollback = true);
+		/** Has the component make TemplateClass on InProject, which the caller imported and deletes. */
+		bool Init(FAutomationTestBase& Test, UStoryFlowProjectAsset* InProject, UClass* TemplateClass);
 		/** Lets the last template's Slate widget go, starts the case's startup script and holds the new template's. */
 		void Start();
 		/**
@@ -140,7 +142,16 @@ namespace StoryFlowTemplateTests
 		 * before the renderer goes. False when there is nothing to paint or the target could not be read.
 		 */
 		bool Paint(float WidthDu);
-		/** Part's rect in du from the template's top left, as the last paint placed it; unset when Part does not show. */
+		/**
+		 * Paints the template once into a Frame-pixel target at Scale, as a screen of that size at that DPI scale shows it,
+		 * and reads the target back into Pixels, when given, before the renderer goes. False when there is nothing to paint
+		 * or the target could not be read.
+		 */
+		bool Draw(FIntPoint Frame, float Scale, TArray<FColor>* Pixels = nullptr);
+		/**
+		 * Part's rect from the template's top left as the last paint placed it, in du after Paint and in the frame's pixels after
+		 * Draw; unset when Part does not show.
+		 */
 		TOptional<FStoryFlowWheelRect> RectOf(FName Part) const;
 		/** Calls the template's OnDialogueUpdated with State through ProcessEvent, as the component's event does. */
 		void Show(const FStoryFlowDialogueState& State);
