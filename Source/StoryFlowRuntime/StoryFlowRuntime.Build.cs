@@ -25,5 +25,7 @@ public class StoryFlowRuntime : ModuleRules
 			}
 		);
 		PrivateDependencyModuleNames.Add("AnimGraphRuntime");
+		// The dialogue templates read their keys as EKeys
+		PrivateDependencyModuleNames.Add("InputCore");
 	}
 }
