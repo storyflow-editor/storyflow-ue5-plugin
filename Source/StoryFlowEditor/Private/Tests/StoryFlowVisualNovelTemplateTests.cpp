@@ -7,6 +7,7 @@
 #include "StoryFlowTemplateTestKit.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/ButtonSlot.h"
 #include "Components/Image.h"
 #include "Components/StoryFlowComponent.h"
 #include "Components/TextBlock.h"
@@ -23,7 +24,8 @@
  * with a 1920x1080 backdrop and, for Mara, an 800x1200 portrait, made in memory as the parity build's pictures are
  * sized. It checks the parts where the Visual Novel build sheet's section 6 measures them at each parity state, the
  * pictures (section 4 and section 7 item 2), pictures the editor is still building when they are shown, story text
- * shown as written and cut after seven lines (Review Focus 4), the line shown whole while its options fade in (UE13),
+ * shown as written (Review Focus 4), the box growing upward for a long line, the line shown whole while its options
+ * fade in (UE13),
  * the stage at other widths, a narrow one included (ruling UP9), keys past the shown options (Review Focus 3), the
  * fills by pixel (ruling UP13) and the look the WBP sets. Its assets are checked by
  * StoryFlow.Templates.VisualNovel.Assets, with the other templates' assets.
@@ -37,6 +39,9 @@ namespace StoryFlowVisualNovelTemplateTests
 	/** The sheet's tolerance: 2 du, or 4 for the parts whose size follows a text */
 	constexpr double Exact = 2.0;
 	constexpr double TextSized = 4.0;
+
+	/** One line of the Line, Rubik Regular at 22 pt, as the editor measures it */
+	constexpr double LineHeight = 34.0;
 
 	/** The name plates Play measured: "Mara" and "Ren" in Rubik Bold at 20 pt, plus 36 du of padding */
 	constexpr double MaraPlate = 101.0;
@@ -130,30 +135,46 @@ namespace StoryFlowVisualNovelTemplateTests
 	}
 
 	/**
-	 * Expects the parts where the sheet's section 6 measures them at 1920 du: the Background and the TextBox always, the
-	 * Portrait when bPortrait, the plate PlateWidth wide (none for a negative PlateWidth), Rows option rows 45 du apart
-	 * growing up from y 734, Continue when bContinue, Back when bBack and Leave always (E7). A part not shown is absent.
+	 * The text box's height for Rows option rows under a one-line Line: 28 du of padding above and below its content,
+	 * which is the Line, then 14 du and the rows, 40 du tall and 4 apart, and at least 244 du tall
+	 */
+	double BoxHeightFor(const int32 Rows)
+	{
+		const double Content = LineHeight + (Rows > 0 ? 14.0 + 44.0 * Rows - 4.0 : 0.0);
+		return 56.0 + FMath::Max(244.0, Content);
+	}
+
+	/**
+	 * Expects the parts where the editor measures them at 1920 du: the Background and the TextBox always, 300 du tall
+	 * while its content fits and growing upward past that, the Portrait when bPortrait, the plate PlateWidth wide on the
+	 * box's top edge (none for a negative PlateWidth), the Line at the top of the box's content and under it Rows option
+	 * rows in a 900 du column 14 du below the Line, Continue at the box's bottom right when bContinue, Back at its top
+	 * right when bBack and Leave under Back always (E7). A part not shown is absent.
 	 */
 	void ExpectState(FAutomationTestBase& Test, const FTemplateRig& Rig, const FString& State, const bool bPortrait, const double PlateWidth,
 		const int32 Rows, const bool bContinue, const bool bBack)
 	{
 		Test.AddInfo(FString::Printf(TEXT("At the %s state:"), *State));
+		const double BoxHeight = BoxHeightFor(Rows);
+		const double Top = 1080.0 - BoxHeight;
+		const double ContentTop = Top + 28.0;
 		ExpectRect(Test, Rig, TEXT("Background"), 1920.0, FStoryFlowWheelRect{ 0.0, 0.0, 1920.0, 1080.0 }, Exact);
 		// The portrait's square stands on the frame's bottom edge
 		if (bPortrait) ExpectRect(Test, Rig, TEXT("Portrait"), 1920.0, FStoryFlowWheelRect{ 447.0, 54.0, 1026.0, 1026.0 }, Exact, false);
 		else ExpectAbsent(Test, Rig, TEXT("Portrait"), State);
-		ExpectRect(Test, Rig, TEXT("TextBox"), 1920.0, FStoryFlowWheelRect{ 0.0, 780.0, 1920.0, 300.0 }, Exact);
-		ExpectRect(Test, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 48.0, 808.0, 1768.0, 244.0 }, TextSized);
-		if (PlateWidth > 0.0) ExpectRect(Test, Rig, TEXT("Speaker"), 1920.0, FStoryFlowWheelRect{ 48.0, 758.0, PlateWidth, 44.0 }, TextSized);
+		ExpectRect(Test, Rig, TEXT("TextBox"), 1920.0, FStoryFlowWheelRect{ 0.0, Top, 1920.0, BoxHeight }, Exact);
+		ExpectRect(Test, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 48.0, ContentTop, 1768.0, LineHeight }, TextSized);
+		if (PlateWidth > 0.0) ExpectRect(Test, Rig, TEXT("Speaker"), 1920.0, FStoryFlowWheelRect{ 48.0, Top - 22.0, PlateWidth, 44.0 }, TextSized);
 		else ExpectAbsent(Test, Rig, TEXT("Speaker"), State);
 		if (Rows > 0)
 		{
-			const double Height = 45.0 * Rows - 5.0;
-			ExpectRect(Test, Rig, TEXT("Options"), 1920.0, FStoryFlowWheelRect{ 580.0, 734.0 - Height, 760.0, Height }, Exact);
+			const double Height = 44.0 * Rows - 4.0;
+			const double OptionsTop = ContentTop + LineHeight + 14.0;
+			ExpectRect(Test, Rig, TEXT("Options"), 1920.0, FStoryFlowWheelRect{ 48.0, OptionsTop, 900.0, Height }, Exact);
 			for (int32 Index = 0; Index < Rows; ++Index)
 			{
 				const FString Name = FString::Printf(TEXT("Option%d"), Index + 1);
-				ExpectRect(Test, Rig, *Name, 1920.0, FStoryFlowWheelRect{ 580.0, 734.0 - Height + 45.0 * Index, 760.0, 40.0 }, Exact);
+				ExpectRect(Test, Rig, *Name, 1920.0, FStoryFlowWheelRect{ 48.0, OptionsTop + 44.0 * Index, 900.0, 40.0 }, Exact);
 				// Hover reaches a row only through its Button, so the Button covers the whole row
 				const UStoryFlowTemplateOptionRow* Row = Cast<UStoryFlowTemplateOptionRow>(Rig.Template->FindPart(*Name));
 				if (Test.TestTrue(Name + TEXT(" is a row with a Button"), Row && Row->Button))
@@ -173,9 +194,9 @@ namespace StoryFlowVisualNovelTemplateTests
 		}
 		if (bContinue) ExpectRect(Test, Rig, TEXT("Continue"), 1920.0, FStoryFlowWheelRect{ 1840.0, 1020.0, 32.0, 32.0 }, Exact);
 		else ExpectAbsent(Test, Rig, TEXT("Continue"), State);
-		if (bBack) ExpectRect(Test, Rig, TEXT("Back"), 1920.0, FStoryFlowWheelRect{ 1840.0, 808.0, 32.0, 32.0 }, Exact);
+		if (bBack) ExpectRect(Test, Rig, TEXT("Back"), 1920.0, FStoryFlowWheelRect{ 1840.0, ContentTop, 32.0, 32.0 }, Exact);
 		else ExpectAbsent(Test, Rig, TEXT("Back"), State);
-		ExpectRect(Test, Rig, TEXT("Leave"), 1920.0, FStoryFlowWheelRect{ 1840.0, 856.0, 32.0, 32.0 }, Exact);
+		ExpectRect(Test, Rig, TEXT("Leave"), 1920.0, FStoryFlowWheelRect{ 1840.0, ContentTop + 48.0, 32.0, 32.0 }, Exact);
 	}
 
 	/** The brightest luma of the frame's pixels in [X0, X1) x [Y0, Y1) of a Width-pixel-wide frame */
@@ -428,30 +449,37 @@ bool FStoryFlowVisualNovelTextTest::RunTest(const FString& Parameters)
 	Rig.Show(State);
 	TestEqual(TEXT("with no text the first block starts the Line"), LineTextOf(Rig), FString(TEXT("A door creaks.\nSomewhere, a bell.")));
 
-	// A nine-line text shows seven lines and the Line cuts the rest, keeping its box (section 7, item 3)
+	// A nine-line text shows all nine lines: the box grows upward to hold them, its bottom on the stage's
 	State = First;
 	TArray<FString> Lines;
 	for (int32 Index = 1; Index <= 9; ++Index) Lines.Add(FString::Printf(TEXT("WWWWWWWW line %d"), Index));
 	State.Text = FString::Join(Lines, TEXT("\n"));
 	Rig.Show(State);
 	if (!Rig.Paint(1920.f)) return false;
-	ExpectRect(*this, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 48.0, 808.0, 1768.0, 244.0 }, TextSized);
+	const TOptional<FStoryFlowWheelRect> Grown = Rig.RectOf(TEXT("TextBox"));
+	if (!TestTrue(TEXT("the TextBox shows"), Grown.IsSet())) return false;
+	AddInfo(FString::Printf(TEXT("nine lines make the TextBox %.2f du tall"), Grown->H));
+	TestTrue(TEXT("nine lines grow the TextBox past 300 du"), Grown->H > 300.0 + 2.0);
+	TestEqual(TEXT("and it keeps its bottom on the stage's"), Grown->Y + Grown->H, 1080.0, Exact);
+	ExpectRect(*this, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 48.0, Grown->Y + 28.0, 1768.0, 9.0 * OneLine }, TextSized);
 	TArray<FColor> Pixels;
 	if (!TestTrue(TEXT("the nine lines draw at 1920x1080"), Rig.Draw(FIntPoint(1920, 1080), 1.f, &Pixels))) return false;
-	const int32 Seventh = FMath::RoundToInt(808.0 + 6.0 * OneLine);
-	const int32 Below = 808 + 244;
-	const int32 SeventhLuma = BrightestLuma(Pixels, 1920, 48, Seventh, 400, FMath::Min(Seventh + FMath::RoundToInt(OneLine), Below));
-	const int32 BelowLuma = BrightestLuma(Pixels, 1920, 48, Below, 400, 1080);
-	AddInfo(FString::Printf(TEXT("the seventh line's band reads luma %d, the box below the Line %d"), SeventhLuma, BelowLuma));
-	TestTrue(TEXT("the seventh line draws"), SeventhLuma > 128);
-	TestTrue(TEXT("and nothing draws below the Line's box"), BelowLuma < 32);
+	const int32 Ninth = FMath::RoundToInt(Grown->Y + 28.0 + 8.0 * OneLine);
+	const int32 NinthLuma = BrightestLuma(Pixels, 1920, 48, Ninth, 400, FMath::Min(Ninth + FMath::RoundToInt(OneLine), 1080));
+	AddInfo(FString::Printf(TEXT("the ninth line's band reads luma %d"), NinthLuma));
+	TestTrue(TEXT("the ninth line draws"), NinthLuma > 128);
 
 	// A word longer than the box breaks inside it, keeping the box
 	State.Text = FString::ChrN(300, TEXT('W'));
 	Rig.Show(State);
 	if (!Rig.Paint(1920.f)) return false;
 	TestTrue(TEXT("a 300-character word breaks onto more lines"), Line->GetDesiredSize().Y > 1.5f * OneLine);
-	ExpectRect(*this, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 48.0, 808.0, 1768.0, 244.0 }, TextSized);
+	const TOptional<FStoryFlowWheelRect> Broken = Rig.RectOf(TEXT("Line"));
+	if (TestTrue(TEXT("the broken word's Line shows"), Broken.IsSet()))
+	{
+		TestEqual(TEXT("and keeps the box's width: x"), Broken->X, 48.0, Exact);
+		TestEqual(TEXT("and keeps the box's width: width"), Broken->W, 1768.0, Exact);
+	}
 	return true;
 }
 
@@ -521,8 +549,9 @@ bool FStoryFlowVisualNovelStageTest::RunTest(const FString& Parameters)
 	const FPictures Pictures;
 	FTemplateRig Rig;
 	if (!ReadyAtThreeOptions(*this, Rig)) return false;
-	// UP9: on a 1080x1920 screen the stage is 607.5 du wide. The box, the plate, Back, Leave and Continue stay where W
-	// places them; the Portrait's square and the option list keep their size, centred, and run past the stage's edges
+	// UP9: on a 1080x1920 screen the stage is 607.5 du wide. The box, the plate, the Line, Back, Leave and Continue stay
+	// where W places them; the Portrait's square keeps its size, centred, running past the stage's edges, and the option
+	// list its 900 du at the Line's left while the box's content is that wide, narrowing to the content's width past that
 	for (const double Width : { 1440.0, 2520.0, 607.5, 1920.0 })
 	{
 		if (!ShowWithPictures(*this, Rig, Pictures, static_cast<float>(Width))) return false;
@@ -530,10 +559,11 @@ bool FStoryFlowVisualNovelStageTest::RunTest(const FString& Parameters)
 		ExpectRect(*this, Rig, TEXT("Background"), Width, FStoryFlowWheelRect{ 0.0, 0.0, Width, 1080.0 }, Exact);
 		ExpectRect(*this, Rig, TEXT("Portrait"), Width, FStoryFlowWheelRect{ Centre - 513.0, 54.0, 1026.0, 1026.0 }, Exact, false);
 		ExpectRect(*this, Rig, TEXT("TextBox"), Width, FStoryFlowWheelRect{ 0.0, 780.0, Width, 300.0 }, Exact);
-		ExpectRect(*this, Rig, TEXT("Line"), Width, FStoryFlowWheelRect{ 48.0, 808.0, Width - 152.0, 244.0 }, TextSized);
+		ExpectRect(*this, Rig, TEXT("Line"), Width, FStoryFlowWheelRect{ 48.0, 808.0, Width - 152.0, LineHeight }, TextSized);
 		ExpectRect(*this, Rig, TEXT("Speaker"), Width, FStoryFlowWheelRect{ 48.0, 758.0, MaraPlate, 44.0 }, TextSized);
-		ExpectRect(*this, Rig, TEXT("Options"), Width, FStoryFlowWheelRect{ Centre - 380.0, 604.0, 760.0, 130.0 }, Exact, Width >= 760.0);
-		ExpectRect(*this, Rig, TEXT("Option3"), Width, FStoryFlowWheelRect{ Centre - 380.0, 694.0, 760.0, 40.0 }, Exact, Width >= 760.0);
+		const double Column = FMath::Min(900.0, Width - 96.0);
+		ExpectRect(*this, Rig, TEXT("Options"), Width, FStoryFlowWheelRect{ 48.0, 856.0, Column, 128.0 }, Exact);
+		ExpectRect(*this, Rig, TEXT("Option3"), Width, FStoryFlowWheelRect{ 48.0, 944.0, Column, 40.0 }, Exact);
 		ExpectRect(*this, Rig, TEXT("Back"), Width, FStoryFlowWheelRect{ Width - 80.0, 808.0, 32.0, 32.0 }, Exact);
 		ExpectRect(*this, Rig, TEXT("Leave"), Width, FStoryFlowWheelRect{ Width - 80.0, 856.0, 32.0, 32.0 }, Exact);
 	}
@@ -641,10 +671,10 @@ bool FStoryFlowVisualNovelFillTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("the options line draws at 1920x1080"), Rig.Draw(FIntPoint(1920, 1080), 1.f, &Pixels))) return false;
 
 	// The story has no pictures, so the fills draw over black as a browser blends the sheet's colours (UP13): the box's
-	// #080a0ed1 reads (7, 8, 11) and an unlit row's #8291a266 (52, 58, 65); the stage above them stays clear
+	// #080a0ed1 reads (7, 8, 11) and an unlit row's #ffffff12 over it (25, 25, 28); the stage above them stays clear
 	ExpectPixel(*this, Pixels, 1920, 1000, 1066, FColor(7, 8, 11), TEXT("the TextBox"));
 	ExpectPixel(*this, Pixels, 1920, 1880, 790, FColor(7, 8, 11), TEXT("the TextBox's top right"));
-	ExpectPixel(*this, Pixels, 1920, 1320, 624, FColor(52, 58, 65), TEXT("Option1's right end, unlit"));
+	ExpectPixel(*this, Pixels, 1920, 900, 876, FColor(25, 25, 28), TEXT("Option1's right end, unlit"));
 	ExpectPixel(*this, Pixels, 1920, 1000, 300, FColor(0, 0, 0), TEXT("the stage above the options"));
 	// The plate is opaque #e2b04a
 	ExpectPixel(*this, Pixels, 1920, 52, 762, FColor(226, 176, 74), TEXT("the name plate's corner"));
@@ -659,12 +689,14 @@ bool FStoryFlowVisualNovelFillTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("the name draws dark on the plate (darkest luma %d, under 60)"), NameLuma), NameLuma < 60);
 	}
 
-	// The highlighted row wears the hover fill #8291a2a6: (85, 94, 105)
+	// The highlighted row wears the gold #e2b04a, the plate's
 	Rig.Template->PressKey(EKeys::Down);
 	if (!TestEqual(TEXT("Down highlights option 1"), Rig.Template->GetHighlight(), 0)) return false;
 	if (!TestTrue(TEXT("the highlighted row draws"), Rig.Draw(FIntPoint(1920, 1080), 1.f, &Pixels))) return false;
-	ExpectPixel(*this, Pixels, 1920, 1320, 624, FColor(85, 94, 105), TEXT("Option1's right end, highlighted"));
-	ExpectPixel(*this, Pixels, 1920, 1320, 669, FColor(52, 58, 65), TEXT("Option2's right end, unlit"));
+	ExpectPixel(*this, Pixels, 1920, 900, 876, FColor(226, 176, 74), TEXT("Option1's right end, highlighted"));
+	ExpectPixel(*this, Pixels, 1920, 900, 920, FColor(25, 25, 28), TEXT("Option2's right end, unlit"));
+	// and nothing draws past the 900 du column
+	ExpectPixel(*this, Pixels, 1920, 1000, 876, FColor(7, 8, 11), TEXT("the box right of Option1"));
 	return true;
 }
 
@@ -703,12 +735,12 @@ bool FStoryFlowVisualNovelLookTest::RunTest(const FString& Parameters)
 		{ TEXT("the plate's fill"), Plate->Background.TintColor.GetSpecifiedColor(), Srgb(0xe2b04aff) },
 		{ TEXT("the Line's text"), Line->GetColorAndOpacity().GetSpecifiedColor(), Srgb(0xf2f4f8ff) },
 		{ TEXT("the name's text"), SpeakerName->GetColorAndOpacity().GetSpecifiedColor(), Srgb(0x14171cff) },
-		{ TEXT("a row's normal fill"), Row->NormalFill, Srgb(0x8291a266) },
-		{ TEXT("a row's highlight fill"), Row->HighlightFill, Srgb(0x8291a2a6) },
-		{ TEXT("a row's disabled fill"), Row->DisabledFill, Srgb(0x8291a233) },
-		{ TEXT("a row's normal text"), Row->NormalText, Srgb(0xfcfdfeff) },
-		{ TEXT("a row's highlight text"), Row->HighlightText, Srgb(0xfcfdfeff) },
-		{ TEXT("a row's disabled text"), Row->DisabledText, Srgb(0xfcfdfe80) } };
+		{ TEXT("a row's normal fill"), Row->NormalFill, Srgb(0xffffff12) },
+		{ TEXT("a row's highlight fill"), Row->HighlightFill, Srgb(0xe2b04aff) },
+		{ TEXT("a row's disabled fill"), Row->DisabledFill, Srgb(0xffffff08) },
+		{ TEXT("a row's normal text"), Row->NormalText, Srgb(0xf2f4f8ff) },
+		{ TEXT("a row's highlight text"), Row->HighlightText, Srgb(0x14171cff) },
+		{ TEXT("a row's disabled text"), Row->DisabledText, Srgb(0xf2f4f866) } };
 	for (const FCase& Case : Cases)
 	{
 		TestTrue(FString::Printf(TEXT("%s is the sheet's %s, not %s"), Case.Name, *Case.Want.ToString(), *Case.Got.ToString()), Case.Got.Equals(Case.Want, 0.0005f));
@@ -719,14 +751,23 @@ bool FStoryFlowVisualNovelLookTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("the row class's own colour is white, %s"), *Default.ToString()), Default.Equals(FLinearColor::White));
 	}
 
-	// Fonts in points: the Line Rubik Regular 22, the name Rubik Bold 20, a row's label Rubik Regular 17
+	// Fonts in points: the Line Rubik Regular 22, the name Rubik Bold 20, a row's label Rubik Regular 18
 	const auto IsFont = [](const FSlateFontInfo& Font, const TCHAR* Name, const float Size)
 	{
 		return Font.FontObject && Font.FontObject->GetName() == Name && FMath::IsNearlyEqual(Font.Size, Size, 0.001f);
 	};
 	TestTrue(TEXT("the Line is Rubik Regular at 22 pt"), IsFont(Line->GetFont(), TEXT("Rubik_Regular"), 22.f));
 	TestTrue(TEXT("the name is Rubik Bold at 20 pt"), IsFont(SpeakerName->GetFont(), TEXT("Rubik_Bold"), 20.f));
-	TestTrue(TEXT("a row's label is Rubik Regular at 17 pt"), IsFont(Row->Label->GetFont(), TEXT("Rubik_Regular"), 17.f));
+	TestTrue(TEXT("a row's label is Rubik Regular at 18 pt"), IsFont(Row->Label->GetFont(), TEXT("Rubik_Regular"), 18.f));
+
+	// A row is a plain fill with no icon, its label 16 du in from either side
+	TestNull(TEXT("a row draws no icon"), Row->GetWidgetFromName(TEXT("Icon")));
+	if (const UButtonSlot* LabelSlot = Cast<UButtonSlot>(Row->Label->Slot); TestNotNull(TEXT("a row's label sits in its Button"), LabelSlot))
+	{
+		TestTrue(TEXT("16 du in from either side"), LabelSlot->GetPadding() == FMargin(16.f, 0.f, 16.f, 0.f));
+	}
+	const TOptional<FStoryFlowWheelRect> LabelRect = Rig.RectOf(TEXT("Option1"));
+	if (TestTrue(TEXT("Option1 shows"), LabelRect.IsSet())) TestEqual(TEXT("a row is 40 du tall"), LabelRect->H, 40.0, Exact);
 
 	// The Line wraps 4 du short of its box, at W - 156 (section 7, item 4); UTextLayoutWidget's Margin has no getter in 5.3
 	const FStructProperty* MarginProperty = FindFProperty<FStructProperty>(UTextLayoutWidget::StaticClass(), TEXT("Margin"));
@@ -745,6 +786,7 @@ bool FStoryFlowVisualNovelLookTest::RunTest(const FString& Parameters)
 	// No line fade and the options' 0.18 s, set in the WBP
 	TestEqual(TEXT("a new line shows at once"), Template->LineFadeDuration, 0.f);
 	TestEqual(TEXT("its options fade in over 0.18 s"), Template->OptionsFadeDuration, 0.18f, 0.0001f);
+	TestEqual(TEXT("its rows stand 4 du apart"), Template->RowGap, 4.f);
 	return true;
 }
 

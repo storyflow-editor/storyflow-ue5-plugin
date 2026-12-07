@@ -14,7 +14,8 @@ class UTexture2D;
 /**
  * The Visual Novel dialogue template of StoryFlow Editor's Library: the line's picture covering the stage, the
  * speaker's portrait standing on the text box, a dark text box across the bottom with the speaker's name plate on its
- * top edge, the options centred above the box, and Back, Leave and a Continue chevron at the box's right.
+ * top edge, the options inside the box under the line, and Back, Leave and a Continue chevron at the box's right. The
+ * box grows upward when the line and its options need more than its height.
  *
  * Its Widget Blueprint, WBP_Dialogue_VisualNovel, holds the look and this class the behaviour. Background shows the
  * line's image, centred and cropped to cover the stage, and hides without one. Portrait shows the speaker's image, fitted
