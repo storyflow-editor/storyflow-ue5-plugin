@@ -5,6 +5,9 @@
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
+#if WITH_EDITOR
+#include "TextureCompiler.h"
+#endif
 
 FString UStoryFlowVisualNovelWidget::LineTextOf(const FStoryFlowDialogueState& State)
 {
@@ -90,6 +93,12 @@ bool UStoryFlowVisualNovelWidget::ShowPicture(UImage* Image, UTexture2D* Texture
 		Image->SetVisibility(ESlateVisibility::Collapsed);
 		return false;
 	}
+#if WITH_EDITOR
+	// The editor builds a texture in the background, and until it is built the texture answers with the size of a
+	// 32 px stand-in: a picture the editor had not loaded yet would be sized as that square, and the Background cropped
+	// as one, until the next line. Its build is finished first. A packaged game loads its textures built
+	if (Texture->IsCompiling()) FTextureCompilingManager::Get().FinishCompilation({Texture});
+#endif
 	// SetBrushFromTexture keeps the old size for a texture it already shows, so the brush is built whole
 	FSlateBrush Brush;
 	Brush.DrawAs = ESlateBrushDrawType::Image;

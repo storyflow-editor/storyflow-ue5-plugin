@@ -12,6 +12,7 @@
 #include "Components/TextBlock.h"
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
+#include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "UI/Templates/StoryFlowVisualNovelWidget.h"
 #include "UObject/StrongObjectPtr.h"
@@ -21,10 +22,11 @@
  * parity story and painted at 1920 du. The story has no pictures, so each state is shown again through the rig's Show
  * with a 1920x1080 backdrop and, for Mara, an 800x1200 portrait, made in memory as the parity build's pictures are
  * sized. It checks the parts where the Visual Novel build sheet's section 6 measures them at each parity state, the
- * pictures (section 4 and section 7 item 2), story text shown as written and cut after seven lines (Review Focus 4),
- * the line shown whole while its options fade in (UE13), the stage at other widths, a narrow one included (ruling UP9),
- * keys past the shown options (Review Focus 3), the fills by pixel (ruling UP13) and the look the WBP sets. Its assets
- * are checked by StoryFlow.Templates.VisualNovel.Assets, with the other templates' assets.
+ * pictures (section 4 and section 7 item 2), pictures the editor is still building when they are shown, story text
+ * shown as written and cut after seven lines (Review Focus 4), the line shown whole while its options fade in (UE13),
+ * the stage at other widths, a narrow one included (ruling UP9), keys past the shown options (Review Focus 3), the
+ * fills by pixel (ruling UP13) and the look the WBP sets. Its assets are checked by
+ * StoryFlow.Templates.VisualNovel.Assets, with the other templates' assets.
  */
 namespace StoryFlowVisualNovelTemplateTests
 {
@@ -52,6 +54,45 @@ namespace StoryFlowVisualNovelTemplateTests
 		{
 		}
 	};
+
+	/**
+	 * Has the editor build textures in the background for as long as it lives, as it does unless a project's editor
+	 * settings turn that off, and puts the setting back after: a test of a picture still building must not depend on
+	 * the settings of the project it runs in.
+	 */
+	struct FBackgroundTextureBuilds
+	{
+		IConsoleVariable* const Setting = IConsoleManager::Get().FindConsoleVariable(TEXT("Editor.AsyncTextureCompilation"));
+		const int32 Before = Setting ? Setting->GetInt() : 0;
+
+		FBackgroundTextureBuilds()
+		{
+			if (Setting) Setting->SetWithCurrentPriority(1);
+		}
+
+		~FBackgroundTextureBuilds()
+		{
+			if (Setting) Setting->SetWithCurrentPriority(Before);
+		}
+	};
+
+	/**
+	 * A picture with a source and the settings the importer gives a story's pictures. Unlike TransientTexture's it goes
+	 * through the editor's texture build, as a picture loaded from its asset does.
+	 */
+	UTexture2D* BuiltTexture(const int32 Width, const int32 Height, const FColor Colour)
+	{
+		UTexture2D* Texture = NewObject<UTexture2D>(GetTransientPackage(), NAME_None, RF_Transient);
+		TArray<FColor> Texels;
+		Texels.Init(Colour, Width * Height);
+		Texture->Source.Init(Width, Height, 1, 1, TSF_BGRA8, reinterpret_cast<const uint8*>(Texels.GetData()));
+		Texture->CompressionSettings = TC_EditorIcon;
+		Texture->MipGenSettings = TMGS_NoMipmaps;
+		Texture->LODGroup = TEXTUREGROUP_UI;
+		Texture->SRGB = true;
+		Texture->UpdateResource();
+		return Texture;
+	}
 
 	/** A rig on LogCase with WBP_Dialogue_VisualNovel, started and painted at 1920 du. */
 	bool Ready(FAutomationTestBase& Test, FTemplateRig& Rig, const TCHAR* LogCase = TEXT("parity"))
@@ -288,6 +329,51 @@ bool FStoryFlowVisualNovelMediaTest::RunTest(const FString& Parameters)
 		const FBox2f Region = Background->GetBrush().GetUVRegion();
 		TestTrue(TEXT("on a 16:9 stage it draws whole"), Region.Min.Equals(FVector2f(0.f, 0.f), 0.001f) && Region.Max.Equals(FVector2f(1.f, 1.f), 0.001f));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowVisualNovelPicturesStillBuildingTest, "StoryFlow.Templates.VisualNovel.PicturesStillBuilding",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowVisualNovelPicturesStillBuildingTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowVisualNovelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!Ready(*this, Rig)) return false;
+	Rig.Template->PressKey(EKeys::SpaceBar);
+	if (!TestEqual(TEXT("Space reaches the speaker's line"), NodeOn(Rig), FString(Speaker))) return false;
+
+	// The component loads a line's pictures as it shows the line, and a picture the editor had not loaded yet is
+	// still building then: until it is built it answers with the size of the engine's stand-in, a 32 px square
+	const FBackgroundTextureBuilds InTheBackground;
+	const TStrongObjectPtr<UTexture2D> Backdrop(BuiltTexture(1920, 1080, FColor(40, 60, 90)));
+	const TStrongObjectPtr<UTexture2D> Mara(BuiltTexture(800, 1200, FColor(200, 170, 150)));
+	if (!TestTrue(TEXT("the backdrop is still building when it is shown"), Backdrop->IsCompiling())
+		|| !TestTrue(TEXT("the portrait is still building when it is shown"), Mara->IsCompiling()))
+	{
+		return false;
+	}
+	FStoryFlowDialogueState State = Rig.W.Component->GetCurrentDialogue();
+	State.Image = Backdrop.Get();
+	State.Character.Image = Mara.Get();
+	Rig.Show(State);
+
+	// The backdrop covers a 4:3 stage as the 16:9 picture it is, an eighth cropped from each side, and not as a square
+	if (!Rig.Paint(1440.f)) return false;
+	const UImage* Background = Cast<UImage>(Rig.Template->FindPart(TEXT("Background")));
+	if (TestNotNull(TEXT("the Background is an image"), Background))
+	{
+		const FBox2f Region = Background->GetBrush().GetUVRegion();
+		TestEqual(TEXT("the backdrop draws from an eighth in"), Region.Min.X, 0.125f, 0.001f);
+		TestEqual(TEXT("to an eighth from its right edge"), Region.Max.X, 0.875f, 0.001f);
+		TestEqual(TEXT("its whole height: top"), Region.Min.Y, 0.f, 0.001f);
+		TestEqual(TEXT("its whole height: bottom"), Region.Max.Y, 1.f, 0.001f);
+	}
+
+	// The tall portrait fills its square's height at its own shape, and not the whole square (section 3, Portrait)
+	if (!Rig.Paint(1920.f)) return false;
+	ExpectRect(*this, Rig, TEXT("PortraitImage"), 1920.0, FStoryFlowWheelRect{ 618.0, 179.0, 684.0, 1026.0 }, Exact, false);
 	return true;
 }
 
