@@ -148,8 +148,8 @@ namespace StoryFlowVisualNovelTemplateTests
 	 * Expects the parts where the editor measures them at 1920 du: the Background and the TextBox always, 300 du tall
 	 * while its content fits and growing upward past that, the Portrait when bPortrait, the plate PlateWidth wide on the
 	 * box's top edge (none for a negative PlateWidth), the Line at the top of the box's content and under it Rows option
-	 * rows in a 900 du column 14 du below the Line, Continue at the box's bottom right when bContinue, Back at its top
-	 * right when bBack and Leave under Back always (E7). A part not shown is absent.
+	 * rows in a 900 du column 14 du below the Line, Continue at the box's bottom right when bContinue, Leave at its top
+	 * right always (E7) and Back under Leave when bBack. A part not shown is absent.
 	 */
 	void ExpectState(FAutomationTestBase& Test, const FTemplateRig& Rig, const FString& State, const bool bPortrait, const double PlateWidth,
 		const int32 Rows, const bool bContinue, const bool bBack)
@@ -194,9 +194,9 @@ namespace StoryFlowVisualNovelTemplateTests
 		}
 		if (bContinue) ExpectRect(Test, Rig, TEXT("Continue"), 1920.0, FStoryFlowWheelRect{ 1840.0, 1020.0, 32.0, 32.0 }, Exact);
 		else ExpectAbsent(Test, Rig, TEXT("Continue"), State);
-		if (bBack) ExpectRect(Test, Rig, TEXT("Back"), 1920.0, FStoryFlowWheelRect{ 1840.0, ContentTop, 32.0, 32.0 }, Exact);
+		if (bBack) ExpectRect(Test, Rig, TEXT("Back"), 1920.0, FStoryFlowWheelRect{ 1840.0, ContentTop + 48.0, 32.0, 32.0 }, Exact);
 		else ExpectAbsent(Test, Rig, TEXT("Back"), State);
-		ExpectRect(Test, Rig, TEXT("Leave"), 1920.0, FStoryFlowWheelRect{ 1840.0, ContentTop + 48.0, 32.0, 32.0 }, Exact);
+		ExpectRect(Test, Rig, TEXT("Leave"), 1920.0, FStoryFlowWheelRect{ 1840.0, ContentTop, 32.0, 32.0 }, Exact);
 	}
 
 	/** The brightest luma of the frame's pixels in [X0, X1) x [Y0, Y1) of a Width-pixel-wide frame */
@@ -549,7 +549,7 @@ bool FStoryFlowVisualNovelStageTest::RunTest(const FString& Parameters)
 	const FPictures Pictures;
 	FTemplateRig Rig;
 	if (!ReadyAtThreeOptions(*this, Rig)) return false;
-	// UP9: on a 1080x1920 screen the stage is 607.5 du wide. The box, the plate, the Line, Back, Leave and Continue stay
+	// UP9: on a 1080x1920 screen the stage is 607.5 du wide. The box, the plate, the Line, Leave, Back and Continue stay
 	// where W places them; the Portrait's square keeps its size, centred, running past the stage's edges, and the option
 	// list its 900 du at the Line's left while the box's content is that wide, narrowing to the content's width past that
 	for (const double Width : { 1440.0, 2520.0, 607.5, 1920.0 })
@@ -564,8 +564,8 @@ bool FStoryFlowVisualNovelStageTest::RunTest(const FString& Parameters)
 		const double Column = FMath::Min(900.0, Width - 96.0);
 		ExpectRect(*this, Rig, TEXT("Options"), Width, FStoryFlowWheelRect{ 48.0, 856.0, Column, 128.0 }, Exact);
 		ExpectRect(*this, Rig, TEXT("Option3"), Width, FStoryFlowWheelRect{ 48.0, 944.0, Column, 40.0 }, Exact);
-		ExpectRect(*this, Rig, TEXT("Back"), Width, FStoryFlowWheelRect{ Width - 80.0, 808.0, 32.0, 32.0 }, Exact);
-		ExpectRect(*this, Rig, TEXT("Leave"), Width, FStoryFlowWheelRect{ Width - 80.0, 856.0, 32.0, 32.0 }, Exact);
+		ExpectRect(*this, Rig, TEXT("Back"), Width, FStoryFlowWheelRect{ Width - 80.0, 856.0, 32.0, 32.0 }, Exact);
+		ExpectRect(*this, Rig, TEXT("Leave"), Width, FStoryFlowWheelRect{ Width - 80.0, 808.0, 32.0, 32.0 }, Exact);
 	}
 	// Continue shows on the next line, at the narrow stage's right edge too
 	Rig.Template->FinishReveal();
