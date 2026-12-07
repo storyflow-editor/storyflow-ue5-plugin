@@ -10,7 +10,10 @@ struct FStoryFlowWheelRect
 	double X = 0, Y = 0, W = 0, H = 0;
 };
 
-/** A shape on the wheel, a section of the ring or a leader line: its bounding box and its outline in that box */
+/**
+ * A shape on the wheel, a section of the ring, a leader line or a leader's edge: its bounding box and its outline in that
+ * box
+ */
 struct FStoryFlowWheelShape
 {
 	FStoryFlowWheelRect Box;
@@ -29,11 +32,15 @@ struct FStoryFlowWheelLabel
 	FString Align;
 };
 
-/** A slot's segment of the ring with its label and the leader line from the segment to the label */
+/**
+ * A slot's segment of the ring with its label, the leader line from the segment to the label and that line's dark Edge,
+ * the same line FEdge::Width wider on each side and longer at its end
+ */
 struct FStoryFlowWheelSlot : FStoryFlowWheelShape
 {
 	FStoryFlowWheelLabel Label;
 	FStoryFlowWheelShape Leader;
+	FStoryFlowWheelShape Edge;
 };
 
 /** The wheel FStoryFlowWheelLayout::Compute gives for one size */
@@ -79,7 +86,10 @@ struct FStoryFlowWheelShade
 	FStoryFlowWheelGradient Light;
 };
 
-/** A rim's line: the ring about Centre between the ellipse of radii Outer and the one of radii Inner inside it */
+/**
+ * A rim's line, or the line round the back: the ring about Centre between the ellipse of radii Outer and the one of
+ * radii Inner inside it
+ */
 struct FStoryFlowWheelRimLine
 {
 	FVector2D Centre = FVector2D::ZeroVector;
@@ -172,6 +182,23 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 			static constexpr double Dark = 0.45;
 			static constexpr double DarkTo = 1.16;
 		};
+
+		/**
+		 * WHEEL.BACK and WHEEL.EDGE, which keep the wheel readable over a light scene and leave it as it is over a dark
+		 * one. The back lies under the whole ring and its hub, black at FBack::Alpha inside the outer edge's ellipse
+		 * (BackRect, BackColor). The edge is a line, black at FEdge::Alpha and FEdge::Width wide (EdgeColor): round the
+		 * back, just outside the ring's outer edge, and along both sides of each leader line and past its end.
+		 */
+		struct FBack
+		{
+			static constexpr double Alpha = 0.55;
+		};
+
+		struct FEdge
+		{
+			static constexpr double Width = 1.5;
+			static constexpr double Alpha = 0.8;
+		};
 	};
 
 	/**
@@ -205,9 +232,9 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 
 	/**
 	 * The wheel in a widget of Width by Height, its labels Gap after their leader lines. Cx and Cy are the ring's centre,
-	 * Hy the raised hub's centre's y and Outer and Inner the two radii. Slots holds each slot's segment with its label and
-	 * leader line by slot name; a segment's outline runs along the outer arc about the ring's centre and back along the
-	 * inner one about the hub's. Stretches holds the top and bottom stretches the same way.
+	 * Hy the raised hub's centre's y and Outer and Inner the two radii. Slots holds each slot's segment with its label,
+	 * leader line and that line's edge by slot name; a segment's outline runs along the outer arc about the ring's centre
+	 * and back along the inner one about the hub's. Stretches holds the top and bottom stretches the same way.
 	 */
 	static FStoryFlowWheelGeometry Compute(double Width, double Height, double Gap);
 
@@ -232,6 +259,29 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 	 * The runtime falls back to FHub::Color at both ends for a fill that isn't a hex colour; every FColor here counts.
 	 */
 	static TPair<FColor, FColor> HubFill(FColor Fill);
+
+	/**
+	 * The back on G, as wheelBackCss places it: the box of the outer edge's ellipse about the ring's centre (Cx, Cy),
+	 * squashed to Tilt and grown by FEdge::Width on every side. The runtime fills it within the outer edge's ellipse and
+	 * draws the edge's line inside the box round that fill (BackLine), so the line lies just outside the ring and the
+	 * two never overlap.
+	 */
+	static FStoryFlowWheelRect BackRect(const FStoryFlowWheelGeometry& G);
+
+	/**
+	 * The line round the back on G: the ring between the ellipse of BackRect and the outer edge's ellipse FEdge::Width
+	 * inside it, as the runtime's border drawn inward in its box lies. The back's fill is the ellipse of its Inner radii.
+	 */
+	static FStoryFlowWheelRimLine BackLine(const FStoryFlowWheelGeometry& G);
+
+	/** The back's fill: black at FBack::Alpha, to the nearest 255th */
+	static FColor BackColor();
+
+	/**
+	 * The line round the back and each leader's edge: black at FEdge::Alpha, to the nearest 255th, the same in every
+	 * state
+	 */
+	static FColor EdgeColor();
 
 	/**
 	 * The hub on G: the box of the inner edge's ellipse about the hub's centre (Cx, Hy), squashed to Tilt, which
@@ -275,8 +325,8 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 	static FStoryFlowWheelShade Shade(const FStoryFlowWheelGeometry& G, const FStoryFlowWheelRect& ShapeBox);
 
 	/**
-	 * Shape's outline on the widget, a slot's segment, a stretch or a leader line: its points moved to its box's place,
-	 * as wheelSegmentCss places the shape at its box and clips it to its outline
+	 * Shape's outline on the widget, a slot's segment, a stretch, a leader line or a leader's edge: its points moved to its
+	 * box's place, as wheelSegmentCss places the shape at its box and clips it to its outline
 	 */
 	static TArray<FVector2D> Placed(const FStoryFlowWheelShape& Shape);
 

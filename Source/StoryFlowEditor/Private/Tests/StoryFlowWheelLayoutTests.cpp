@@ -404,6 +404,7 @@ namespace StoryFlowWheelLayoutTests
 				.With(TEXT("align"), StringJson(Slot.Label.Align))
 				.Json())
 			.With(TEXT("leader"), ShapeJson(Slot.Leader))
+			.With(TEXT("edge"), ShapeJson(Slot.Edge))
 			.Json();
 	}
 
@@ -450,6 +451,10 @@ namespace StoryFlowWheelLayoutTests
 				.With(TEXT("inner"), NumberJson(G.Inner))
 				.With(TEXT("slots"), Slots.Json())
 				.With(TEXT("stretches"), Stretches.Json())
+				.Json())
+			.With(TEXT("back"), FObjectJson()
+				.With(TEXT("box"), RectJson(FLayout::BackRect(G)))
+				.With(TEXT("edge"), NumberJson(FLayout::FWheel::FEdge::Width))
 				.Json())
 			.With(TEXT("hub"), RectJson(FLayout::HubRect(G)))
 			.With(TEXT("rims"), FObjectJson()
@@ -525,6 +530,13 @@ namespace StoryFlowWheelLayoutTests
 				.With(TEXT("DARK"), NumberJson(FWheel::FShade::Dark))
 				.With(TEXT("DARK_TO"), NumberJson(FWheel::FShade::DarkTo))
 				.Json())
+			.With(TEXT("BACK"), FObjectJson()
+				.With(TEXT("ALPHA"), NumberJson(FWheel::FBack::Alpha))
+				.Json())
+			.With(TEXT("EDGE"), FObjectJson()
+				.With(TEXT("WIDTH"), NumberJson(FWheel::FEdge::Width))
+				.With(TEXT("ALPHA"), NumberJson(FWheel::FEdge::Alpha))
+				.Json())
 			.Json();
 	}
 
@@ -560,7 +572,7 @@ bool FStoryFlowWheelLayoutGoldenTest::RunTest(const FString&)
 		return false;
 	}
 	FGoldenCheck Check;
-	Check.HoldKeys(TEXT("the golden"), Golden, {TEXT("source"), TEXT("WHEEL"), TEXT("WHEEL_POINTER"), TEXT("slots"), TEXT("angles"), TEXT("turns"), TEXT("leaderColors"), TEXT("hubFills"), TEXT("cases")});
+	Check.HoldKeys(TEXT("the golden"), Golden, {TEXT("source"), TEXT("WHEEL"), TEXT("WHEEL_POINTER"), TEXT("slots"), TEXT("angles"), TEXT("turns"), TEXT("leaderColors"), TEXT("hubFills"), TEXT("dark"), TEXT("cases")});
 	Check.Compare(TEXT("source"), StringJson(TEXT("src/renderer/runtime/runtime-layout.js")), FieldOf(Golden, TEXT("source")));
 	TestTrue(TEXT("the golden has cases"), ItemsOf(FieldOf(Golden, TEXT("cases"))).Num() > 0);
 	Check.Pass(*this);
@@ -708,6 +720,26 @@ bool FStoryFlowWheelLayoutHubFillsTest::RunTest(const FString&)
 		Check.SameColor(Label + TEXT(".near"), Fills.Value, Check.RgbaAt(Label + TEXT(".near"), FieldOf(Expected, TEXT("near"))));
 	}
 	TestTrue(TEXT("the golden has a hex fill to compare"), HexFills > 0);
+	Check.Pass(*this);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWheelLayoutDarkTest, "StoryFlow.Templates.WheelLayout.DarkColoursAreTheGoldens", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStoryFlowWheelLayoutDarkTest::RunTest(const FString&)
+{
+	using namespace StoryFlowWheelLayoutTests;
+	const TSharedPtr<FJsonValue> Golden = ReadGolden();
+	if (!TestTrue(TEXT("the golden reads"), Golden.IsValid()))
+	{
+		return false;
+	}
+	// The back's fill, the line round it and a leader's edge, the last two in the one edge colour
+	FGoldenCheck Check;
+	const TSharedPtr<FJsonValue> Dark = FieldOf(Golden, TEXT("dark"));
+	Check.HoldKeys(TEXT("dark"), Dark, {TEXT("back"), TEXT("backEdge"), TEXT("leaderEdge")});
+	Check.SameColor(TEXT("BackColor()"), FLayout::BackColor(), Check.RgbaAt(TEXT("dark.back"), FieldOf(Dark, TEXT("back"))));
+	Check.SameColor(TEXT("EdgeColor() round the back"), FLayout::EdgeColor(), Check.RgbaAt(TEXT("dark.backEdge"), FieldOf(Dark, TEXT("backEdge"))));
+	Check.SameColor(TEXT("EdgeColor() along a leader"), FLayout::EdgeColor(), Check.RgbaAt(TEXT("dark.leaderEdge"), FieldOf(Dark, TEXT("leaderEdge"))));
 	Check.Pass(*this);
 	return true;
 }

@@ -36,7 +36,7 @@ namespace StoryFlowWheelPrivate
 	{
 		return A.NormalFill == B.NormalFill && A.HighlightFill == B.HighlightFill && A.DisabledFill == B.DisabledFill && A.ShadeLight == B.ShadeLight
 			&& A.ShadeDark == B.ShadeDark && A.HubFar == B.HubFar && A.HubNear == B.HubNear && A.NormalLeader == B.NormalLeader
-			&& A.HighlightLeader == B.HighlightLeader && A.Pointer == B.Pointer;
+			&& A.HighlightLeader == B.HighlightLeader && A.Pointer == B.Pointer && A.BackFill == B.BackFill && A.EdgeColor == B.EdgeColor;
 	}
 
 	/** Adds triangles to a mesh */
@@ -166,7 +166,7 @@ namespace StoryFlowWheelPrivate
 		Shade(Mesher, Outline, Corner, ShadeOf.Dark, Look.ShadeDark);
 	}
 
-	/** A leader line: its outline is the two sides of a line bent once, start, bend and end, then back */
+	/** A leader line or its edge: its outline is the two sides of a line bent once, start, bend and end, then back */
 	void Leader(FMesher& Mesher, const FStoryFlowWheelShape& Shape, const FLinearColor& Color)
 	{
 		const TArray<FVector2D> Outline = FStoryFlowWheelLayout::Placed(Shape);
@@ -229,6 +229,21 @@ namespace StoryFlowWheelPrivate
 	}
 
 	/**
+	 * The back under everything else: the fill, a fan within the line's inner ellipse, then the line, the ring between
+	 * that ellipse and its outer one. Both go round the same points, so the fill ends where the line starts and no pixel
+	 * is darkened twice.
+	 */
+	void Back(FMesher& Mesher, const FStoryFlowWheelRimLine& Line, const FLinearColor& Fill, const FLinearColor& Edge)
+	{
+		const FColor Inside = Ink(Fill);
+		for (int32 Point = 0; Point < EllipsePoints; ++Point)
+		{
+			Mesher.Triangle(Line.Centre, Line.Centre + Around(Point) * Line.Inner, Line.Centre + Around(Point + 1) * Line.Inner, Inside);
+		}
+		Rim(Mesher, Line, Edge);
+	}
+
+	/**
 	 * The pointer in Color: the rest circle, shrinking and fading as the arrow comes out, then the arrow, turned to Turn
 	 * and slid out along it in the ring's tilted plane, Slide of the way out
 	 */
@@ -285,12 +300,14 @@ FStoryFlowWheelMesh BuildWheelMesh(const FStoryFlowWheelGeometry& G, const FStor
 	const TOptional<TArray<FString>> Taken = FStoryFlowWheelLayout::Slots(Count);
 	if (Count <= 0 || !Taken.IsSet()) return Mesh;
 	FMesher Mesher{ Mesh };
+	Back(Mesher, FStoryFlowWheelLayout::BackLine(G), Look.BackFill, Look.EdgeColor);
 	for (int32 Index = 0; Index < Taken->Num(); ++Index)
 	{
 		const FStoryFlowWheelSlot* Place = G.Slots.Find((*Taken)[Index]);
 		if (!Place) continue;
 		const bool bLit = Index == Highlight;
 		Section(Mesher, G, *Place, bLit ? Look.HighlightFill : Look.NormalFill, Look);
+		Leader(Mesher, Place->Edge, Look.EdgeColor);
 		Leader(Mesher, Place->Leader, bLit ? Look.HighlightLeader : Look.NormalLeader);
 	}
 	for (const TCHAR* Name : AllSlots)
@@ -330,6 +347,10 @@ UStoryFlowWheel::UStoryFlowWheel(const FObjectInitializer& ObjectInitializer)
 	HighlightLeader = FLinearColor::White;
 	NormalText = FLinearColor(0.75f, 0.75f, 0.75f);
 	HighlightText = FLinearColor::White;
+	// The editor's own dark, which no Widget Blueprint needs to set, so every wheel reads over a light scene with no
+	// resave
+	BackFill = FLinearColor::FromSRGBColor(FStoryFlowWheelLayout::BackColor());
+	EdgeColor = FLinearColor::FromSRGBColor(FStoryFlowWheelLayout::EdgeColor());
 }
 
 TSharedRef<SWidget> UStoryFlowWheel::RebuildWidget()
@@ -365,6 +386,8 @@ FStoryFlowWheelLook UStoryFlowWheel::GetLook() const
 	Look.HighlightLeader = HighlightLeader;
 	// UP7: the pointer wears the hover text colour
 	Look.Pointer = HighlightText;
+	Look.BackFill = BackFill;
+	Look.EdgeColor = EdgeColor;
 	return Look;
 }
 

@@ -13,7 +13,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FStoryFlowWheelSegmentEvent, int32 /* Index 
 
 /**
  * The colours a wheel draws in, as UStoryFlowWheel's properties give them: the segments' fills by state, the shade's
- * light and dark, the hub's far and near ends, the leaders by state and the pointer
+ * light and dark, the hub's far and near ends, the leaders by state, the pointer, the back's fill and the edge, the line
+ * round the back and along each leader
  */
 struct FStoryFlowWheelLook
 {
@@ -27,6 +28,8 @@ struct FStoryFlowWheelLook
 	FLinearColor NormalLeader = FLinearColor::White;
 	FLinearColor HighlightLeader = FLinearColor::White;
 	FLinearColor Pointer = FLinearColor::White;
+	FLinearColor BackFill = FLinearColor::Black;
+	FLinearColor EdgeColor = FLinearColor::Black;
 };
 
 /** A wheel as triangles: Positions in du from the wheel's top left, a Color per position in sRGB and Indices by threes */
@@ -39,9 +42,10 @@ struct FStoryFlowWheelMesh
 
 /**
  * The wheel G draws in Look with Count options, the one at Highlight lit (-1 for none), in the order of the Wheel build
- * sheet's section 4.2: each option's segment, its shade and its leader; the unused slots and the two stretches in the
- * disabled fill with their shade; the hub; the outer rim, then the inner one, in the normal fill; then the pointer, its
- * rest circle and its arrow, turned to PointerTurn degrees. PointerOpacity is how far the arrow is out, 0 at rest to 1
+ * sheet's section 4.2 as its changes of 2026-12-07 amend it: the back's fill, then the line round it; each option's
+ * segment, its shade, its leader's edge and its leader; the unused slots and the two stretches in the disabled fill with
+ * their shade and no edge; the hub; the outer rim, then the inner one, in the normal fill; then the pointer, its rest
+ * circle and its arrow, turned to PointerTurn degrees. PointerOpacity is how far the arrow is out, 0 at rest to 1
  * out at full strength, as the arrow's opacity runs with it. No options or more than six draw nothing.
  */
 STORYFLOWRUNTIME_API FStoryFlowWheelMesh BuildWheelMesh(const FStoryFlowWheelGeometry& G, const FStoryFlowWheelLook& Look, int32 Count,
@@ -59,8 +63,10 @@ STORYFLOWRUNTIME_API FStoryFlowWheelMesh BuildWheelMesh(const FStoryFlowWheelGeo
  *
  * Every colour is a property but the rims' and the pointer's: the rims draw in NormalFill and the pointer in
  * HighlightText, as StoryFlow Editor's Play draws them (ruling UP7). The class's own colours are distinct neutral
- * greys, so an uncoloured wheel still shows its highlight; WBP_Dialogue_Wheel sets the sheet's sRGB as authored. An
- * option chooses on a click: a press over it takes the mouse, and a release over the same option clicks it.
+ * greys, so an uncoloured wheel still shows its highlight; WBP_Dialogue_Wheel sets the sheet's sRGB as authored. Only
+ * BackFill and EdgeColor are the editor's own by default, its black at FBack::Alpha and FEdge::Alpha, so every wheel
+ * reads over a light scene. An option chooses on a click: a press over it takes the mouse, and a release over the same
+ * option clicks it.
  */
 UCLASS()
 class STORYFLOWRUNTIME_API UStoryFlowWheel : public UWidget
@@ -105,6 +111,14 @@ public:
 	/** The highlighted option's leader line */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Wheel")
 	FLinearColor HighlightLeader;
+
+	/** The back under the whole ring and its hub, which keeps the wheel readable over a light scene */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Wheel")
+	FLinearColor BackFill;
+
+	/** The line round the back and along each leader line, the same in every state */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Wheel")
+	FLinearColor EdgeColor;
 
 	/** An option's label with no highlight */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Wheel")

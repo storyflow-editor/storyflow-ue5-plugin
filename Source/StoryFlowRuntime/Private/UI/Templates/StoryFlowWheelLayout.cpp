@@ -109,12 +109,11 @@ namespace StoryFlowWheelLayoutPrivate
 
 	/**
 	 * A leader line on the Side (1 right, -1 left) from S to its bend B and on to its end E. It is the outline of a line
-	 * FLeader::Width wide: half that, H, along each step's normal N at its ends, mitred at the bend by
-	 * H (N1 + N2) / (1 + N1 . N2). A leader never turns back on itself, so that never divides by 0.
+	 * 2 H wide: H along each step's normal N at its ends, mitred at the bend by H (N1 + N2) / (1 + N1 . N2). A leader
+	 * never turns back on itself, so that never divides by 0.
 	 */
-	FStoryFlowWheelShape Leader(const FVector2D& S, const FVector2D& B, const FVector2D& E, const double Side)
+	FStoryFlowWheelShape Leader(const FVector2D& S, const FVector2D& B, const FVector2D& E, const double Side, const double H)
 	{
-		const double H = FWheel::FLeader::Width / 2;
 		const FVector2D D1 = Direction(S, B, Side), D2 = Direction(B, E, Side);
 		const FVector2D N1(-D1.Y, D1.X), N2(-D2.Y, D2.X);
 		const double K = H / (1 + N1.X * N2.X + N1.Y * N2.Y);
@@ -179,7 +178,8 @@ FStoryFlowWheelGeometry FStoryFlowWheelLayout::Compute(const double Width, const
 		Part.Label = Side == 1
 			? FStoryFlowWheelLabel{Px3(Edge), LabelY, Px3(FMath::Max(0.0, Width - Edge)), TEXT("left")}
 			: FStoryFlowWheelLabel{0, LabelY, Px3(FMath::Max(0.0, Edge)), TEXT("right")};
-		Part.Leader = Leader(Start, Bend, End, Side);
+		Part.Leader = Leader(Start, Bend, End, Side, FWheel::FLeader::Width / 2);
+		Part.Edge = Leader(Start, Bend, FVector2D(End.X + Side * FWheel::FEdge::Width, End.Y), Side, FWheel::FLeader::Width / 2 + FWheel::FEdge::Width);
 		G.Slots.Add(Slot, MoveTemp(Part));
 	}
 	for (const FAngles& Stretch : StretchAngles)
@@ -221,6 +221,30 @@ TPair<FColor, FColor> FStoryFlowWheelLayout::HubFill(const FColor Fill)
 	return TPair<FColor, FColor>(
 		FColor(Hub.R, Hub.G, Hub.B, static_cast<uint8>(FMath::RoundToInt(FWheel::FHub::Far * 255))),
 		FColor(Fill.R, Fill.G, Fill.B, static_cast<uint8>(FMath::RoundToInt(FWheel::FHub::Near * 255))));
+}
+
+FStoryFlowWheelRect FStoryFlowWheelLayout::BackRect(const FStoryFlowWheelGeometry& G)
+{
+	using namespace StoryFlowWheelLayoutPrivate;
+	const double W = FWheel::FEdge::Width, R = G.Outer;
+	return {Px3(G.Cx - R - W), Px3(G.Cy - FWheel::Tilt * R - W), Px3(2 * (R + W)), Px3(2 * (FWheel::Tilt * R + W))};
+}
+
+FStoryFlowWheelRimLine FStoryFlowWheelLayout::BackLine(const FStoryFlowWheelGeometry& G)
+{
+	const FStoryFlowWheelRect Box = BackRect(G);
+	const FVector2D Outer(Box.W / 2, Box.H / 2);
+	return {FVector2D(Box.X + Box.W / 2, Box.Y + Box.H / 2), Outer, Outer - FVector2D(FWheel::FEdge::Width, FWheel::FEdge::Width)};
+}
+
+FColor FStoryFlowWheelLayout::BackColor()
+{
+	return FColor(0, 0, 0, static_cast<uint8>(FMath::RoundToInt(FWheel::FBack::Alpha * 255)));
+}
+
+FColor FStoryFlowWheelLayout::EdgeColor()
+{
+	return FColor(0, 0, 0, static_cast<uint8>(FMath::RoundToInt(FWheel::FEdge::Alpha * 255)));
 }
 
 FStoryFlowWheelRect FStoryFlowWheelLayout::HubRect(const FStoryFlowWheelGeometry& G)
