@@ -11,6 +11,7 @@
 #include "Engine/Texture2D.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "TextureCompiler.h"
 #include "UI/Templates/StoryFlowDialogueWheelWidget.h"
 #include "UI/Templates/StoryFlowLogEntryText.h"
 #include "UI/Templates/StoryFlowSideLogWidget.h"
@@ -184,7 +185,10 @@ bool FStoryFlowTemplateAssetsImagesTest::RunTest(const FString& Parameters)
 		{
 			continue;
 		}
-		Texture->FinishCachePlatformData();
+		// Textures build in the background unless the project's editor settings turn that off, and one just loaded
+		// answers with the mips and size of a 32 px stand-in until the texture compiler has put the texture's own
+		// resource in. FinishCachePlatformData() ends the build and leaves the stand-in, so the compiler does the wait
+		FTextureCompilingManager::Get().FinishCompilation({Texture});
 		// 48, 24, 12, 6, 3 and 1: a full chain for the icons, one level for the rest
 		const int32 Mips = Image.bMips ? FMath::FloorLog2(Image.Width) + 1 : 1;
 		TestEqual(What + TEXT(" built mips"), Texture->GetNumMips(), Mips);
