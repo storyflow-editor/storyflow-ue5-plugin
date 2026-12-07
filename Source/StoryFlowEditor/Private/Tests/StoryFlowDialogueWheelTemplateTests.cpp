@@ -8,7 +8,10 @@
 #include "Components/Button.h"
 #include "Components/StoryFlowComponent.h"
 #include "Components/TextBlock.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
+#include "Rendering/SlateRenderer.h"
 #include "UI/Templates/StoryFlowDialogueWheelWidget.h"
 #include "UI/Templates/StoryFlowWheel.h"
 
@@ -16,8 +19,9 @@
  * The Dialogue Wheel template's Widget Blueprint, WBP_Dialogue_Wheel, bound to a real component on the fixture's parity
  * story and painted at 1920 du: its parts where the Wheel build sheet's section 6 measures them at each parity state,
  * 32 du lower as the sheet's changes of 2026-12-07 move them, the wheel's hit testing, pointer and mesh (section 4),
- * the list past six options (section 4.8), the stage at other widths, the normal fill by pixel (ruling UP13) and the
- * text outline. Its assets are checked by StoryFlow.Templates.DialogueWheel.Assets, with the other templates' assets.
+ * the list past six options (section 4.8), the stage at other widths, the normal fill by pixel (ruling UP13), the
+ * text outline and the room it takes. Its assets are checked by StoryFlow.Templates.DialogueWheel.Assets, with the
+ * other templates' assets.
  */
 namespace StoryFlowDialogueWheelTemplateTests
 {
@@ -174,24 +178,98 @@ namespace StoryFlowDialogueWheelTemplateTests
 		return FVector2D((Point.X - Centre.X) / Radii.X, (Point.Y - Centre.Y) / Radii.Y).Size();
 	}
 
+	/** Text's margin, which has no accessor in 5.3; null if the engine has no such property */
+	FMargin* MarginOf(UTextBlock& Text)
+	{
+		const FStructProperty* Property = FindFProperty<FStructProperty>(UTextLayoutWidget::StaticClass(), TEXT("Margin"));
+		return Property ? Property->ContainerPtrToValuePtr<FMargin>(&Text) : nullptr;
+	}
+
+	/** The share of its own height Text gives each line, which has no accessor in 5.3; null if the engine has no such property */
+	float* LineHeightOf(UTextBlock& Text)
+	{
+		const FFloatProperty* Property = FindFProperty<FFloatProperty>(UTextLayoutWidget::StaticClass(), TEXT("LineHeightPercentage"));
+		return Property ? Property->ContainerPtrToValuePtr<float>(&Text) : nullptr;
+	}
+
 	/**
-	 * Expects Text to wear the wheel's text outline and a margin of minus the outline on every side, which takes back
-	 * the room UMG gives the outline, so the glyphs and the text's box stay where they are without one
+	 * Expects Text to wear the wheel's text outline and what takes back the room UMG makes for it, so the text stands
+	 * where it stands without one. UMG draws an outlined text's glyphs the outline's width in from the left and down from
+	 * the top, counts the outline again at the text's end and makes every line twice the outline taller. So the margin is
+	 * minus the outline at the left, the top and the right, each line is scaled back to the height it has without the
+	 * outline, and the margin at the bottom is the outline, which gives the text's height back what the top's took.
 	 */
-	void ExpectOutline(FAutomationTestBase& Test, const FString& What, const UTextBlock& Text)
+	void ExpectOutline(FAutomationTestBase& Test, const FString& What, UTextBlock& Text)
 	{
 		const FSlateFontInfo Font = Text.GetFont();
 		Test.TestEqual(What + TEXT("'s outline size"), Font.OutlineSettings.OutlineSize, TextOutline);
 		Test.TestTrue(What + TEXT("'s outline is opaque black, not ") + Font.OutlineSettings.OutlineColor.ToString(),
 			Font.OutlineSettings.OutlineColor.Equals(FLinearColor::Black));
-		// UTextLayoutWidget's Margin has no getter in 5.3
-		const FStructProperty* MarginProperty = FindFProperty<FStructProperty>(UTextLayoutWidget::StaticClass(), TEXT("Margin"));
-		if (Test.TestNotNull(TEXT("a text block has a Margin"), MarginProperty))
+		const float Outline = static_cast<float>(TextOutline);
+		const FMargin* Margin = MarginOf(Text);
+		if (Test.TestNotNull(TEXT("a text block has a Margin"), Margin))
 		{
-			const FMargin& Margin = *MarginProperty->ContainerPtrToValuePtr<FMargin>(&Text);
-			Test.TestTrue(FString::Printf(TEXT("%s's margin is minus its outline on every side, not (%.2f, %.2f, %.2f, %.2f)"), *What, Margin.Left,
-				Margin.Top, Margin.Right, Margin.Bottom), Margin == FMargin(-static_cast<float>(TextOutline)));
+			Test.TestTrue(FString::Printf(TEXT("%s's margin is minus its outline at the left, the top and the right and its outline at the bottom, not (%.2f, %.2f, %.2f, %.2f)"),
+				*What, Margin->Left, Margin->Top, Margin->Right, Margin->Bottom), *Margin == FMargin(-Outline, -Outline, -Outline, Outline));
 		}
+		// A line's height as Slate's text run makes it: the font's, which counts the outline once, the shadow's offset,
+		// which counts though the shadow is clear, and the outline again
+		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		FSlateFontInfo Bare = Font;
+		Bare.OutlineSettings.OutlineSize = 0;
+		const float Shadow = FMath::Abs(static_cast<float>(Text.GetShadowOffset().Y));
+		const float BareHeight = Measure->GetMaxCharacterHeight(Bare, 1.f) + Shadow;
+		const float OutlinedHeight = Measure->GetMaxCharacterHeight(Font, 1.f) + Shadow + Outline;
+		const float* LineHeight = LineHeightOf(Text);
+		if (Test.TestNotNull(TEXT("a text block has a LineHeightPercentage"), LineHeight))
+		{
+			Test.TestEqual(FString::Printf(TEXT("%s's lines, %.0f du tall with the outline, scaled back to the %.0f du they are without it"), *What, OutlinedHeight,
+				BareHeight), *LineHeight * OutlinedHeight, BareHeight, 0.01f);
+		}
+	}
+
+	/** Takes Text's outline off with what makes up for it: no outline, no margin and lines of the font's own height */
+	void Unoutline(UTextBlock& Text)
+	{
+		FSlateFontInfo Font = Text.GetFont();
+		Font.OutlineSettings.OutlineSize = 0;
+		Text.SetFont(Font);
+		if (FMargin* Margin = MarginOf(Text)) *Margin = FMargin(0.f);
+		if (float* LineHeight = LineHeightOf(Text)) *LineHeight = 1.f;
+		Text.SynchronizeProperties();
+	}
+
+	/**
+	 * Expects a text to take the room outlined that it takes plain: its top and its height to half a du. Slate counts an
+	 * outline at a text's two ends only, so a wrapped text's lines may measure the two outlines narrower, 4 du
+	 */
+	void ExpectSameRoom(FAutomationTestBase& Test, const FString& What, const FStoryFlowWheelRect& Outlined, const FStoryFlowWheelRect& Plain)
+	{
+		Test.TestEqual(What + TEXT(" outlined starts where it starts plain: y"), Outlined.Y, Plain.Y, 0.5);
+		Test.TestEqual(What + TEXT(" outlined is as tall as it is plain"), Outlined.H, Plain.H, 0.5);
+		Test.TestEqual(What + TEXT(" outlined starts where it starts plain: x"), Outlined.X, Plain.X, 2.0 * TextOutline);
+		Test.TestEqual(What + TEXT(" outlined is as wide as it is plain"), Outlined.W, Plain.W, 2.0 * TextOutline);
+	}
+
+	/**
+	 * The box of the pixels in Area, of a frame Width pixels wide, that a glyph's fill lights: brighter than any shade,
+	 * shadow or outline. Unset when none is lit.
+	 */
+	TOptional<FIntRect> LitBox(const TArray<FColor>& Pixels, const int32 Width, const FIntRect& Area)
+	{
+		FIntRect Lit(MAX_int32, MAX_int32, MIN_int32, MIN_int32);
+		for (int32 Y = Area.Min.Y; Y < Area.Max.Y; ++Y)
+		{
+			for (int32 X = Area.Min.X; X < Area.Max.X; ++X)
+			{
+				const FColor& Pixel = Pixels[Y * Width + X];
+				if (FMath::Min3(Pixel.R, Pixel.G, Pixel.B) <= 170) continue;
+				Lit.Min = FIntPoint(FMath::Min(Lit.Min.X, X), FMath::Min(Lit.Min.Y, Y));
+				Lit.Max = FIntPoint(FMath::Max(Lit.Max.X, X + 1), FMath::Max(Lit.Max.Y, Y + 1));
+			}
+		}
+		if (Lit.Min.X > Lit.Max.X) return {};
+		return Lit;
 	}
 
 	void ExpectPoint(FAutomationTestBase& Test, const FString& What, const FVector2D Got, const double X, const double Y)
@@ -817,21 +895,88 @@ bool FStoryFlowDialogueWheelTextOutlineTest::RunTest(const FString& Parameters)
 
 	// The Line's text, the six labels and the list's rows wear a black outline, 2 du of it outside every glyph as the
 	// editor's 4 du stroke behind the fill shows, the same in every state. As the editor's stroke it takes no room: each
-	// text's margin gives back what UMG measures for it
+	// text's margin and line height give back what UMG measures for it
 	FTemplateRig Rig;
 	if (!ReadyAtThreeOptions(*this, Rig)) return false;
-	const UTextBlock* LineText = Cast<UTextBlock>(Rig.Template->FindPart(TEXT("LineText")));
+	UTextBlock* LineText = Cast<UTextBlock>(Rig.Template->FindPart(TEXT("LineText")));
 	if (TestNotNull(TEXT("the Line has its text"), LineText)) ExpectOutline(*this, TEXT("LineText"), *LineText);
 	for (int32 Index = 1; Index <= 6; ++Index)
 	{
 		const FString Name = FString::Printf(TEXT("OptionLabel%d"), Index);
-		const UTextBlock* Label = Cast<UTextBlock>(Rig.Template->FindPart(*Name));
+		UTextBlock* Label = Cast<UTextBlock>(Rig.Template->FindPart(*Name));
 		if (TestNotNull(Name + TEXT(" is a text"), Label)) ExpectOutline(*this, Name, *Label);
 	}
 	Rig.Show(WithOptions(Rig, 7));
 	if (!TestTrue(TEXT("seven options paint"), Rig.Paint(1920.f))) return false;
 	const UStoryFlowTemplateOptionRow* Row = Cast<UStoryFlowTemplateOptionRow>(Rig.Template->FindPart(TEXT("ListOption1")));
 	if (TestTrue(TEXT("ListOption1 is a row with a Label"), Row && Row->Label)) ExpectOutline(*this, TEXT("ListOption1's Label"), *Row->Label);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelOutlineRoomTest, "StoryFlow.Templates.DialogueWheel.OutlineRoom",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelOutlineRoomTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	// The editor's stroke takes no room, so an outlined text stands where it stands without its outline however many
+	// lines it wraps to: the Line over three lines or more, and a label and a row of the list over two or more
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	UTextBlock* LineText = Cast<UTextBlock>(Rig.Template->FindPart(TEXT("LineText")));
+	UTextBlock* Label = Cast<UTextBlock>(Rig.Template->FindPart(TEXT("OptionLabel1")));
+	if (!TestTrue(TEXT("the Line and the first label are texts"), LineText && Label)) return false;
+
+	FStoryFlowDialogueState Wrapped = WithOptions(Rig, 3);
+	Wrapped.Text = TEXT("The rain had not stopped since morning, and by the time the lamps were lit along the quay the river had climbed the third step, ")
+		TEXT("where it stood black and patient under the windows of the customs house.");
+	Wrapped.Options[0].Text = TEXT("Tell me everything that happened the night the river rose.");
+	Rig.Show(Wrapped);
+	TArray<FColor> Outlined, Plain;
+	if (!TestTrue(TEXT("the long line draws outlined"), Rig.Paint(1920.f) && Rig.Draw(FIntPoint(1920, 1080), 1.f, &Outlined))) return false;
+	const TOptional<FStoryFlowWheelRect> OutlinedLine = Rig.RectOf(TEXT("LineText")), OutlinedLabel = Rig.RectOf(TEXT("OptionLabel1"));
+	Unoutline(*LineText);
+	Unoutline(*Label);
+	if (!TestTrue(TEXT("the long line draws plain"), Rig.Paint(1920.f) && Rig.Draw(FIntPoint(1920, 1080), 1.f, &Plain))) return false;
+	const TOptional<FStoryFlowWheelRect> PlainLine = Rig.RectOf(TEXT("LineText")), PlainLabel = Rig.RectOf(TEXT("OptionLabel1"));
+	if (TestTrue(TEXT("the Line and the label show both ways"), OutlinedLine.IsSet() && OutlinedLabel.IsSet() && PlainLine.IsSet() && PlainLabel.IsSet()))
+	{
+		TestTrue(FString::Printf(TEXT("the Line takes three lines or more, %.1f du tall"), PlainLine->H), PlainLine->H > 70.0);
+		ExpectSameRoom(*this, TEXT("the Line"), *OutlinedLine, *PlainLine);
+		TestTrue(FString::Printf(TEXT("the label takes two lines or more, %.1f du tall"), PlainLabel->H), PlainLabel->H > 36.0);
+		ExpectSameRoom(*this, TEXT("the first label"), *OutlinedLabel, *PlainLabel);
+	}
+
+	// The Line's glyphs by pixel, above the wheel: on the same rows, and on the same columns to the 2 du a wrapped line
+	// stands right of its place, as Slate counts the outline at a text's two ends and not at each line's
+	const FIntRect AboveTheWheel(520, 540, 1400, 740);
+	const TOptional<FIntRect> OutlinedGlyphs = LitBox(Outlined, 1920, AboveTheWheel), PlainGlyphs = LitBox(Plain, 1920, AboveTheWheel);
+	if (TestTrue(TEXT("the Line's glyphs draw both ways"), OutlinedGlyphs.IsSet() && PlainGlyphs.IsSet()))
+	{
+		TestTrue(FString::Printf(TEXT("the outlined Line's glyphs stand on the rows they stand on plain, %d to %d, not %d to %d"), PlainGlyphs->Min.Y, PlainGlyphs->Max.Y,
+			OutlinedGlyphs->Min.Y, OutlinedGlyphs->Max.Y), FMath::Abs(OutlinedGlyphs->Min.Y - PlainGlyphs->Min.Y) <= 1 && FMath::Abs(OutlinedGlyphs->Max.Y - PlainGlyphs->Max.Y) <= 1);
+		TestTrue(FString::Printf(TEXT("and on the columns they stand on plain, %d to %d, not %d to %d"), PlainGlyphs->Min.X, PlainGlyphs->Max.X, OutlinedGlyphs->Min.X,
+			OutlinedGlyphs->Max.X), FMath::Abs(OutlinedGlyphs->Min.X - PlainGlyphs->Min.X) <= 3 && FMath::Abs(OutlinedGlyphs->Max.X - PlainGlyphs->Max.X) <= 3);
+	}
+
+	// A row of the list, past six options: it grows with its label's lines, and by no more for the outline
+	FStoryFlowDialogueState Listed = WithOptions(Rig, 7);
+	Listed.Options[0].Text = TEXT("Tell me everything that happened the night the river rose, from the first bell at the customs house to the hour the lamps ")
+		TEXT("went out along the quay and the boats were cut loose.");
+	Rig.Show(Listed);
+	if (!TestTrue(TEXT("seven options paint outlined"), Rig.Paint(1920.f))) return false;
+	const UStoryFlowTemplateOptionRow* Row = Cast<UStoryFlowTemplateOptionRow>(Rig.Template->FindPart(TEXT("ListOption1")));
+	if (!TestTrue(TEXT("ListOption1 is a row with a Label"), Row && Row->Label)) return false;
+	const TOptional<FStoryFlowWheelRect> OutlinedRow = Rig.RectOf(TEXT("ListOption1"));
+	Unoutline(*Row->Label);
+	if (!TestTrue(TEXT("seven options paint plain"), Rig.Paint(1920.f))) return false;
+	const TOptional<FStoryFlowWheelRect> PlainRow = Rig.RectOf(TEXT("ListOption1"));
+	if (TestTrue(TEXT("the row shows both ways"), OutlinedRow.IsSet() && PlainRow.IsSet()))
+	{
+		TestTrue(FString::Printf(TEXT("the row's label takes two lines or more, the row %.1f du tall"), PlainRow->H), PlainRow->H > 50.0);
+		ExpectSameRoom(*this, TEXT("the list's first row"), *OutlinedRow, *PlainRow);
+	}
 	return true;
 }
 
