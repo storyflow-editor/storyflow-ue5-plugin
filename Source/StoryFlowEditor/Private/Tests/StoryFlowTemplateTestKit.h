@@ -204,6 +204,13 @@ namespace StoryFlowTemplateTests
 		FReply Route(UWidget* From, TFunctionRef<FReply(SWidget&, const FGeometry&)> Send) const;
 	};
 
+	/**
+	 * A gamepad's accept and back buttons as the platform has them, which are what a pad sends: its south and east face
+	 * buttons where the tests run. The engine's own names for them changed in 5.7, so the tests ask the platform.
+	 */
+	FKey GamepadAccept();
+	FKey GamepadBack();
+
 	// The parity story's lines (the fixture's parity case): narration, a speaker, three options, six options, then one
 	// more line before the end
 	inline const TCHAR* const Narration = TEXT("b9568c11723c4fe883682894e51e5c40");

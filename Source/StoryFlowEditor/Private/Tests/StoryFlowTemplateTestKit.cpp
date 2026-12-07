@@ -108,6 +108,7 @@ UPanelWidget* UStoryFlowTestTemplate::GetOptionsPanel() const
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/PlatformInput.h"
 #include "Import/StoryFlowImporter.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/App.h"
@@ -427,6 +428,16 @@ namespace StoryFlowTemplateTests
 			if (At == Template) break;
 		}
 		return FReply::Unhandled();
+	}
+
+	FKey GamepadAccept()
+	{
+		return FPlatformInput::GetGamepadAcceptKey();
+	}
+
+	FKey GamepadBack()
+	{
+		return FPlatformInput::GetGamepadBackKey();
 	}
 
 	FString NodeOn(const FTemplateRig& Rig)

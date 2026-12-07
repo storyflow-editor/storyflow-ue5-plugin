@@ -518,7 +518,7 @@ bool FStoryFlowDialogueWheelKeysTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("which the wheel lights"), ArtOf(Rig)->GetHighlight(), 1);
 	TestTrue(TEXT("the D-pad's Left is the template's, so Slate's navigation keeps away"), Rig.KeyDown(EKeys::Gamepad_DPad_Left).IsEventHandled());
 	TestEqual(TEXT("and leaves the highlight"), Template->GetHighlight(), 1);
-	TestTrue(TEXT("the south button is the template's"), Rig.KeyDown(EKeys::Virtual_Accept).IsEventHandled());
+	TestTrue(TEXT("the south button is the template's"), Rig.KeyDown(GamepadAccept()).IsEventHandled());
 	TestEqual(TEXT("and chooses option 2"), LastReply(Rig), FString(TEXT("Head for the river.")));
 	TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine));
 	return true;

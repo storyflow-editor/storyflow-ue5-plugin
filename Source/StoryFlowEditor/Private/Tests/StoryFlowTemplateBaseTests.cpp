@@ -138,11 +138,11 @@ bool FStoryFlowTemplateBaseKeysTest::RunTest(const FString& Parameters)
 		if (!TestNotNull(TEXT("starting a dialogue with options makes the test template"), AtStart)) return false;
 		AtStart->HighlightForTest(0);
 		AtStart->StepFades(0.2f);
-		TestTrue(TEXT("the south button is the template's while the frame fades in"), AtStart->PressKey(EKeys::Virtual_Accept));
+		TestTrue(TEXT("the south button is the template's while the frame fades in"), AtStart->PressKey(GamepadAccept()));
 		TestEqual(TEXT("but chooses nothing yet"), AtStart->Shows.Num(), 1);
 		AtStart->StepFades(0.3f);
 		TestTrue(TEXT("the frame is in"), AtStart->IsSettled());
-		AtStart->PressKey(EKeys::Virtual_Accept);
+		AtStart->PressKey(GamepadAccept());
 		TestEqual(TEXT("then the south button chooses the highlighted option"), AtStart->Shows.Num(), 2);
 	}
 
@@ -259,14 +259,14 @@ bool FStoryFlowTemplateBaseKeysTest::RunTest(const FString& Parameters)
 	Rig.Start();
 	UStoryFlowTestTemplate* Pad = TestTemplateOf(Rig);
 	if (!TestNotNull(TEXT("a start for the gamepad makes a template"), Pad)) return false;
-	TestTrue(TEXT("the south button is the template's"), Rig.KeyDown(EKeys::Virtual_Accept).IsEventHandled());
+	TestTrue(TEXT("the south button is the template's"), Rig.KeyDown(GamepadAccept()).IsEventHandled());
 	TestEqual(TEXT("it advances a line that can advance, while the frame fades in too"), NodeOn(Rig), FString(Speaker));
 	Pad->FinishReveal();
-	Pad->PressKey(EKeys::Virtual_Accept);
+	Pad->PressKey(GamepadAccept());
 	if (!TestEqual(TEXT("and again to the line with three options"), NodeOn(Rig), FString(ThreeOptions))) return false;
 	TestFalse(TEXT("its options are fading in"), Pad->IsSettled());
 	Pad->HighlightForTest(1);
-	TestTrue(TEXT("the south button is the template's while the options fade in"), Pad->PressKey(EKeys::Virtual_Accept));
+	TestTrue(TEXT("the south button is the template's while the options fade in"), Pad->PressKey(GamepadAccept()));
 	TestEqual(TEXT("but chooses nothing then, though an option is highlighted"), NodeOn(Rig), FString(ThreeOptions));
 	Pad->FinishReveal();
 
@@ -296,23 +296,23 @@ bool FStoryFlowTemplateBaseKeysTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestEqual(TEXT("and none of the other directions moves the highlight"), Pad->GetHighlight(), 1);
-	TestFalse(TEXT("the east button is the game's"), Rig.KeyDown(EKeys::Virtual_Back).IsEventHandled());
-	TestTrue(TEXT("a held south button's repeat is the template's"), Rig.KeyDown(EKeys::Virtual_Accept, FModifierKeysState(), true).IsEventHandled());
+	TestFalse(TEXT("the east button is the game's"), Rig.KeyDown(GamepadBack()).IsEventHandled());
+	TestTrue(TEXT("a held south button's repeat is the template's"), Rig.KeyDown(GamepadAccept(), FModifierKeysState(), true).IsEventHandled());
 	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
-	TestFalse(TEXT("the south button with Ctrl held is the game's"), Rig.KeyDown(EKeys::Virtual_Accept, Held(true, false, false)).IsEventHandled());
+	TestFalse(TEXT("the south button with Ctrl held is the game's"), Rig.KeyDown(GamepadAccept(), Held(true, false, false)).IsEventHandled());
 	TestEqual(TEXT("and chooses nothing"), NodeOn(Rig), FString(ThreeOptions));
-	TestTrue(TEXT("the south button through Slate is the template's"), Rig.KeyDown(EKeys::Virtual_Accept).IsEventHandled());
+	TestTrue(TEXT("the south button through Slate is the template's"), Rig.KeyDown(GamepadAccept()).IsEventHandled());
 	TestEqual(TEXT("and chooses the highlighted option"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
 	if (!TestEqual(TEXT("which leads to the line with six options"), NodeOn(Rig), FString(SixOptions))) return false;
 	Pad->FinishReveal();
-	Pad->PressKey(EKeys::Virtual_Accept);
+	Pad->PressKey(GamepadAccept());
 	TestEqual(TEXT("the south button chooses nothing without a highlight"), NodeOn(Rig), FString(SixOptions));
 	Pad->PressKey(EKeys::Gamepad_DPad_Down);
 	TestEqual(TEXT("the D-pad's Down from none highlights the first option"), Pad->GetHighlight(), 0);
-	Pad->PressKey(EKeys::Virtual_Accept);
+	Pad->PressKey(GamepadAccept());
 	TestEqual(TEXT("the south button chooses it"), LastReply(Rig), FString(TEXT("Stay here.")));
 	if (!TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine))) return false;
-	Pad->PressKey(EKeys::Virtual_Accept);
+	Pad->PressKey(GamepadAccept());
 	TestFalse(TEXT("the south button advances a line that can advance, here to the end"), Rig.W.Component->IsDialogueActive());
 	return true;
 }

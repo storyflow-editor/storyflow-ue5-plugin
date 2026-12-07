@@ -8,6 +8,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "Misc/EngineVersionComparison.h"
 #include "StoryFlowRuntime.h"
 #include "UI/Templates/StoryFlowTemplateOptionRow.h"
 #include "UObject/UObjectIterator.h"
@@ -56,13 +57,24 @@ namespace StoryFlowTemplateWidgetPrivate
 	}
 
 	/**
-	 * The keys the dialogue uses. A gamepad's accept is its south face button on every platform the plugin ships for
-	 * (FGenericPlatformInput::GetGamepadAcceptKey); its back button is left to the game.
+	 * A gamepad's accept button: its south face button on every platform the plugin ships for
+	 * (FGenericPlatformInput::GetGamepadAcceptKey). From 5.7 the engine names it through a virtual key and deprecates
+	 * the constant the engines before it have.
 	 */
+	bool IsAcceptKey(const FKey& Key)
+	{
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+		return Key == EKeys::Virtual_Accept;
+#else
+		return Key == EKeys::Virtual_Gamepad_Accept.GetVirtualKey();
+#endif
+	}
+
+	/** The keys the dialogue uses. A gamepad's back button is left to the game. */
 	bool IsDialogueKey(const FKey& Key)
 	{
 		return IsUpKey(Key) || IsDownKey(Key) || IsSidewaysKey(Key) || Key == EKeys::Enter || Key == EKeys::F || Key == EKeys::SpaceBar
-			|| Key == EKeys::Escape || Key == EKeys::Virtual_Accept;
+			|| Key == EKeys::Escape || IsAcceptKey(Key);
 	}
 }
 
@@ -297,7 +309,7 @@ bool UStoryFlowTemplateWidget::HandleKey(const FKey& Key, const uint32 KeyCode, 
 	if (Key == EKeys::Escape) LeaveDialogue();
 	else if (Key == EKeys::SpaceBar) Advance();
 	// A gamepad's accept advances as Space does, and otherwise chooses as Enter does
-	else if (Key == EKeys::Virtual_Accept && CanAdvanceNow()) Advance();
+	else if (IsAcceptKey(Key) && CanAdvanceNow()) Advance();
 	// Taken and left alone, so the focus stays with the template
 	else if (IsSidewaysKey(Key)) return true;
 	// The options take no input while they fade in, nor while the frame does as the dialogue starts
