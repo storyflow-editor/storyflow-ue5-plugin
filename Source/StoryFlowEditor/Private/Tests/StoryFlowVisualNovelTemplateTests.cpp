@@ -700,6 +700,54 @@ bool FStoryFlowVisualNovelFillTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowVisualNovelPressedTest, "StoryFlow.Templates.VisualNovel.Pressed",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowVisualNovelPressedTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowVisualNovelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	Rig.Template->FinishReveal();
+	if (!TestTrue(TEXT("the options line paints"), Rig.Paint(1920.f))) return false;
+	UStoryFlowTemplateOptionRow* Row = Cast<UStoryFlowTemplateOptionRow>(Rig.Template->FindPart(TEXT("Option1")));
+	if (!TestTrue(TEXT("Option1 is a row with its Fill and Label"), Row && Row->Fill && Row->Label)) return false;
+	const FLinearColor Gold = FLinearColor::FromSRGBColor(FColor(0xe2, 0xb0, 0x4a, 0xff));
+	const FLinearColor DarkGold = FLinearColor::FromSRGBColor(FColor(0xc9, 0x9a, 0x3c, 0xff));
+	const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(0x14, 0x17, 0x1c, 0xff));
+	const auto FillIs = [Row](const FLinearColor& Want) { return Row->Fill->GetBrushColor().Equals(Want, 0.0005f); };
+	const auto TextIs = [Row](const FLinearColor& Want) { return Row->Label->GetColorAndOpacity().GetSpecifiedColor().Equals(Want, 0.0005f); };
+
+	// The pointer lights the row gold, and a press on it darkens the gold to the template's pressed #c99a3c
+	Rig.PointerEnter(TEXT("Option1"));
+	TestTrue(TEXT("the hovered row wears the gold #e2b04a"), FillIs(Gold));
+	TestTrue(TEXT("a press on the row is its button's"), Rig.PressAt(TEXT("Option1"), FVector2D(200.0, 20.0)).IsEventHandled());
+	TestTrue(FString::Printf(TEXT("the pressed row wears #c99a3c, not %s"), *Row->Fill->GetBrushColor().ToString()), FillIs(DarkGold));
+	TestTrue(TEXT("with the #14171c text"), TextIs(Ink));
+	TArray<FColor> Pixels;
+	if (TestTrue(TEXT("the pressed row draws"), Rig.Draw(FIntPoint(1920, 1080), 1.f, &Pixels)))
+	{
+		ExpectPixel(*this, Pixels, 1920, 900, 876, FColor(201, 154, 60), TEXT("Option1's right end, pressed"));
+	}
+
+	// Released, the row is lit gold again and nothing was chosen, the release falling off the button
+	Rig.ReleaseAt(TEXT("Option1"), FVector2D(200.0, 20.0));
+	TestTrue(TEXT("released, the row wears the gold again"), FillIs(Gold));
+	TestEqual(TEXT("and the release chose nothing"), NodeOn(Rig), FString(ThreeOptions));
+
+	// A press dragged off the row leaves it unlit, its button still held
+	Rig.PointerEnter(TEXT("Option1"));
+	Rig.PressAt(TEXT("Option1"), FVector2D(200.0, 20.0));
+	TestTrue(TEXT("pressed again, the row wears #c99a3c"), FillIs(DarkGold));
+	Rig.PointerLeave(TEXT("Option1"));
+	TestTrue(FString::Printf(TEXT("dragged off, the row wears its normal fill, not %s"), *Row->Fill->GetBrushColor().ToString()), FillIs(Row->NormalFill));
+	TestTrue(TEXT("and its normal text"), TextIs(Row->NormalText));
+	Rig.ReleaseAt(TEXT("Option1"), FVector2D(200.0, 20.0));
+	TestEqual(TEXT("and nothing was chosen"), NodeOn(Rig), FString(ThreeOptions));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowVisualNovelLookTest, "StoryFlow.Templates.VisualNovel.Look",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -737,16 +785,18 @@ bool FStoryFlowVisualNovelLookTest::RunTest(const FString& Parameters)
 		{ TEXT("the name's text"), SpeakerName->GetColorAndOpacity().GetSpecifiedColor(), Srgb(0x14171cff) },
 		{ TEXT("a row's normal fill"), Row->NormalFill, Srgb(0xffffff12) },
 		{ TEXT("a row's highlight fill"), Row->HighlightFill, Srgb(0xe2b04aff) },
+		{ TEXT("a row's pressed fill"), Row->PressedFill, Srgb(0xc99a3cff) },
 		{ TEXT("a row's disabled fill"), Row->DisabledFill, Srgb(0xffffff08) },
 		{ TEXT("a row's normal text"), Row->NormalText, Srgb(0xf2f4f8ff) },
 		{ TEXT("a row's highlight text"), Row->HighlightText, Srgb(0x14171cff) },
+		{ TEXT("a row's pressed text"), Row->PressedText, Srgb(0x14171cff) },
 		{ TEXT("a row's disabled text"), Row->DisabledText, Srgb(0xf2f4f866) } };
 	for (const FCase& Case : Cases)
 	{
 		TestTrue(FString::Printf(TEXT("%s is the sheet's %s, not %s"), Case.Name, *Case.Want.ToString(), *Case.Got.ToString()), Case.Got.Equals(Case.Want, 0.0005f));
 	}
-	for (const FLinearColor& Default : { BareRow->NormalFill, BareRow->HighlightFill, BareRow->DisabledFill, BareRow->NormalText,
-		BareRow->HighlightText, BareRow->DisabledText })
+	for (const FLinearColor& Default : { BareRow->NormalFill, BareRow->HighlightFill, BareRow->PressedFill, BareRow->DisabledFill,
+		BareRow->NormalText, BareRow->HighlightText, BareRow->PressedText, BareRow->DisabledText })
 	{
 		TestTrue(FString::Printf(TEXT("the row class's own colour is white, %s"), *Default.ToString()), Default.Equals(FLinearColor::White));
 	}

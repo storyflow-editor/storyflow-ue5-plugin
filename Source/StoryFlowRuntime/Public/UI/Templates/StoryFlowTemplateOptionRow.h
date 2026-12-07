@@ -17,8 +17,9 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FStoryFlowTemplateRowEvent, UStoryFlowTempla
  * One option of a dialogue template: a Button holding the option's Label and Number, over a Fill that wears the row's
  * look. A template makes one per shown option from its OptionRowClass and keeps it for later lines.
  *
- * The Button draws nothing of its own, so only the template's highlight changes the look, and a pressed row looks as a
- * highlighted one. The look tints Fill's brush and the texts, so a brush set in the designer keeps its image.
+ * The Button draws nothing of its own, so only the template's highlight and a press change the look: a row held down
+ * under the pointer wears the pressed look, over the highlight, until the release or until the pointer leaves it. The
+ * look tints Fill's brush and the texts, so a brush set in the designer keeps its image.
  */
 UCLASS()
 class STORYFLOWRUNTIME_API UStoryFlowTemplateOptionRow : public UUserWidget
@@ -50,6 +51,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Template")
 	FLinearColor HighlightFill = FLinearColor::White;
 
+	/** Fill's tint on a row held down under the pointer */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Template")
+	FLinearColor PressedFill = FLinearColor::White;
+
 	/** Fill's tint on a disabled row */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Template")
 	FLinearColor DisabledFill = FLinearColor::White;
@@ -61,6 +66,10 @@ public:
 	/** The texts' colour on the highlighted row */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Template")
 	FLinearColor HighlightText = FLinearColor::White;
+
+	/** The texts' colour on a row held down under the pointer */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Template")
+	FLinearColor PressedText = FLinearColor::White;
 
 	/** The texts' colour on a disabled row */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "StoryFlow|Template")
@@ -90,9 +99,13 @@ protected:
 private:
 	bool bHighlighted = false;
 
-	/** Tints Fill and the texts for the row's state: disabled, highlighted or normal */
+	/** Tints Fill and the texts for the row's state: disabled, pressed, highlighted or normal */
 	void ApplyLook();
 
 	UFUNCTION()
 	void HandleClicked();
+
+	/** The Button was pressed or released */
+	UFUNCTION()
+	void HandlePressChanged();
 };

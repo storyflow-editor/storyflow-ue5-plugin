@@ -557,6 +557,7 @@ bool FStoryFlowSideLogColoursTest::RunTest(const FString& Parameters)
 		{ TEXT("a row's text"), Row->Text->TextStyle.ColorAndOpacity.GetSpecifiedColor(), Srgb(0xe2b04aff), BareEntry->TextStyle.ColorAndOpacity.GetSpecifiedColor() },
 		{ TEXT("a row's normal fill"), Row->NormalFill, Srgb(0x00000000), BareRow->NormalFill },
 		{ TEXT("a row's highlight fill"), Row->HighlightFill, Srgb(0xffffff0f), BareRow->HighlightFill },
+		{ TEXT("a row's pressed fill, the hover's"), Row->PressedFill, Srgb(0xffffff0f), BareRow->PressedFill },
 		{ TEXT("a row's disabled fill"), Row->DisabledFill, Srgb(0x00000000), BareRow->DisabledFill } };
 	for (const FCase& Case : Cases)
 	{

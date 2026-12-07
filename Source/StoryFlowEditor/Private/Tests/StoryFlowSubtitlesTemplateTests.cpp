@@ -5,6 +5,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "StoryFlowTemplateTestKit.h"
+#include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/StoryFlowComponent.h"
 #include "Components/TextBlock.h"
@@ -288,6 +289,20 @@ bool FStoryFlowSubtitlesFillTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s's fill reads (52, 58, 65), not (%d, %d, %d)"), Part, Pixel.R, Pixel.G, Pixel.B),
 			FMath::Abs(Pixel.R - 52) <= 2 && FMath::Abs(Pixel.G - 58) <= 2 && FMath::Abs(Pixel.B - 65) <= 2);
 	}
+
+	// A pressed row looks as the hovered one, the template's pressed colours being its hover's: #8291a2a6 and #fcfdfe
+	UStoryFlowTemplateOptionRow* Row = Cast<UStoryFlowTemplateOptionRow>(Rig.Template->FindPart(TEXT("Option1")));
+	if (!TestTrue(TEXT("Option1 is a row with its Fill and Label"), Row && Row->Fill && Row->Label)) return false;
+	const FLinearColor HoverFill = FLinearColor::FromSRGBColor(FColor(0x82, 0x91, 0xa2, 0xa6));
+	const FLinearColor HoverText = FLinearColor::FromSRGBColor(FColor(0xfc, 0xfd, 0xfe, 0xff));
+	Rig.PointerEnter(TEXT("Option1"));
+	TestTrue(TEXT("a press on the row is its button's"), Rig.PressAt(TEXT("Option1"), FVector2D(12.0, 6.0)).IsEventHandled());
+	TestTrue(FString::Printf(TEXT("the pressed row wears the hover fill, not %s"), *Row->Fill->GetBrushColor().ToString()),
+		Row->Fill->GetBrushColor().Equals(HoverFill, 0.0005f));
+	TestTrue(TEXT("and the hover text"), Row->Label->GetColorAndOpacity().GetSpecifiedColor().Equals(HoverText, 0.0005f));
+	Rig.ReleaseAt(TEXT("Option1"), FVector2D(12.0, 6.0));
+	TestTrue(TEXT("released, the row still wears the hover fill"), Row->Fill->GetBrushColor().Equals(HoverFill, 0.0005f));
+	TestEqual(TEXT("and the release chose nothing"), NodeOn(Rig), FString(ThreeOptions));
 	return true;
 }
 
