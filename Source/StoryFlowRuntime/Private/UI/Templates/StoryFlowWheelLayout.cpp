@@ -78,25 +78,43 @@ namespace StoryFlowWheelLayoutPrivate
 	}
 
 	/**
+	 * FWheel::ArcPoints points along a circle of radius R about (Cx, Y), squashed to Tilt, over Angles less half the gap at
+	 * both ends: from its first angle to its last, or bBack from its last to its first
+	 */
+	TArray<FVector2D> Arc(const double Cx, const double Y, const double R, const FAngles& Angles, const bool bBack)
+	{
+		const double A0 = Angles.From + FWheel::GapDeg / 2, A1 = Angles.To - FWheel::GapDeg / 2;
+		const double From = bBack ? A1 : A0, To = bBack ? A0 : A1;
+		const int32 N = FWheel::ArcPoints;
+		TArray<FVector2D> Abs;
+		for (int32 Index = 0; Index < N; Index++)
+		{
+			const double Rad = (From + (To - From) * Index / (N - 1)) * UE_DOUBLE_PI / 180;
+			Abs.Add(FVector2D(Px3(Cx + R * FMath::Cos(Rad)), Px3(Y + FWheel::Tilt * R * FMath::Sin(Rad))));
+		}
+		return Abs;
+	}
+
+	/**
 	 * A section of the ring, a slot's segment or a stretch, over its Angles less half the gap at both ends: along the
 	 * outer arc about the ring's centre (Cx, Cy) and back along the inner one about the hub's (Cx, Hy), each squashed to
 	 * Tilt.
 	 */
 	FStoryFlowWheelShape Section(const double Cx, const double Cy, const double Hy, const double Outer, const double Inner, const FAngles& Angles)
 	{
-		const double A0 = Angles.From + FWheel::GapDeg / 2, A1 = Angles.To - FWheel::GapDeg / 2;
-		const int32 N = FWheel::ArcPoints;
-		TArray<FVector2D> Abs;
-		const auto Arc = [&](const double Y, const double R, const double From, const double To)
-		{
-			for (int32 Index = 0; Index < N; Index++)
-			{
-				const double Rad = (From + (To - From) * Index / (N - 1)) * UE_DOUBLE_PI / 180;
-				Abs.Add(FVector2D(Px3(Cx + R * FMath::Cos(Rad)), Px3(Y + FWheel::Tilt * R * FMath::Sin(Rad))));
-			}
-		};
-		Arc(Cy, Outer, A0, A1);
-		Arc(Hy, Inner, A1, A0);
+		TArray<FVector2D> Abs = Arc(Cx, Cy, Outer, Angles, false);
+		Abs.Append(Arc(Cx, Hy, Inner, Angles, true));
+		return Shape(Abs);
+	}
+
+	/**
+	 * A slot's share of the hub: a slice from the hub's centre (Cx, Hy) out along the inner arc about it over Angles less
+	 * half the gap at both ends, the arc its segment ends on
+	 */
+	FStoryFlowWheelShape HubSlice(const double Cx, const double Hy, const double Inner, const FAngles& Angles)
+	{
+		TArray<FVector2D> Abs = {FVector2D(Px3(Cx), Px3(Hy))};
+		Abs.Append(Arc(Cx, Hy, Inner, Angles, false));
 		return Shape(Abs);
 	}
 
@@ -180,6 +198,8 @@ FStoryFlowWheelGeometry FStoryFlowWheelLayout::Compute(const double Width, const
 			: FStoryFlowWheelLabel{0, LabelY, Px3(FMath::Max(0.0, Edge)), TEXT("right")};
 		Part.Leader = Leader(Start, Bend, End, Side, FWheel::FLeader::Width / 2);
 		Part.Edge = Leader(Start, Bend, FVector2D(End.X + Side * FWheel::FEdge::Width, End.Y), Side, FWheel::FLeader::Width / 2 + FWheel::FEdge::Width);
+		Part.HubHit = HubSlice(Cx, Hy, Inner, Angles);
+		Part.LeaderHit = Leader(Start, Bend, FVector2D(Edge, End.Y), Side, FWheel::FLeader::Hit / 2);
 		G.Slots.Add(Slot, MoveTemp(Part));
 	}
 	for (const FAngles& Stretch : StretchAngles)

@@ -154,6 +154,12 @@ protected:
 	/** The panel ShowRows fills with option rows; none makes no rows */
 	virtual UPanelWidget* GetOptionsPanel() const { return nullptr; }
 
+	/**
+	 * Whether Next's options take the place of the ones shown with no fade, asked before Next shows. The base fades a new
+	 * line's options in; the wheel holds a wheel up from one line to the next.
+	 */
+	virtual bool KeepsOptionsUp(const FStoryFlowDialogueState& Next) const { return false; }
+
 	/** The name of the row for the option at Index: Option1, Option2 and so on */
 	virtual FName RowName(int32 Index) const;
 

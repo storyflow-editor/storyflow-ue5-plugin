@@ -228,9 +228,11 @@ void UStoryFlowTemplateWidget::Present(const FStoryFlowDialogueState& State)
 	// A keyboard highlight does not carry into the next line, and a row now under the still pointer waits for it to move
 	Highlight(INDEX_NONE, EStoryFlowHighlightSource::Keys);
 	PointerRow = nullptr;
+	// Asked before the line shows, while the template still shows the last one's options
+	const bool bHeld = State.Options.Num() > 0 && KeepsOptionsUp(State);
 	ShowState(State, EStoryFlowTemplateShow::New);
 	Fade(FindPart(TEXT("Line")), 0.f, 1.f, LineFadeDuration, EStoryFlowTemplateEase::QuadOut);
-	if (State.Options.Num() > 0) Fade(OptionsGroup(), 0.f, 1.f, OptionsFadeDuration, EStoryFlowTemplateEase::CssEaseOut);
+	if (State.Options.Num() > 0 && !bHeld) Fade(OptionsGroup(), 0.f, 1.f, OptionsFadeDuration, EStoryFlowTemplateEase::CssEaseOut);
 	else FinishFade(OptionsGroup());
 	UpdateBack();
 }

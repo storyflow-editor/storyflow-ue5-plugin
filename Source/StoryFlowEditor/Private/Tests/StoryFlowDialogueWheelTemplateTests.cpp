@@ -414,6 +414,99 @@ bool FStoryFlowDialogueWheelHitTestTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelHubAndLeadersTest, "StoryFlow.Templates.DialogueWheel.HubAndLeaders",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelHubAndLeadersTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!ReadyAtThreeOptions(*this, Rig)) return false;
+	UStoryFlowWheel* Art = ArtOf(Rig);
+	if (!TestNotNull(TEXT("WheelArt is the wheel"), Art)) return false;
+
+	// An option's share of the hub is the slice under its segment's angles, from the hub's centre out to the inner edge
+	const FStoryFlowWheelGeometry G = FStoryFlowWheelLayout::Compute(1100.0, 320.0, 16.0);
+	const auto InHub = [&G](const double Angle)
+	{
+		const double Rad = FMath::DegreesToRadians(Angle);
+		return FVector2D(G.Cx + 0.6 * G.Inner * FMath::Cos(Rad), G.Hy + FStoryFlowWheelLayout::FWheel::Tilt * 0.6 * G.Inner * FMath::Sin(Rad));
+	};
+	TestEqual(TEXT("the hub at right-top's angle is option 1's"), Art->SegmentAt(InHub(-50.0)), 0);
+	TestEqual(TEXT("the hub at right-middle's angle is option 2's"), Art->SegmentAt(InHub(0.0)), 1);
+	TestEqual(TEXT("the hub at right-bottom's angle is option 3's"), Art->SegmentAt(InHub(50.0)), 2);
+	TestEqual(TEXT("the hub under an unused slot is no option's"), Art->SegmentAt(InHub(180.0)), -1);
+	TestEqual(TEXT("the hub under the top stretch is no option's"), Art->SegmentAt(InHub(-90.0)), -1);
+	TestEqual(TEXT("the hub in the gap between two slices is no option's"), Art->SegmentAt(InHub(-25.0)), -1);
+
+	// A band 16 du wide along each leader line, on across the gap to its label, takes the pointer for its option
+	const FStoryFlowWheelSlot& Middle = G.Slots[TEXT("right-middle")];
+	const double Along = (G.Cx + G.Outer + Middle.Label.X) / 2.0;
+	TestEqual(TEXT("on option 2's leader line is option 2's"), Art->SegmentAt(FVector2D(Along, Middle.Label.Y)), 1);
+	TestEqual(TEXT("7 du off the line is option 2's still"), Art->SegmentAt(FVector2D(Along, Middle.Label.Y - 7.0)), 1);
+	TestEqual(TEXT("9 du off the line is no option's"), Art->SegmentAt(FVector2D(Along, Middle.Label.Y - 9.0)), -1);
+	TestEqual(TEXT("the gap between the line and its label is option 2's"), Art->SegmentAt(FVector2D(Middle.Label.X - 4.0, Middle.Label.Y + 6.0)), 1);
+	TestEqual(TEXT("an unused slot's leader place is no option's"), Art->SegmentAt(FVector2D(1100.0 - Along, Middle.Label.Y)), -1);
+
+	// Through the mouse: the hub lights option 2 and a click there chooses it
+	Rig.MoveTo(TEXT("WheelArt"), InHub(0.0));
+	TestEqual(TEXT("moving into option 2's share of the hub highlights option 2"), Rig.Template->GetHighlight(), 1);
+	TestTrue(TEXT("and lights its label"), LabelColour(Rig, 1) == FSlateColor(Art->HighlightText));
+	TestEqual(TEXT("and turns the pointer to it"), Art->GetPointerAngle(), FStoryFlowWheelLayout::SlotAngle(TEXT("right-middle")));
+	Rig.PressAt(TEXT("WheelArt"), InHub(0.0));
+	TestTrue(TEXT("released in the hub where it was pressed, the release is the wheel's"), Rig.ReleaseAt(TEXT("WheelArt"), InHub(0.0)).IsEventHandled());
+	TestEqual(TEXT("it chooses option 2"), LastReply(Rig), FString(TEXT("I brought what you asked for.")));
+	if (!TestEqual(TEXT("which leads to six options"), NodeOn(Rig), FString(SixOptions)) || !TestTrue(TEXT("six options paint"), Rig.Paint(1920.f))) return false;
+
+	// And a leader line lights its option and a click on it chooses: option 5, left-middle, on the six
+	const FVector2D OnLeftLine(1100.0 - Along, Middle.Label.Y + 5.0);
+	const FString Fifth = Rig.W.Component->GetCurrentDialogue().Options[4].Text;
+	Rig.MoveTo(TEXT("WheelArt"), OnLeftLine);
+	TestEqual(TEXT("moving onto option 5's leader line highlights option 5"), Rig.Template->GetHighlight(), 4);
+	Rig.PressAt(TEXT("WheelArt"), OnLeftLine);
+	Rig.ReleaseAt(TEXT("WheelArt"), OnLeftLine);
+	TestEqual(TEXT("a click on it chooses option 5"), LastReply(Rig), Fifth);
+	TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelHeldTest, "StoryFlow.Templates.DialogueWheel.HeldBetweenLines",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowDialogueWheelHeldTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowDialogueWheelTemplateTests;
+
+	FTemplateRig Rig;
+	if (!Ready(*this, Rig)) return false;
+	UStoryFlowTemplateWidget* Template = Rig.Template;
+	UWidget* Wheel = Template->FindPart(TEXT("Wheel"));
+	if (!TestNotNull(TEXT("the template has its Wheel"), Wheel)) return false;
+	Template->PressKey(EKeys::SpaceBar);
+	Template->PressKey(EKeys::SpaceBar);
+	if (!TestEqual(TEXT("Space twice reaches three options"), NodeOn(Rig), FString(ThreeOptions))) return false;
+	// The first wheel comes up: it fades in
+	TestEqual(TEXT("the first wheel starts its fade at 0"), Wheel->GetRenderOpacity(), 0.f);
+	TestFalse(TEXT("so the template is not settled"), Template->IsSettled());
+	Template->FinishReveal();
+
+	// An option chosen, the next line's wheel takes its place at once, whole, with no fade
+	Template->PressKey(EKeys::One);
+	if (!TestEqual(TEXT("1 reaches six options"), NodeOn(Rig), FString(SixOptions))) return false;
+	TestEqual(TEXT("the next wheel shows whole at once"), Wheel->GetRenderOpacity(), 1.f);
+	TestTrue(TEXT("and shows"), IsVisibility(Wheel, ESlateVisibility::SelfHitTestInvisible));
+	Template->PressKey(EKeys::One);
+	if (!TestEqual(TEXT("1 chooses at once on the held wheel"), NodeOn(Rig), FString(LastLine))) return false;
+
+	// A line with no options takes the wheel down, and the wheel after it comes up with its fade again
+	Template->FinishReveal();
+	Template->Back->OnClicked.Broadcast();
+	if (!TestEqual(TEXT("Back returns to six options"), NodeOn(Rig), FString(SixOptions))) return false;
+	TestEqual(TEXT("after a line with no options the wheel fades in from 0"), Wheel->GetRenderOpacity(), 0.f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowDialogueWheelCountsTest, "StoryFlow.Templates.DialogueWheel.Counts",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 

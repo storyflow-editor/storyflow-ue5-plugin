@@ -460,7 +460,12 @@ int32 UStoryFlowWheel::SegmentAt(const FVector2D LocalDu) const
 	for (int32 Index = 0; Index < Taken->Num(); ++Index)
 	{
 		const FStoryFlowWheelSlot* Place = G.Slots.Find((*Taken)[Index]);
-		if (Place && StoryFlowWheelPrivate::Inside(FStoryFlowWheelLayout::Placed(*Place), LocalDu)) return Index;
+		if (!Place) continue;
+		// Its segment, its share of the hub and the band along its leader line all take the pointer for it
+		for (const FStoryFlowWheelShape* Shape : {static_cast<const FStoryFlowWheelShape*>(Place), &Place->HubHit, &Place->LeaderHit})
+		{
+			if (StoryFlowWheelPrivate::Inside(FStoryFlowWheelLayout::Placed(*Shape), LocalDu)) return Index;
+		}
 	}
 	for (int32 Index = 0; Index < FMath::Min(LabelBoxes.Num(), OptionCount); ++Index)
 	{

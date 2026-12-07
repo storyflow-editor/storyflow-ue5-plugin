@@ -34,13 +34,18 @@ struct FStoryFlowWheelLabel
 
 /**
  * A slot's segment of the ring with its label, the leader line from the segment to the label and that line's dark Edge,
- * the same line FEdge::Width wider on each side and longer at its end
+ * the same line FEdge::Width wider on each side and longer at its end. HubHit and LeaderHit draw nothing and take the
+ * pointer for the slot's option: its share of the hub, a slice from the hub's centre out along the inner arc its segment
+ * ends on, so the slice and the segment make one wedge; and a band FLeader::Hit wide along the leader line and on across
+ * the gap to the label.
  */
 struct FStoryFlowWheelSlot : FStoryFlowWheelShape
 {
 	FStoryFlowWheelLabel Label;
 	FStoryFlowWheelShape Leader;
 	FStoryFlowWheelShape Edge;
+	FStoryFlowWheelShape HubHit;
+	FStoryFlowWheelShape LeaderHit;
 };
 
 /** The wheel FStoryFlowWheelLayout::Compute gives for one size */
@@ -149,7 +154,8 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 
 		/**
 		 * WHEEL.LEADER. A leader line is Width wide. It starts Gap outer radii outside its segment's middle, slants to its
-		 * label's height Reach outer radii beyond the ring's side, then runs level for Tail outer radii.
+		 * label's height Reach outer radii beyond the ring's side, then runs level for Tail outer radii. A band Hit wide
+		 * along it, on across the gap to its label, takes the pointer for its option: the line is too thin to aim at.
 		 */
 		struct FLeader
 		{
@@ -157,6 +163,7 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 			static constexpr double Gap = 0;
 			static constexpr double Reach = 0.4;
 			static constexpr double Tail = 0.12;
+			static constexpr double Hit = 16;
 		};
 
 		/**
@@ -233,8 +240,9 @@ struct STORYFLOWRUNTIME_API FStoryFlowWheelLayout
 	/**
 	 * The wheel in a widget of Width by Height, its labels Gap after their leader lines. Cx and Cy are the ring's centre,
 	 * Hy the raised hub's centre's y and Outer and Inner the two radii. Slots holds each slot's segment with its label,
-	 * leader line and that line's edge by slot name; a segment's outline runs along the outer arc about the ring's centre
-	 * and back along the inner one about the hub's. Stretches holds the top and bottom stretches the same way.
+	 * leader line, that line's edge and the two shapes that take the pointer for it by slot name; a segment's outline runs
+	 * along the outer arc about the ring's centre and back along the inner one about the hub's. Stretches holds the top
+	 * and bottom stretches the same way.
 	 */
 	static FStoryFlowWheelGeometry Compute(double Width, double Height, double Gap);
 

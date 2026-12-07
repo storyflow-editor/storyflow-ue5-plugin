@@ -405,6 +405,8 @@ namespace StoryFlowWheelLayoutTests
 				.Json())
 			.With(TEXT("leader"), ShapeJson(Slot.Leader))
 			.With(TEXT("edge"), ShapeJson(Slot.Edge))
+			.With(TEXT("hubHit"), ShapeJson(Slot.HubHit))
+			.With(TEXT("leaderHit"), ShapeJson(Slot.LeaderHit))
 			.Json();
 	}
 
@@ -518,6 +520,7 @@ namespace StoryFlowWheelLayoutTests
 				.With(TEXT("GAP"), NumberJson(FWheel::FLeader::Gap))
 				.With(TEXT("REACH"), NumberJson(FWheel::FLeader::Reach))
 				.With(TEXT("TAIL"), NumberJson(FWheel::FLeader::Tail))
+				.With(TEXT("HIT"), NumberJson(FWheel::FLeader::Hit))
 				.Json())
 			.With(TEXT("HUB"), FObjectJson()
 				.With(TEXT("COLOR"), StringJson(FWheel::FHub::Color))

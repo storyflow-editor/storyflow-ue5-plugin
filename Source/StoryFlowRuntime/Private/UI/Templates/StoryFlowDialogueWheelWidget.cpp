@@ -93,6 +93,16 @@ void UStoryFlowDialogueWheelWidget::ShowState(const FStoryFlowDialogueState& Sta
 	}
 }
 
+bool UStoryFlowDialogueWheelWidget::KeepsOptionsUp(const FStoryFlowDialogueState& Next) const
+{
+	// A wheel whose options show when the next line's come is held: the next line's wheel takes its place at once, with
+	// no fade, so the wheel never blinks out and back between two lines. A wheel coming up fades in, and the list past
+	// six fades on every line
+	const UWidget* Wheel = FindPart(TEXT("Wheel"));
+	return WheelCount > 0 && Wheel && Wheel->GetVisibility() == ESlateVisibility::SelfHitTestInvisible
+		&& FStoryFlowWheelLayout::Slots(Next.Options.Num()).IsSet();
+}
+
 FName UStoryFlowDialogueWheelWidget::RowName(const int32 Index) const
 {
 	return StoryFlowDialogueWheelWidgetPrivate::Numbered(TEXT("ListOption"), Index);

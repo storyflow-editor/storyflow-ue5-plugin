@@ -50,6 +50,7 @@ protected:
 
 	virtual void ShowState(const FStoryFlowDialogueState& State, EStoryFlowTemplateShow How) override;
 	virtual UPanelWidget* GetOptionsPanel() const override { return List.Get(); }
+	virtual bool KeepsOptionsUp(const FStoryFlowDialogueState& Next) const override;
 	virtual FName RowName(int32 Index) const override;
 	virtual void OnHighlightChanged(int32 Index) override;
 	virtual bool IsBusy() const override;
