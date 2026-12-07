@@ -139,8 +139,8 @@ namespace StoryFlowVisualNovelTemplateTests
 	{
 		Test.AddInfo(FString::Printf(TEXT("At the %s state:"), *State));
 		ExpectRect(Test, Rig, TEXT("Background"), 1920.0, FStoryFlowWheelRect{ 0.0, 0.0, 1920.0, 1080.0 }, Exact);
-		// The portrait's square runs 125 du below the frame, unclamped
-		if (bPortrait) ExpectRect(Test, Rig, TEXT("Portrait"), 1920.0, FStoryFlowWheelRect{ 447.0, 179.0, 1026.0, 1026.0 }, Exact, false);
+		// The portrait's square stands on the frame's bottom edge
+		if (bPortrait) ExpectRect(Test, Rig, TEXT("Portrait"), 1920.0, FStoryFlowWheelRect{ 447.0, 54.0, 1026.0, 1026.0 }, Exact, false);
 		else ExpectAbsent(Test, Rig, TEXT("Portrait"), State);
 		ExpectRect(Test, Rig, TEXT("TextBox"), 1920.0, FStoryFlowWheelRect{ 0.0, 780.0, 1920.0, 300.0 }, Exact);
 		ExpectRect(Test, Rig, TEXT("Line"), 1920.0, FStoryFlowWheelRect{ 48.0, 808.0, 1768.0, 244.0 }, TextSized);
@@ -271,7 +271,7 @@ bool FStoryFlowVisualNovelMediaTest::RunTest(const FString& Parameters)
 
 	// A tall portrait fills its square's height, centred across and standing on its bottom edge (section 3, Portrait)
 	if (!ShowWithPictures(*this, Rig, Pictures)) return false;
-	ExpectRect(*this, Rig, TEXT("PortraitImage"), 1920.0, FStoryFlowWheelRect{ 618.0, 179.0, 684.0, 1026.0 }, Exact, false);
+	ExpectRect(*this, Rig, TEXT("PortraitImage"), 1920.0, FStoryFlowWheelRect{ 618.0, 54.0, 684.0, 1026.0 }, Exact, false);
 
 	// A wide one shrinks to the square's width and stands on its bottom edge too (section 7, item 2)
 	FStoryFlowDialogueState State = Speaking;
@@ -279,8 +279,8 @@ bool FStoryFlowVisualNovelMediaTest::RunTest(const FString& Parameters)
 	State.Character.Image = Wide.Get();
 	Rig.Show(State);
 	if (!Rig.Paint(1920.f)) return false;
-	ExpectRect(*this, Rig, TEXT("Portrait"), 1920.0, FStoryFlowWheelRect{ 447.0, 179.0, 1026.0, 1026.0 }, Exact, false);
-	ExpectRect(*this, Rig, TEXT("PortraitImage"), 1920.0, FStoryFlowWheelRect{ 447.0, 692.0, 1026.0, 513.0 }, Exact, false);
+	ExpectRect(*this, Rig, TEXT("Portrait"), 1920.0, FStoryFlowWheelRect{ 447.0, 54.0, 1026.0, 1026.0 }, Exact, false);
+	ExpectRect(*this, Rig, TEXT("PortraitImage"), 1920.0, FStoryFlowWheelRect{ 447.0, 567.0, 1026.0, 513.0 }, Exact, false);
 
 	// A speaker without a portrait hides only the Portrait
 	State.Character.Image = nullptr;
@@ -306,7 +306,7 @@ bool FStoryFlowVisualNovelMediaTest::RunTest(const FString& Parameters)
 	Rig.Show(State);
 	if (!Rig.Paint(1920.f)) return false;
 	ExpectAbsent(*this, Rig, TEXT("Background"), TEXT("without a picture"));
-	ExpectRect(*this, Rig, TEXT("Portrait"), 1920.0, FStoryFlowWheelRect{ 447.0, 179.0, 1026.0, 1026.0 }, Exact, false);
+	ExpectRect(*this, Rig, TEXT("Portrait"), 1920.0, FStoryFlowWheelRect{ 447.0, 54.0, 1026.0, 1026.0 }, Exact, false);
 
 	// The backdrop covers the stage, centred: a 4:3 stage crops an eighth from each side of the 16:9 picture
 	State.Image = Pictures.Backdrop.Get();
@@ -373,7 +373,7 @@ bool FStoryFlowVisualNovelPicturesStillBuildingTest::RunTest(const FString& Para
 
 	// The tall portrait fills its square's height at its own shape, and not the whole square (section 3, Portrait)
 	if (!Rig.Paint(1920.f)) return false;
-	ExpectRect(*this, Rig, TEXT("PortraitImage"), 1920.0, FStoryFlowWheelRect{ 618.0, 179.0, 684.0, 1026.0 }, Exact, false);
+	ExpectRect(*this, Rig, TEXT("PortraitImage"), 1920.0, FStoryFlowWheelRect{ 618.0, 54.0, 684.0, 1026.0 }, Exact, false);
 	return true;
 }
 
@@ -528,7 +528,7 @@ bool FStoryFlowVisualNovelStageTest::RunTest(const FString& Parameters)
 		if (!ShowWithPictures(*this, Rig, Pictures, static_cast<float>(Width))) return false;
 		const double Centre = Width / 2.0;
 		ExpectRect(*this, Rig, TEXT("Background"), Width, FStoryFlowWheelRect{ 0.0, 0.0, Width, 1080.0 }, Exact);
-		ExpectRect(*this, Rig, TEXT("Portrait"), Width, FStoryFlowWheelRect{ Centre - 513.0, 179.0, 1026.0, 1026.0 }, Exact, false);
+		ExpectRect(*this, Rig, TEXT("Portrait"), Width, FStoryFlowWheelRect{ Centre - 513.0, 54.0, 1026.0, 1026.0 }, Exact, false);
 		ExpectRect(*this, Rig, TEXT("TextBox"), Width, FStoryFlowWheelRect{ 0.0, 780.0, Width, 300.0 }, Exact);
 		ExpectRect(*this, Rig, TEXT("Line"), Width, FStoryFlowWheelRect{ 48.0, 808.0, Width - 152.0, 244.0 }, TextSized);
 		ExpectRect(*this, Rig, TEXT("Speaker"), Width, FStoryFlowWheelRect{ 48.0, 758.0, MaraPlate, 44.0 }, TextSized);
