@@ -310,8 +310,11 @@ bool UStoryFlowTemplateWidget::HandleKey(const FKey& Key, const uint32 KeyCode, 
 	if (bRepeat && !bMove) return true;
 	if (Key == EKeys::Escape) LeaveDialogue();
 	else if (Key == EKeys::SpaceBar) Advance();
-	// A gamepad's accept advances as Space does, and otherwise chooses as Enter does
+	// A gamepad's accept advances as Space does, and otherwise chooses the highlighted option
 	else if (IsAcceptKey(Key) && CanAdvanceNow()) Advance();
+	// Enter (the keypad's too, which Unreal gives the same key) chooses the highlighted option once the options take
+	// input, and otherwise does as Space does. F only ever chooses
+	else if (Key == EKeys::Enter && (HighlightIndex == INDEX_NONE || !OptionsAcceptInput())) Advance();
 	// Taken and left alone, so the focus stays with the template
 	else if (IsSidewaysKey(Key)) return true;
 	// The options take no input while they fade in, nor while the frame does as the dialogue starts

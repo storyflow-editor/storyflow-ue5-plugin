@@ -317,6 +317,54 @@ bool FStoryFlowTemplateBaseKeysTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowTemplateBaseEnterTest, "StoryFlow.Templates.Base.Enter",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+/**
+ * Enter chooses the highlighted option once the options take input, and otherwise does as Space does. Unreal gives the
+ * keypad's Enter the same key as the main Enter, so these presses stand for both.
+ */
+bool FStoryFlowTemplateBaseEnterTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowTemplateBaseTests;
+
+	FTemplateRig Rig;
+	if (!Ready(*this, Rig)) return false;
+	UStoryFlowTemplateWidget* Template = Rig.Template;
+	TestTrue(TEXT("F is the template's on a line without options"), Template->PressKey(EKeys::F));
+	TestEqual(TEXT("but F does not go on from it"), NodeOn(Rig), FString(Narration));
+	TestFalse(TEXT("Enter with Ctrl held is the game's"), Rig.KeyDown(EKeys::Enter, Held(true, false, false)).IsEventHandled());
+	TestEqual(TEXT("and does not go on"), NodeOn(Rig), FString(Narration));
+	TestTrue(TEXT("a held Enter's repeat is the template's"), Rig.KeyDown(EKeys::Enter, FModifierKeysState(), true).IsEventHandled());
+	TestEqual(TEXT("and does not go on"), NodeOn(Rig), FString(Narration));
+	TestTrue(TEXT("Enter through Slate is the template's"), Rig.KeyDown(EKeys::Enter).IsEventHandled());
+	TestEqual(TEXT("and goes on from a line without options, as Space does"), NodeOn(Rig), FString(Speaker));
+	TestFalse(TEXT("the new line is fading in"), Template->IsSettled());
+	TestTrue(TEXT("Enter is the template's"), Template->PressKey(EKeys::Enter));
+	if (!TestEqual(TEXT("and goes on while the line fades in, as Space does"), NodeOn(Rig), FString(ThreeOptions))) return false;
+
+	TestTrue(TEXT("Enter is the template's while the options fade in"), Template->PressKey(EKeys::Enter));
+	TestEqual(TEXT("and goes on nowhere"), NodeOn(Rig), FString(ThreeOptions));
+	Template->FinishReveal();
+	Template->PressKey(EKeys::Enter);
+	TestEqual(TEXT("with options shown and none highlighted Enter goes on nowhere"), NodeOn(Rig), FString(ThreeOptions));
+	Template->PressKey(EKeys::Down);
+	Template->PressKey(EKeys::Down);
+	Template->PressKey(EKeys::Down);
+	Template->PressKey(EKeys::Enter);
+	TestEqual(TEXT("Enter chooses the highlighted option"), LastReply(Rig), FString(TEXT("We should leave before dark.")));
+	if (!TestEqual(TEXT("which leads to the line with six options"), NodeOn(Rig), FString(SixOptions))) return false;
+	Template->FinishReveal();
+	Template->PressKey(EKeys::Down);
+	Template->PressKey(EKeys::Enter);
+	TestEqual(TEXT("Enter chooses the first option"), LastReply(Rig), FString(TEXT("Stay here.")));
+	if (!TestEqual(TEXT("which leads to the last line"), NodeOn(Rig), FString(LastLine))) return false;
+	Template->FinishReveal();
+	Template->PressKey(EKeys::Enter);
+	TestFalse(TEXT("Enter goes on from the last line, here to the end"), Rig.W.Component->IsDialogueActive());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowTemplateBaseHoverTest, "StoryFlow.Templates.Base.Hover",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 

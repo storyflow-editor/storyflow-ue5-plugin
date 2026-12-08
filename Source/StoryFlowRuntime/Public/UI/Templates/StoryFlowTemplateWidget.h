@@ -48,7 +48,9 @@ struct FStoryFlowTemplateFade
  * lays out its parts and shows a line in them through ShowState:
  * - Back shows only while the base enables it, and Leave ends the dialogue;
  * - from its construction until the dialogue ends it holds the player's input, reading the keys, a gamepad's D-pad, left
- *   stick and south button, the mouse wheel and the clicks no button takes;
+ *   stick and south button, the mouse wheel and the clicks no button takes: Space goes on from a line, Enter and the
+ *   south button choose the highlighted option and otherwise go on as Space does, F and the digits only choose, Up and
+ *   Down move the highlight and Escape leaves;
  * - it keeps a highlight over the shown options, which the keys, the wheel and the pointer move;
  * - it makes a row per shown option from OptionRowClass in GetOptionsPanel and keeps the rows for later lines;
  * - it fades the frame in as a dialogue starts, and the Line and its options in on each new line.
