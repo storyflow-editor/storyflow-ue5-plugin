@@ -184,7 +184,7 @@ void FStoryFlowWebSocketClient::SendHandshake()
 	TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
 	Payload->SetStringField(TEXT("engine"), TEXT("unreal"));
 	Payload->SetStringField(TEXT("version"), FEngineVersion::Current().ToString());
-	Payload->SetStringField(TEXT("pluginVersion"), TEXT("1.3.2"));
+	Payload->SetStringField(TEXT("pluginVersion"), TEXT("2.0.0"));
 
 	SendMessage(TEXT("connect"), Payload);
 }
