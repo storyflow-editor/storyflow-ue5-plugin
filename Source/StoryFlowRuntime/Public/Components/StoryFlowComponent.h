@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Data/StoryFlowTypes.h"
+#include "Data/StoryFlowDialogueLogTypes.h"
+#include "Evaluation/StoryFlowDialogueLog.h"
 #include "Evaluation/StoryFlowExecutionContext.h"
 #include "Evaluation/StoryFlowEvaluator.h"
 #include "StoryFlowComponent.generated.h"
@@ -38,6 +40,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnError, const FString&, ErrorMessa
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBackgroundImageChanged, const FString&, ImagePath);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAudioPlayRequested, const FString&, AudioPath, bool, bLoop);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDialogueWidgetCreated, UStoryFlowDialogueWidget*, Widget);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnDialogueLogChanged);
 
 /**
  * Main runtime component for executing StoryFlow Editor dialogues
@@ -229,6 +232,15 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnDialogueWidgetCreated OnDialogueWidgetCreated;
 
+	/**
+	 * Called when the dialogue log changes (see GetDialogueLog): once, as the outermost call that changed it returns
+	 * (a start, a choice, an advance, a Back, a variable write that redraws the line, a resume or an audio-finished
+	 * advance), never in the middle of a walk. OnDialogueUpdated listeners already see the changed log. A listener may
+	 * stop, start or go back, and a change it makes raises this again.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
+	FOnDialogueLogChanged OnDialogueLogChanged;
+
 	// ========================================================================
 	// Control Functions
 	// ========================================================================
@@ -272,6 +284,14 @@ public:
 	/** Get the current dialogue state */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	FStoryFlowDialogueState GetCurrentDialogue() const;
+
+	/**
+	 * The dialogue log, oldest first: each line as it was shown and each chosen option a wire leads on from, the newest
+	 * 200 kept, as StoryFlow Editor's Play keeps it. A Back takes back what was logged after the line it returns to.
+	 * The log stays readable after the dialogue ends, until the next start clears it.
+	 */
+	UFUNCTION(BlueprintPure, Category = "StoryFlow")
+	TArray<FStoryFlowDialogueLogEntry> GetDialogueLog() const;
 
 	/** Changes on each fresh line entry, including repeated nodes and script calls; stable on redraws. */
 	uint64 GetDialogueEntrySerial() const { return DialogueEntrySerial; }
@@ -1162,6 +1182,29 @@ private:
 
 	/** Component-lifetime identity; not restored from saves or reset between conversations. */
 	uint64 DialogueEntrySerial = 0;
+
+	/** Kept by a stop, cleared by the next start; each rollback snapshot keeps its mark. */
+	FStoryFlowDialogueLog DialogueLog;
+	/** How many public calls that can change the log are running: the outermost raises its event as it returns */
+	int32 DialogueLogDepth = 0;
+	/** The log changed since its event was last raised */
+	bool bDialogueLogChanged = false;
+	bool bPublishingDialogueLog = false;
+	/** A walk returns to the line on screen from one of StoryFlow Editor's Set types whose exec input is that line */
+	bool bReturningToLineBySet = false;
+	/** Remembers a change of the log and raises its event at once when no public call is running */
+	void NoteDialogueLogChange(bool bChanged);
+	/** Presents the line on screen to the log, leaving out the blocks with no authored text as StoryFlow Editor does */
+	void PresentDialogueLine();
+	/** Raises OnDialogueLogChanged until the log stops changing, unless a public call is still running */
+	void PublishDialogueLog();
+	/** Held by each public call that can change the log */
+	struct FStoryFlowDialogueLogScope
+	{
+		explicit FStoryFlowDialogueLogScope(UStoryFlowComponent& InOwner) : Owner(InOwner) { ++Owner.DialogueLogDepth; }
+		~FStoryFlowDialogueLogScope() { --Owner.DialogueLogDepth; Owner.PublishDialogueLog(); }
+		UStoryFlowComponent& Owner;
+	};
 	/** Member function pointer type for node handlers */
 	using FNodeHandler = void (UStoryFlowComponent::*)(FStoryFlowNode*);
 

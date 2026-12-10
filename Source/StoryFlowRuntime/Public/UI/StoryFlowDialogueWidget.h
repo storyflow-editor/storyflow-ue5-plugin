@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Data/StoryFlowTypes.h"
+#include "Data/StoryFlowDialogueLogTypes.h"
 #include "StoryFlowDialogueWidget.generated.h"
 
 class UStoryFlowComponent;
@@ -99,6 +100,13 @@ protected:
 	UFUNCTION(BlueprintNativeEvent, Category = "StoryFlow")
 	void OnVariableChanged(const FStoryFlowVariable& Variable, bool bIsGlobal);
 
+	/**
+	 * Called when the component's dialogue log changes, and once when the widget binds to a component.
+	 * Read the log with GetDialogueLog. Override this in Blueprint to show the conversation so far.
+	 */
+	UFUNCTION(BlueprintNativeEvent, Category = "StoryFlow")
+	void OnDialogueLogChanged();
+
 public:
 	UFUNCTION(BlueprintPure, Category = "StoryFlow|Rollback")
 	bool CanGoBack() const;
@@ -132,6 +140,12 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	FStoryFlowDialogueState GetCurrentDialogueState() const;
+
+	/**
+	 * The bound component's dialogue log, oldest first; empty when no component is bound
+	 */
+	UFUNCTION(BlueprintPure, Category = "StoryFlow")
+	TArray<FStoryFlowDialogueLogEntry> GetDialogueLog() const;
 
 	/**
 	 * Check if dialogue is currently active
@@ -182,4 +196,7 @@ private:
 
 	UFUNCTION()
 	void HandleVariableChanged(const FStoryFlowVariable& Variable, bool bIsGlobal);
+
+	UFUNCTION()
+	void HandleDialogueLogChanged();
 };
