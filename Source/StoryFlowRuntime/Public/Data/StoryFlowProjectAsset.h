@@ -12,8 +12,55 @@ class UStoryFlowScriptAsset;
 class UStoryFlowCharacterAsset;
 class UStoryFlowDataAssetAsset;
 
+/** The kind of StoryFlow Editor item an ownership record entry stands for. */
+UENUM()
+enum class EStoryFlowOwnedKind : uint8
+{
+	Script,
+	Character,
+	DataAsset,
+	Media
+};
+
 /**
- * DataAsset containing a StoryFlow project with all its scripts
+ * One asset Live Sync made for this project, in the ownership record later syncs reconcile from: the identity finds
+ * the item in the next build, so a sync can move what moved and remove what was deleted.
+ */
+USTRUCT()
+struct STORYFLOWRUNTIME_API FStoryFlowOwnedEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	EStoryFlowOwnedKind Kind = EStoryFlowOwnedKind::Script;
+
+	/** The item's StoryFlow Editor identity: a script's id, a character's or Data Asset's `da_` id, a media path. */
+	UPROPERTY()
+	FString Identity;
+
+	/** Where the item was in the build the entry was last written from. */
+	UPROPERTY()
+	FString SourcePath;
+
+	/**
+	 * The asset the sync made for it, as an object path. A plain string on purpose: a soft object path would make
+	 * SF_Project an on-disk referencer of every asset the record lists, and the editor refuses to delete a referenced
+	 * asset, so no removal could ever go through.
+	 */
+	UPROPERTY()
+	FString Object;
+
+	/** Media only: the content hash of the file, which recognizes a renamed one. */
+	UPROPERTY()
+	FString ContentHash;
+
+	/** True while the asset could not be removed yet because something still uses it. */
+	UPROPERTY()
+	bool bPending = false;
+};
+
+/**
+ * DataAsset containing a StoryFlow Editor project with all its scripts
  */
 UCLASS(BlueprintType)
 class STORYFLOWRUNTIME_API UStoryFlowProjectAsset : public UDataAsset
@@ -21,7 +68,7 @@ class STORYFLOWRUNTIME_API UStoryFlowProjectAsset : public UDataAsset
 	GENERATED_BODY()
 
 public:
-	/** StoryFlow editor version */
+	/** StoryFlow Editor version */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	FString Version;
 
@@ -121,12 +168,45 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	TMap<FString, TSoftObjectPtr<UObject>> ResolvedAssets;
 
+	/** A script's old path -> its path now, for scripts moved or renamed in StoryFlow Editor, kept so an old path can still find the script. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
+	TMap<FString, FString> ScriptAliases;
+
+	/** A character's old record key -> its record key now, for characters moved or renamed in StoryFlow Editor. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
+	TMap<FString, FString> CharacterAliases;
+
 #if WITH_EDITORONLY_DATA
 	/** Hash of the StoryFlow source this asset was last successfully imported
 	    and saved from; lets sync skip rewriting unchanged assets. Cleared when
 	    a save fails so the next sync retries. */
 	UPROPERTY()
 	FString ImportedSourceHash;
+
+	/** project.json's projectId of the project OwnedEntries belongs to: empty before its first reconciling sync. */
+	UPROPERTY()
+	FString SyncedProjectId;
+
+	/** metadata.modified of the last build reconciled, kept so an older build never moves or removes anything. */
+	UPROPERTY()
+	FString LastReconciledExport;
+
+	/** The ownership record: every asset this project's syncs made, by StoryFlow Editor identity. */
+	UPROPERTY()
+	TArray<FStoryFlowOwnedEntry> OwnedEntries;
+
+	/** The shape the ownership record was written in: 1 from the first reconciling sync, 0 before it. */
+	UPROPERTY()
+	int32 RecordVersion = 0;
+
+	/**
+	 * Object paths Clean Up Leftovers leaves alone, plain strings as the record's objects are: what the record forgot when
+	 * this folder switched to another project, so two projects sharing it never offer each other's assets, and what the
+	 * user chose to keep. Neither a sync's count nor the command offers them. One goes once the record owns its object
+	 * again or the asset is gone.
+	 */
+	UPROPERTY()
+	TArray<FString> IgnoredLeftovers;
 #endif
 
 public:
@@ -134,7 +214,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	UStoryFlowScriptAsset* GetStartupScriptAsset() const;
 
-	/** Get a script by path */
+	/**
+	 * Get a script by path. When no script has the path, one a script had before it moved or was renamed in StoryFlow
+	 * Editor finds that script through ScriptAliases, with a warning once a session naming both paths.
+	 */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	UStoryFlowScriptAsset* GetScriptByPath(const FString& ScriptPath) const;
 
@@ -146,9 +229,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	bool HasGlobalVariable(const FString& VariableName) const;
 
-	/** Get a character asset by path */
+	/**
+	 * Get a character asset by path. When no character has the key, one a character had before it moved or was renamed in
+	 * StoryFlow Editor finds that character, as GetScriptByPath finds a moved script.
+	 */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	UStoryFlowCharacterAsset* GetCharacterAsset(const FString& CharacterPath) const;
+
+	/**
+	 * The key a character has now, for CharacterKey, a key it had before it moved or was renamed in StoryFlow Editor
+	 * (CharacterAliases), with a warning once a session naming both. Empty when no character of this project moved from
+	 * CharacterKey or one has CharacterKey itself, since a real character always wins.
+	 */
+	FString ResolveCharacterAlias(const FString& CharacterKey) const;
+
+	/** Start a session: an old path or key warns again the first time it finds the item that moved. SetProject calls it. */
+	void ResetAliasWarnings();
 
 	/** Get a global string */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
@@ -182,4 +278,11 @@ public:
 
 	/** Pack array variables before saving */
 	virtual void PreSave(FObjectPreSaveContext SaveContext) override;
+
+private:
+	/** The old script paths and character keys that have warned this session. */
+	mutable TSet<FString> WarnedAliases;
+
+	/** Warn that OldPath, the path or key of a moved script or character, was used, unless it has warned this session. */
+	void WarnAliasOnce(const TCHAR* Kind, const TCHAR* Noun, const FString& OldPath, const FString& NewPath) const;
 };

@@ -10,6 +10,18 @@
 // Forward declarations
 class UStoryFlowScriptAsset;
 
+/**
+ * TMap key functions that compare FString keys case-sensitively. FString's default hash and == ignore
+ * case. The editor's handles, ids and names do not: "source-sw-Yes" and "source-sw-yes" are two outputs.
+ */
+template<typename ValueType>
+struct TStoryFlowCaseSensitiveKeyFuncs : BaseKeyFuncs<TPair<FString, ValueType>, FString, /*bInAllowDuplicateKeys*/false>
+{
+	static FORCEINLINE const FString& GetSetKey(const TPair<FString, ValueType>& Element) { return Element.Key; }
+	static FORCEINLINE bool Matches(const FString& A, const FString& B) { return A.Equals(B, ESearchCase::CaseSensitive); }
+	static FORCEINLINE uint32 GetKeyHash(const FString& Key) { return FCrc::StrCrc32(*Key); }
+};
+
 // ============================================================================
 // Enums
 // ============================================================================
@@ -262,7 +274,8 @@ enum class EStoryFlowNodeType : uint8
 	ArrayContainsDataAsset,
 	FindInDataAssetArray,
 	ForEachDataAssetLoop,
-	BlockRollback
+	BlockRollback,
+	SwitchOnEnumValue
 };
 
 /**
@@ -313,7 +326,7 @@ enum class EStoryFlowLoopType : uint8
 struct FStoryFlowMapEntry;
 
 /**
- * Type-safe value container for StoryFlow variables
+ * Type-safe value container for StoryFlow Editor variables
  */
 USTRUCT(BlueprintType)
 struct STORYFLOWRUNTIME_API FStoryFlowVariant
@@ -1280,6 +1293,15 @@ struct STORYFLOWRUNTIME_API FStoryFlowLanguage
 // Character System
 // ============================================================================
 
+/** What a lookup by name reached on a character (FStoryFlowCharacterDef::FindHostField) */
+enum class EStoryFlowCharacterField : uint8
+{
+	None,
+	Name,
+	Image,
+	Variable
+};
+
 /**
  * Character definition
  */
@@ -1304,9 +1326,33 @@ struct STORYFLOWRUNTIME_API FStoryFlowCharacterDef
 	UPROPERTY()
 	TObjectPtr<UTexture2D> CachedImage = nullptr;
 
-	/** Character-specific variables */
+	/**
+	 * Character-specific variables, keyed by name. A TMap ignores case and the editor's names do not, so a
+	 * name that differs only in case from one already stored is keyed by its variable's id. Find a
+	 * variable with FindVariable rather than by key.
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "StoryFlow")
 	TMap<FString, FStoryFlowVariable> Variables;
+
+	/** The variable whose id is IdOrName, else the one named exactly IdOrName, as the editor matches. Null when neither is. */
+	FStoryFlowVariable* FindVariable(const FString& IdOrName);
+	const FStoryFlowVariable* FindVariable(const FString& IdOrName) const;
+
+	/**
+	 * FindVariable for the public Blueprint and C++ accessors that take a name, never the story graph: when
+	 * nothing matches exactly, the first variable whose name matches IdOrName ignoring case. Those lookups
+	 * ignored case before, and game code may rely on it.
+	 */
+	FStoryFlowVariable* FindHostVariable(const FString& IdOrName);
+	const FStoryFlowVariable* FindHostVariable(const FString& IdOrName) const;
+
+	/**
+	 * FindHostVariable for an accessor that also serves the Name and Image builtins: an exact spelling first,
+	 * the builtin and then a variable, and only then a name in another case, where a builtin wins over a
+	 * variable, as it did before. OutVariable is set when the answer is Variable.
+	 */
+	EStoryFlowCharacterField FindHostField(const FString& VariableName, FStoryFlowVariable*& OutVariable);
+	EStoryFlowCharacterField FindHostField(const FString& VariableName, const FStoryFlowVariable*& OutVariable) const;
 };
 
 // ============================================================================

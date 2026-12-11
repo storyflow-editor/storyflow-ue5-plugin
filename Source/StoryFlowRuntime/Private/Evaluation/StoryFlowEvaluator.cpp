@@ -170,6 +170,21 @@ FString FStoryFlowEvaluator::ResolveCharacterTarget(FStoryFlowNode* Node)
 	return Context->ResolveCharacterRef(Node->Data.CharacterId, Node->Data.CharacterPath);
 }
 
+void FStoryFlowEvaluator::EvaluateDialogueInputs(FStoryFlowNode* DialogueNode, FString& OutImage, FString& OutAudio, FString& OutCharacter)
+{
+	// The HTML runtime's dialogue handler: getImageInput / getAudioInput / getCharacterInput on the
+	// *-ref pins, each falling back to what the node picked
+	OutImage = EvaluateStringInput(DialogueNode, StoryFlowHandles::In_DialogueImage, DialogueNode->Data.Image);
+	OutAudio = EvaluateStringInput(DialogueNode, StoryFlowHandles::In_DialogueAudio, DialogueNode->Data.Audio);
+	const FStoryFlowConnection* CharEdge = Context->FindInputEdge(DialogueNode->Id, StoryFlowHandles::In_DialogueCharacter);
+	FStoryFlowNode* CharNode = CharEdge ? Context->GetNode(CharEdge->Source) : nullptr;
+	// A wire carries a path or a character id, as it does into a char-var node; either names its record key here,
+	// so the speaker path lipsync matches on is the same whichever way the line got its speaker
+	OutCharacter = CharNode
+		? Context->ResolveCharacterKey(EvaluateStringFromNode(CharNode, DialogueNode->Id, CharEdge->SourceHandle))
+		: Context->ResolveCharacterRef(DialogueNode->Data.CharacterRefId, DialogueNode->Data.Character);
+}
+
 bool FStoryFlowEvaluator::EvaluateBooleanInput(FStoryFlowNode* Node, const FString& HandleSuffix, bool Fallback)
 {
 	if (!Context || !Node)
@@ -312,7 +327,8 @@ bool FStoryFlowEvaluator::EvaluateBooleanFromNode(FStoryFlowNode* Node, const FS
 	{
 		FString Haystack = EvaluateStringInput(Node, StoryFlowHandles::In_String1, Context->GetString(Node->Data.Value1.GetString()));
 		FString Needle = EvaluateStringInput(Node, StoryFlowHandles::In_String2, Context->GetString(Node->Data.Value2.GetString()));
-		Result = Haystack.Contains(Needle);
+		// Exact, as String.includes is in the editor: FString::Contains ignores case unless told otherwise
+		Result = Haystack.Contains(Needle, ESearchCase::CaseSensitive);
 		break;
 	}
 
@@ -744,8 +760,12 @@ int32 FStoryFlowEvaluator::EvaluateIntegerFromNode(FStoryFlowNode* Node, const F
 
 	case EStoryFlowNodeType::FloatToInt:
 	{
-		float Input = EvaluateFloatInput(Node, StoryFlowHandles::In_Float, Node->Data.Value.GetFloat(0.0f));
-		Result = FMath::FloorToInt(Input);
+		// Math.round, as the editor converts: the nearest integer, an exact half toward +infinity (2.5 -> 3,
+		// -2.5 -> -2). floor(x) plus the fraction's carry rather than floor(x + 0.5), which rounds the float
+		// just below a half up to 1; in double, where x - floor(x) is exact for every float x
+		const double Input = EvaluateFloatInput(Node, StoryFlowHandles::In_Float, Node->Data.Value.GetFloat(0.0f));
+		const double Floor = FMath::FloorToDouble(Input);
+		Result = FMath::FloorToInt32(Floor) + (Input - Floor >= 0.5 ? 1 : 0);
 		break;
 	}
 
@@ -1520,6 +1540,36 @@ FString FStoryFlowEvaluator::EvaluateStringFromNode(FStoryFlowNode* Node, const 
 		break;
 	}
 
+	case EStoryFlowNodeType::PlayAudio:
+	{
+		// Likewise the audio Play Audio plays: its wired audio input first, then the dropdown value
+		Result = EvaluateStringInput(Node, StoryFlowHandles::In_AudioInput, Node->Data.Value.GetString());
+		break;
+	}
+
+	case EStoryFlowNodeType::Dialogue:
+	{
+		// The Image, Audio and Character outputs give what the line showed, or, for a line not shown yet,
+		// its pins evaluated now (HTML runtime: _cachedImage etc., then a fresh getXInput)
+		FString Image, Audio, Character;
+		const FNodeRuntimeState* Shown = Context->NodeRuntimeStates.Find(Node->Id);
+		if (Shown && Shown->bHasDialogueInputs)
+		{
+			Image = Shown->DialogueImage;
+			Audio = Shown->DialogueAudio;
+			Character = Shown->DialogueCharacter;
+		}
+		else
+		{
+			EvaluateDialogueInputs(Node, Image, Audio, Character);
+		}
+		if (SourceHandle.EndsWith(StoryFlowHandles::Out_DialogueImage)) { Result = Image; }
+		else if (SourceHandle.EndsWith(StoryFlowHandles::Out_DialogueAudio)) { Result = Audio; }
+		else if (SourceHandle.EndsWith(StoryFlowHandles::Out_DialogueCharacter)) { Result = Character; }
+		else { Context->MarkReadFailure(); }
+		break;
+	}
+
 	case EStoryFlowNodeType::GetAudio:
 	case EStoryFlowNodeType::SetAudio:
 	{
@@ -1775,6 +1825,11 @@ FString FStoryFlowEvaluator::EvaluateEnumInput(FStoryFlowNode* Node, const FStri
 
 FString FStoryFlowEvaluator::EvaluateIntToEnum(FStoryFlowNode* Node)
 {
+	// Unwired: the empty value, not the list's first one. The HTML runtime answers '' before it looks for a list
+	if (!Context->FindInputEdge(Node->Id, StoryFlowHandles::In_Integer))
+	{
+		return TEXT("");
+	}
 	int32 Input = EvaluateIntegerInput(Node, StoryFlowHandles::In_Integer, Node->Data.Value.GetInt(0));
 	TArray<FString> EnumValues = ResolveConversionEnumValues(Node);
 	if (EnumValues.Num() == 0)
@@ -1787,9 +1842,15 @@ FString FStoryFlowEvaluator::EvaluateIntToEnum(FStoryFlowNode* Node)
 
 FString FStoryFlowEvaluator::EvaluateStringToEnum(FStoryFlowNode* Node)
 {
+	// Unwired: the empty value, not the list's first one. The HTML runtime answers '' before it looks for a list
+	if (!Context->FindInputEdge(Node->Id, StoryFlowHandles::In_String))
+	{
+		return TEXT("");
+	}
 	FString Input = EvaluateStringInput(Node, StoryFlowHandles::In_String, Node->Data.Value.GetString());
 	TArray<FString> EnumValues = ResolveConversionEnumValues(Node);
-	if (EnumValues.Contains(Input))
+	// An exact match, as enumValues.includes is. TArray::Contains compares FStrings ignoring case
+	if (EnumValues.ContainsByPredicate([&Input](const FString& Value) { return Value.Equals(Input, ESearchCase::CaseSensitive); }))
 	{
 		return Input;
 	}
@@ -1814,17 +1875,19 @@ TArray<FString> FStoryFlowEvaluator::ResolveConversionEnumValues(FStoryFlowNode*
 		return TArray<FString>();
 	}
 
+	// Only the first enum wire, in connection order, as the editor's edges.find takes it: the list comes from
+	// that wire's target or from nowhere, never from a later wire
 	const FString EnumOutPrefix = StoryFlowHandles::Source(Node->Id, StoryFlowHandles::Out_Enum);
 	for (const FStoryFlowConnection* Conn : Script->GetEdgesFromSource(Node->Id))
 	{
-		if (!Conn || !Conn->SourceHandle.StartsWith(EnumOutPrefix))
+		if (!Conn || !Conn->SourceHandle.StartsWith(EnumOutPrefix, ESearchCase::CaseSensitive))
 		{
 			continue;
 		}
 		FStoryFlowNode* TargetNode = Context->GetNode(Conn->Target);
 		if (!TargetNode)
 		{
-			continue;
+			break;
 		}
 		if (TargetNode->Type == EStoryFlowNodeType::GetEnum || TargetNode->Type == EStoryFlowNodeType::SetEnum)
 		{
@@ -1838,6 +1901,7 @@ TArray<FString> FStoryFlowEvaluator::ResolveConversionEnumValues(FStoryFlowNode*
 		{
 			return TargetNode->Data.EnumValues;
 		}
+		break;
 	}
 
 	return TArray<FString>();

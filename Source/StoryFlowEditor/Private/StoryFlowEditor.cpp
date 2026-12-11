@@ -1,6 +1,7 @@
 // Copyright 2026 StoryFlow. All Rights Reserved.
 
 #include "StoryFlowEditor.h"
+#include "Import/SStoryFlowLeftoversDialog.h"
 #include "MetaHuman/StoryFlowMetaHumanDetails.h"
 #include "StoryFlowRuntime.h"
 #include "StoryFlowEditorSettings.h"
@@ -28,7 +29,7 @@
 #define LOCTEXT_NAMESPACE "FStoryFlowEditorModule"
 
 #define STORYFLOW_STYLE_NAME "StoryFlowEditorStyle"
-#define STORYFLOW_VERSION "1.3.1"
+#define STORYFLOW_VERSION "2.0.0"
 #define STORYFLOW_URL_EDITOR_DOCS "https://storyflow-editor.com/docs"
 #define STORYFLOW_URL_PLUGIN_DOCS "https://storyflow-editor.com/integrations/unreal-engine/docs"
 #define STORYFLOW_URL_CHANGELOG "https://storyflow-editor.com/changelog"
@@ -401,7 +402,7 @@ TSharedRef<SWidget> FStoryFlowEditorModule::GenerateToolbarMenu()
 					FString SelectedPath;
 					bool bOpened = DesktopPlatform->OpenDirectoryDialog(
 						ParentHandle,
-						TEXT("Select StoryFlow Build Folder"),
+						TEXT("Select StoryFlow Editor Build Folder"),
 						FPaths::ProjectDir(),
 						SelectedPath
 					);
@@ -420,6 +421,30 @@ TSharedRef<SWidget> FStoryFlowEditorModule::GenerateToolbarMenu()
 			[
 				SNew(STextBlock)
 				.Text(LOCTEXT("StoryFlowMenu_ImportFolder", "Import from Folder..."))
+			]
+		]
+
+		// Clean Up Leftovers button
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(ButtonPadding)
+		[
+			SNew(SButton)
+			.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+			.ContentPadding(ContentPadding)
+			.OnClicked_Lambda([]()
+			{
+				FSlateApplication::Get().DismissAllMenus();
+				UStoryFlowEditorSubsystem* Subsystem = GetEditorSubsystem();
+				if (Subsystem)
+				{
+					SStoryFlowLeftoversDialog::Open(Subsystem->GetContentPath());
+				}
+				return FReply::Handled();
+			})
+			[
+				SNew(STextBlock)
+				.Text(LOCTEXT("StoryFlowMenu_CleanUpLeftovers", "Clean Up Leftovers..."))
 			]
 		]
 

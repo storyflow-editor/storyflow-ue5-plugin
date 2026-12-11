@@ -23,6 +23,14 @@ UStoryFlowScriptAsset* UStoryFlowProjectAsset::GetScriptByPath(const FString& Sc
 		return *Script;
 	}
 
+	// A script moved or renamed in StoryFlow Editor is found by its old path too, when no script has that path
+	const FString* MovedPath = ScriptAliases.Find(NormalizedPath);
+	if (UStoryFlowScriptAsset* const* Moved = MovedPath ? Scripts.Find(*MovedPath) : nullptr)
+	{
+		WarnAliasOnce(TEXT("Script"), TEXT("path"), NormalizedPath, *MovedPath);
+		return *Moved;
+	}
+
 	return nullptr;
 }
 
@@ -56,7 +64,37 @@ UStoryFlowCharacterAsset* UStoryFlowProjectAsset::GetCharacterAsset(const FStrin
 	{
 		return *CharAsset;
 	}
-	return nullptr;
+
+	const FString MovedKey = ResolveCharacterAlias(CharacterPath);
+	return MovedKey.IsEmpty() ? nullptr : Characters.FindRef(MovedKey);
+}
+
+FString UStoryFlowProjectAsset::ResolveCharacterAlias(const FString& CharacterKey) const
+{
+	const FString* MovedKey = Characters.Contains(CharacterKey) ? nullptr : CharacterAliases.Find(CharacterKey);
+	if (!MovedKey || !Characters.Contains(*MovedKey))
+	{
+		return FString();
+	}
+
+	WarnAliasOnce(TEXT("Character"), TEXT("key"), CharacterKey, *MovedKey);
+	return *MovedKey;
+}
+
+void UStoryFlowProjectAsset::ResetAliasWarnings()
+{
+	WarnedAliases.Reset();
+}
+
+void UStoryFlowProjectAsset::WarnAliasOnce(const TCHAR* Kind, const TCHAR* Noun, const FString& OldPath, const FString& NewPath) const
+{
+	bool bWarned = false;
+	WarnedAliases.Add(FString::Printf(TEXT("%s %s"), Kind, *OldPath), &bWarned);
+	if (!bWarned)
+	{
+		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: %s '%s' moved to '%s' in StoryFlow Editor. The old %s still finds it, but update the reference to the new %s."),
+			Kind, *OldPath, *NewPath, Noun, Noun);
+	}
 }
 
 void UStoryFlowProjectAsset::PostLoad()

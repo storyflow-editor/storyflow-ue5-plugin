@@ -21,7 +21,7 @@ class UStoryFlowDataAssetAsset;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnLanguageChanged, const FString&, LanguageCode);
 
 /**
- * Game Instance Subsystem for StoryFlow
+ * Game Instance Subsystem that runs StoryFlow Editor projects
  *
  * Manages the global project asset and shared state across all dialogue components.
  * Auto-loads project from /Game/StoryFlow/SF_Project if available.
@@ -162,7 +162,7 @@ public:
 	// ========================================================================
 
 	/**
-	 * Switch the language every StoryFlow string is read in. True when the game is now reading
+	 * Switch the language every StoryFlow Editor string is read in. True when the game is now reading
 	 * `LanguageCode`.
 	 *
 	 * AN UNKNOWN CODE IS A NO-OP: it warns, changes nothing and returns false. Falling back to
@@ -192,7 +192,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Localization")
 	bool SetLanguage(const FString& LanguageCode);
 
-	/** The language code every StoryFlow string is currently read in. The source language until set. */
+	/** The language code every StoryFlow Editor string is currently read in. The source language until set. */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow|Localization")
 	FString GetLanguage() const { return CurrentLanguage; }
 
@@ -360,7 +360,9 @@ public:
 	bool SaveToSlot(const FString& SlotName, int32 UserIndex = 0);
 
 	/**
-	 * Load global state from a save slot, replacing current variables, characters, and once-only tracking.
+	 * Load the game saved in a slot. Global variables and characters start from the project and take the
+	 * save's values, so one added to the project since the save keeps its project value. Once-only options
+	 * and Data Asset values come back as saved. Refused while a dialogue is running.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Save")
 	bool LoadFromSlot(const FString& SlotName, int32 UserIndex = 0);
@@ -428,6 +430,12 @@ private:
 	StoryFlowDataAssets::FSharedState SharedState;
 	/** Try to auto-load project from default location */
 	void TryAutoLoadProject();
+
+	/** Replace GlobalVariables with the project's, as a new game has them. Needs a project. */
+	void CopyProjectGlobalVariables();
+
+	/** Replace RuntimeCharacters and the id bridge with the project's, as a new game has them. Needs a project. */
+	void CopyProjectRuntimeCharacters();
 
 	/** The loaded project asset */
 	UPROPERTY()

@@ -9,7 +9,7 @@
 #include "StoryFlowScriptAsset.generated.h"
 
 /**
- * DataAsset containing a single StoryFlow script
+ * DataAsset containing a single StoryFlow Editor script
  */
 UCLASS(BlueprintType)
 class STORYFLOWRUNTIME_API UStoryFlowScriptAsset : public UDataAsset
@@ -61,16 +61,16 @@ public:
 	FString ImportedSourceHash;
 #endif
 
-	// --- Non-serialized connection indices (built after import / load) ---
+	// --- Non-serialized connection indices (built after import / load), keyed case-sensitively ---
 
 	/** SourceHandle -> Connection index (first match) */
-	TMap<FString, int32> SourceHandleIndex;
+	TMap<FString, int32, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<int32>> SourceHandleIndex;
 
 	/** Source node ID -> Connection indices */
-	TMap<FString, TArray<int32>> SourceNodeIndex;
+	TMap<FString, TArray<int32>, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<TArray<int32>>> SourceNodeIndex;
 
 	/** Target node ID -> Connection indices */
-	TMap<FString, TArray<int32>> TargetNodeIndex;
+	TMap<FString, TArray<int32>, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<TArray<int32>>> TargetNodeIndex;
 
 	/** Build connection index maps. Call after Connections are populated. */
 	void BuildConnectionIndices();

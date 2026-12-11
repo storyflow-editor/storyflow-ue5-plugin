@@ -28,6 +28,10 @@
  *      the enum values must be resolved from the downstream node, matching
  *      the HTML runtime.
  *
+ * And holds both to the HTML runtime's results: nothing wired into the
+ * conversion gives "" rather than the list's first value, and String to Enum
+ * matches its list exactly, so "rival" is not "Rival".
+ *
  * Run via: Session Frontend > Automation > "StoryFlow.EnumConversions", or
  *   UnrealEditor-Cmd.exe StoryFlow.uproject -ExecCmds="Automation RunTests StoryFlow.EnumConversions" -TestExit="Automation Test Queue Empty" -unattended -nullrhi
  */
@@ -45,12 +49,15 @@ namespace StoryFlowEnumConversionTestHelpers
 	/**
 	 * Build a transient script asset with the minimal conversion graph:
 	 * start(0) -> setEnum(1) -> end(3), with conversion node (2) wired into
-	 * the setEnum's enum input.
+	 * the setEnum's enum input. A typed Input reaches the conversion's own
+	 * input through a getInt / getString (4), the only way the editor feeds
+	 * one (its conversion nodes have no inline value); an untyped Input leaves
+	 * that input unwired.
 	 */
 	UStoryFlowScriptAsset* BuildConversionScript(
 		EStoryFlowNodeType ConversionType,
 		const FString& ConversionTypeString,
-		const FStoryFlowVariant& InlineValue,
+		const FStoryFlowVariant& Input,
 		const TArray<FString>& NodeEnumValues,
 		const TArray<FString>& VariableEnumValues)
 	{
@@ -73,7 +80,6 @@ namespace StoryFlowEnumConversionTestHelpers
 		ConversionNode.Id = ConversionNodeId;
 		ConversionNode.Type = ConversionType;
 		ConversionNode.TypeString = ConversionTypeString;
-		ConversionNode.Data.Value = InlineValue;
 		ConversionNode.Data.EnumValues = NodeEnumValues;
 		Script->Nodes.Add(ConversionNode.Id, ConversionNode);
 
@@ -114,6 +120,34 @@ namespace StoryFlowEnumConversionTestHelpers
 		Variable.Value.SetEnum(TEXT(""));
 		Variable.EnumValues = VariableEnumValues;
 		Script->Variables.Add(Variable.Id, Variable);
+
+		if (Input.IsValid())
+		{
+			const bool bInteger = Input.GetType() == EStoryFlowVariableType::Integer;
+			const FString Pin = bInteger ? TEXT("integer-") : TEXT("string-");
+
+			FStoryFlowNode InputNode;
+			InputNode.Id = TEXT("4");
+			InputNode.Type = bInteger ? EStoryFlowNodeType::GetInt : EStoryFlowNodeType::GetString;
+			InputNode.TypeString = bInteger ? TEXT("getInt") : TEXT("getString");
+			InputNode.Data.Variable = TEXT("var2");
+			Script->Nodes.Add(InputNode.Id, InputNode);
+
+			FStoryFlowConnection InputEdge;
+			InputEdge.Id = TEXT("c4");
+			InputEdge.Source = InputNode.Id;
+			InputEdge.Target = ConversionNodeId;
+			InputEdge.SourceHandle = TEXT("source-4-") + Pin;
+			InputEdge.TargetHandle = TEXT("target-2-") + Pin;
+			Script->Connections.Add(InputEdge);
+
+			FStoryFlowVariable InputVariable;
+			InputVariable.Id = TEXT("var2");
+			InputVariable.Name = TEXT("input");
+			InputVariable.Type = Input.GetType();
+			InputVariable.Value = Input;
+			Script->Variables.Add(InputVariable.Id, InputVariable);
+		}
 
 		Script->BuildConnectionIndices();
 		return Script;
@@ -291,6 +325,113 @@ bool FStoryFlowStringToEnumNoMatchTest::RunTest(const FString& Parameters)
 		/*NodeEnumValues=*/AppleBananaCherry(), /*VariableEnumValues=*/{});
 
 	TestEqual(TEXT("Non-matching value falls back to the first value"), EvaluateSetEnumInput(Script), FString(TEXT("apple")));
+	return true;
+}
+
+// The tests below compare through TestEqual's TCHAR* overload: every FString
+// overload compares ignoring case, which would hide what they check.
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowStringToEnumCaseTest,
+	"StoryFlow.EnumConversions.StringToEnumMatchesCaseExactly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowStringToEnumCaseTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowEnumConversionTestHelpers;
+
+	// The HTML runtime matches with enumValues.includes, which is exact: a
+	// string that differs from a value only in case is no match.
+	const TArray<FString> FriendRival = { TEXT("Friend"), TEXT("Rival") };
+	TestEqual(TEXT("rival is not Rival, so it falls back to the first value"),
+		*EvaluateSetEnumInput(BuildConversionScript(EStoryFlowNodeType::StringToEnum, TEXT("stringToEnum"), FStoryFlowVariant::FromString(TEXT("rival")), {}, FriendRival)),
+		TEXT("Friend"));
+	TestEqual(TEXT("Rival matches exactly and passes through"),
+		*EvaluateSetEnumInput(BuildConversionScript(EStoryFlowNodeType::StringToEnum, TEXT("stringToEnum"), FStoryFlowVariant::FromString(TEXT("Rival")), {}, FriendRival)),
+		TEXT("Rival"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowEnumConversionUnwiredTest,
+	"StoryFlow.EnumConversions.UnwiredConversionGivesEmptyValue",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowEnumConversionUnwiredTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowEnumConversionTestHelpers;
+
+	// With nothing wired into the conversion the HTML runtime returns "" before
+	// it looks for a list, so a list to convert into does not make it the first value.
+	TestEqual(TEXT("an unwired Int to Enum gives the empty value"),
+		*EvaluateSetEnumInput(BuildConversionScript(EStoryFlowNodeType::IntToEnum, TEXT("intToEnum"), FStoryFlowVariant(), {}, AppleBananaCherry())),
+		TEXT(""));
+	TestEqual(TEXT("an unwired String to Enum gives the empty value"),
+		*EvaluateSetEnumInput(BuildConversionScript(EStoryFlowNodeType::StringToEnum, TEXT("stringToEnum"), FStoryFlowVariant(), {}, AppleBananaCherry())),
+		TEXT(""));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowEnumConversionNoListTest,
+	"StoryFlow.EnumConversions.ConversionWithNoListGivesEmptyValue",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowEnumConversionNoListTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowEnumConversionTestHelpers;
+
+	// Wired, but neither the conversion nor the node it feeds carries a list.
+	TestEqual(TEXT("a wired Int to Enum with no list gives the empty value"),
+		*EvaluateSetEnumInput(BuildConversionScript(EStoryFlowNodeType::IntToEnum, TEXT("intToEnum"), FStoryFlowVariant::FromInt(1), {}, {})),
+		TEXT(""));
+	TestEqual(TEXT("a wired String to Enum with no list gives the empty value"),
+		*EvaluateSetEnumInput(BuildConversionScript(EStoryFlowNodeType::StringToEnum, TEXT("stringToEnum"), FStoryFlowVariant::FromString(TEXT("banana")), {}, {})),
+		TEXT(""));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowEnumConversionFirstWireTest,
+	"StoryFlow.EnumConversions.ListComesFromTheFirstEnumWireOnly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowEnumConversionFirstWireTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowEnumConversionTestHelpers;
+
+	// Int to Enum (index 1) feeds the Set Enum, whose variable lists apple/banana/cherry, and one more node: a
+	// switch listing Friend/Rival, or an Enum to String with no list. The editor takes the list from the first
+	// enum wire in connection order (edges.find) and never looks at a second one
+	const auto Build = [](bool bOtherHasList, bool bOtherFirst)
+	{
+		UStoryFlowScriptAsset* Script = BuildConversionScript(EStoryFlowNodeType::IntToEnum, TEXT("intToEnum"), FStoryFlowVariant::FromInt(1), {}, AppleBananaCherry());
+		FStoryFlowNode Other;
+		Other.Id = TEXT("5");
+		Other.Type = bOtherHasList ? EStoryFlowNodeType::SwitchOnEnumValue : EStoryFlowNodeType::EnumToString;
+		Other.TypeString = bOtherHasList ? TEXT("switchOnEnumValue") : TEXT("enumToString");
+		if (bOtherHasList)
+		{
+			Other.Data.EnumValues = { TEXT("Friend"), TEXT("Rival") };
+		}
+		Script->Nodes.Add(Other.Id, Other);
+
+		FStoryFlowConnection Wire;
+		Wire.Id = TEXT("c5");
+		Wire.Source = ConversionNodeId;
+		Wire.Target = Other.Id;
+		Wire.SourceHandle = TEXT("source-2-enum-");
+		Wire.TargetHandle = bOtherHasList ? TEXT("target-5-enum-1") : TEXT("target-5-enum-");
+		if (bOtherFirst)
+		{
+			Script->Connections.Insert(Wire, 0);
+		}
+		else
+		{
+			Script->Connections.Add(Wire);
+		}
+		Script->BuildConnectionIndices();
+		return Script;
+	};
+	TestEqual(TEXT("a first wire to a node with a list gives that list's value"), *EvaluateSetEnumInput(Build(true, true)), TEXT("Rival"));
+	TestEqual(TEXT("a first wire to a node with no list gives the empty value, not the second wire's list"), *EvaluateSetEnumInput(Build(false, true)), TEXT(""));
+	TestEqual(TEXT("with the Set Enum's wire first, its variable's list is used"), *EvaluateSetEnumInput(Build(true, false)), TEXT("banana"));
 	return true;
 }
 

@@ -1,6 +1,7 @@
 // Copyright 2026 StoryFlow. All Rights Reserved.
 #pragma once
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "EditorSubsystem.h"
 #include "MetaHuman/StoryFlowMetaHumanLipsyncLibrary.h"
 #include "StoryFlowMetaHumanBakeSubsystem.generated.h"

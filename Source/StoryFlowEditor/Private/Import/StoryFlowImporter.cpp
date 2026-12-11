@@ -25,10 +25,14 @@
 #include "Factories/TextureFactory.h"
 #include "Engine/Texture2D.h"
 #include "Sound/SoundWave.h"
+#include "EditorFramework/AssetImportData.h"
+#include "EditorReimportHandler.h"
 #include "EditorAssetLibrary.h"
 #include "Editor.h"
 #include "HAL/FileManager.h"
 #include "Import/StoryFlowMp3Decoder.h"
+#include "Import/StoryFlowReconcile.h"
+#include "Import/StoryFlowReconcilePrivate.h"
 #include "SourceControl/StoryFlowSourceControlUtils.h"
 
 namespace
@@ -57,14 +61,14 @@ namespace
 			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Cannot save '%s': package name cannot be mapped to a file path"), *Package->GetName());
 			return false;
 		}
-		const bool bFileExistedBeforeSave = FPaths::FileExists(PackageFileName);
-
 		FString SourceControlError;
 		if (!StoryFlowSourceControl::EnsureWritable(PackageFileName, SourceControlError))
 		{
 			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not save '%s': %s. Resolve it in revision control, then sync again."), *PackageFileName, *SourceControlError);
 			return false;
 		}
+		// Read after EnsureWritable: reverting a pending delete puts the file back, tracked already, not new.
+		const bool bFileExistedBeforeSave = FPaths::FileExists(PackageFileName);
 
 		FSavePackageArgs SaveArgs;
 		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
@@ -124,8 +128,14 @@ namespace
 	    empty arrays forever.
 	    10: persist the Data Asset localization version and declaration opt-out flags, including
 	    assets whose identical source was previously imported without this metadata.
-	    11: persist the project's Maximum Script Nesting setting. */
-	constexpr const TCHAR* ImportHashSchemaVersion = TEXT("12");
+	    11: persist the project's Maximum Script Nesting setting.
+	    13: ParseNodeType learns switchOnEnumValue, so a script imported under 12
+	    that carries one (parsed then as Unknown, which Node.Type persists in the
+	    .uasset) must re-parse or the switch never takes an output.
+	    14: character variables whose names differ only in case are kept apart, the
+	    later one keyed by its id, so a character imported under 13, which merged
+	    them into one, must re-parse to get the other back. */
+	constexpr const TCHAR* ImportHashSchemaVersion = TEXT("14");
 
 	FString SerializeJsonCondensed(const TSharedRef<FJsonObject>& JsonObject)
 	{
@@ -169,9 +179,177 @@ namespace
 		return TryGetPackageFilename(Package, Filename) && FPaths::FileExists(Filename);
 	}
 
+	/** Hand back a texture or sound imported by an earlier sync, re-importing it
+	    in place first when SourcePath no longer holds the bytes it was imported
+	    from: the writer edited it in StoryFlow Editor. Updating the same object
+	    keeps every reference to it valid and keeps its settings. An unchanged
+	    file is left alone, so a sync stays cheap. */
+	UObject* ReimportIfChanged(UObject* Existing, UAssetImportData* ImportData, const FString& SourcePath)
+	{
+		const FMD5Hash SourceHash = FMD5Hash::HashFile(*SourcePath);
+		if (ImportData && SourceHash.IsValid())
+		{
+			for (const FAssetImportInfo::FSourceFile& File : ImportData->GetSourceData().SourceFiles)
+			{
+				if (File.FileHash == SourceHash)
+				{
+					return Existing;
+				}
+			}
+		}
+
+		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: %s changed since it was imported, re-importing %s"), *SourcePath, *Existing->GetPathName());
+		if (!FReimportManager::Instance()->Reimport(Existing, /*bAskForNewFileIfMissing*/ false, /*bShowNotification*/ false,
+			SourcePath, /*SpecifiedReimportHandler*/ nullptr, INDEX_NONE, /*bForceNewFile*/ false, /*bAutomated*/ true))
+		{
+			UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: Couldn't re-import %s from %s, keeping the previous version"), *Existing->GetPathName(), *SourcePath);
+		}
+		return Existing;
+	}
+
+	void LogImportPathTaken(const FString& PackagePath, const FString& ClassName)
+	{
+		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: an asset of class %s is already at that path. Move or rename it, then sync again."), *PackagePath, *ClassName);
+	}
+
+	/**
+	 * Remove the redirector a rename left at a path this import creates at (a rename under revision control always
+	 * leaves one), since creating over it is an editor Fatal. It goes as a sync removes an asset
+	 * (StoryFlowReconcilePrivate::RemoveRedirector): through ObjectTools::DeleteObjects, only when nothing references it in
+	 * memory or on disk, revision control or a read-only file does not stop its delete and the editor allows it, so the
+	 * delete never stops on a dialog (from UE 5.5 a revision control veto opens one).
+	 *
+	 * A redirector something references stays for the user to fix up. IAssetTools::FixupReferencers would repoint
+	 * those references, but it stops on a dialog (from UE 5.4 its modal report every time, on 5.3 whenever revision
+	 * control cannot check a referencer out), and a sync never opens one. False, with the reason logged, when the
+	 * redirector stays.
+	 */
+	bool RemoveRedirector(const FAssetData& RedirectorData)
+	{
+		const FString PackageName = RedirectorData.PackageName.ToString();
+		FString Blocker;
+		if (!StoryFlowReconcilePrivate::RemoveRedirector(RedirectorData, Blocker))
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: a redirector is at that path and could not be removed because %s. Remove it by hand or run Update Redirector References (Fix Up Redirectors on UE 5.3) on that folder, then sync again."),
+				*PackageName, *Blocker);
+			return false;
+		}
+		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Removed the unreferenced redirector at %s to import there"), *PackageName);
+		return true;
+	}
+
+	/** True for a media file the import makes an asset of: an image or a sound in a format ImportImageAsset or ImportAudioAsset takes. */
+	bool IsImportableMedia(const FStoryFlowAsset& Asset)
+	{
+		const FString Extension = FPaths::GetExtension(Asset.Path).ToLower();
+		switch (Asset.Type)
+		{
+		case EStoryFlowAssetType::Image:
+			return Extension == TEXT("png") || Extension == TEXT("jpg") || Extension == TEXT("jpeg") || Extension == TEXT("bmp") || Extension == TEXT("tga");
+		case EStoryFlowAssetType::Audio:
+			return Extension == TEXT("wav") || Extension == TEXT("mp3");
+		default:
+			return false;
+		}
+	}
+
+	/**
+	 * True when a medium of Assets that Resolved lacks is one the import makes an asset of and has its file in the build:
+	 * an earlier sync could not import it (its import refused, or a data-only build without its file), and this one can.
+	 */
+	bool HasMediaToImport(const FString& BuildDirectory, const TMap<FString, FStoryFlowAsset>& Assets, const TMap<FString, TSoftObjectPtr<UObject>>& Resolved)
+	{
+		for (const TPair<FString, FStoryFlowAsset>& Pair : Assets)
+		{
+			const FStoryFlowAsset& Asset = Pair.Value;
+			if (!Resolved.Contains(Asset.Id) && IsImportableMedia(Asset) && FPaths::FileExists(FPaths::Combine(BuildDirectory, Asset.Path)))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * True for one of the build's own files: project.json and the sidecars beside it, at the build's root only. A script
+	 * in a folder may have the same name (act1/characters.json) and is imported as any other.
+	 */
+	bool IsBuildSidecar(const FString& BuildRelativePath)
+	{
+		const FString Path = BuildRelativePath.Replace(TEXT("\\"), TEXT("/"));
+		return Path == TEXT("project.json")
+			|| Path == TEXT("global-variables.json")
+			|| Path == TEXT("characters.json")
+			|| Path == TEXT("character-index.json")
+			|| Path == TEXT("localization.json")
+			|| Path == TEXT("data-assets.json");
+	}
+
+	/**
+	 * While a project import runs, its reconcile, which refuses it paths where an asset of another item could not be
+	 * moved aside (GetRefusedImportPaths) and items another moved item claimed the path of (RefusalOf).
+	 */
+	const FStoryFlowReconcile* GReconcile = nullptr;
+
+	/** True, with the error logged, when the project import refuses the item at SourcePath, its build path, of Kind. */
+	bool RefusedItem(EStoryFlowOwnedKind Kind, const FString& SourcePath)
+	{
+		const FString* Refusal = GReconcile ? GReconcile->RefusalOf(Kind, SourcePath) : nullptr;
+		if (Refusal)
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import %s: %s"), *SourcePath, **Refusal);
+		}
+		return Refusal != nullptr;
+	}
+
+	/**
+	 * Whether this import may create or reuse a Class asset at PackagePath, read from the asset registry before
+	 * anything there is loaded. A redirector is removed (above) and an asset of another class is refused, never loaded
+	 * or written over: creating over either was an editor Fatal. A path the project import refuses, where another item's
+	 * asset stays, is refused too. False, with the reason logged, skips the item.
+	 */
+	bool ClearImportPath(const FString& PackagePath, const UClass* Class)
+	{
+		if (const FString* Refusal = GReconcile ? GReconcile->GetRefusedImportPaths().Find(FName(*PackagePath)) : nullptr)
+		{
+			UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Could not import to %s: %s"), *PackagePath, **Refusal);
+			return false;
+		}
+		// Nothing is removed during Play In Editor. Otherwise DoesAssetExist goes first because it waits until the
+		// registry has discovered every asset.
+		if ((GEditor && GEditor->PlayWorld) || !UEditorAssetLibrary::DoesAssetExist(PackagePath))
+		{
+			return true;
+		}
+		TArray<FAssetData> Occupants;
+		IAssetRegistry::GetChecked().GetAssetsByPackageName(FName(*PackagePath), Occupants);
+		for (const FAssetData& Occupant : Occupants)
+		{
+			if (Occupant.IsRedirector())
+			{
+				if (!RemoveRedirector(Occupant))
+				{
+					return false;
+				}
+			}
+			else if (!Occupant.IsInstanceOf(Class))
+			{
+				LogImportPathTaken(PackagePath, Occupant.AssetClassPath.GetAssetName().ToString());
+				return false;
+			}
+		}
+		return true;
+	}
+
 }
 
 UStoryFlowProjectAsset* UStoryFlowImporter::ImportProject(const FString& BuildDirectory, const FString& ContentPath)
+{
+	FStoryFlowReconcileReport Report;
+	return ImportProject(BuildDirectory, ContentPath, Report);
+}
+
+UStoryFlowProjectAsset* UStoryFlowImporter::ImportProject(const FString& BuildDirectory, const FString& ContentPath, FStoryFlowReconcileReport& OutReport)
 {
 	// Load project.json
 	FString ProjectJsonPath = FPaths::Combine(BuildDirectory, TEXT("project.json"));
@@ -182,7 +360,7 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProject(const FString& BuildDi
 		return nullptr;
 	}
 
-	return ImportProjectFromJson(ProjectJson, BuildDirectory, ContentPath);
+	return ImportProjectFromJson(ProjectJson, BuildDirectory, ContentPath, &OutReport);
 }
 
 UStoryFlowScriptAsset* UStoryFlowImporter::ImportScript(const FString& JsonPath, const FString& ContentPath)
@@ -690,7 +868,7 @@ void UStoryFlowImporter::ImportLocalization(const FString& BuildDirectory, UStor
 		*ProjectAsset->SourceLanguage, ProjectAsset->Languages.Num(), ProjectAsset->LanguageStrings.Num());
 }
 
-UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedPtr<FJsonObject>& JsonObject, const FString& BuildDirectory, const FString& ContentPath)
+UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedPtr<FJsonObject>& JsonObject, const FString& BuildDirectory, const FString& ContentPath, FStoryFlowReconcileReport* OutReport)
 {
 	// Create or reuse project asset
 	UStoryFlowProjectAsset* ProjectAsset = CreateProjectAsset(ContentPath, TEXT("SF_Project"));
@@ -698,6 +876,13 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 	{
 		return nullptr;
 	}
+
+	// Plan from the ownership record before the clears below rebuild the maps, then move and vacate before the import
+	// creates anything: a move fails onto a path the import has already taken.
+	FStoryFlowReconcile Reconcile(*ProjectAsset, BuildDirectory, ContentPath);
+	Reconcile.BeforeImport([ProjectAsset]() { return SavePackageSafe(ProjectAsset->GetOutermost(), ProjectAsset); });
+	// No item goes into another item's asset: the import is refused what the reconcile refuses
+	TGuardValue<const FStoryFlowReconcile*> ImportingWith(GReconcile, &Reconcile);
 
 	// Inputs that shape the project asset itself, plus (appended after the
 	// scripts loop) the membership of the maps it actually ends up holding;
@@ -839,6 +1024,12 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 					// Create a safe asset name from the character path
 					FString AssetName = NormalizeAssetPath(CharPath);
 
+					// Another moved character claimed the same asset name this sync
+					if (RefusedItem(EStoryFlowOwnedKind::Character, CharPath))
+					{
+						continue;
+					}
+
 					UStoryFlowCharacterAsset* CharAsset = CreateCharacterAsset(CharacterContentPath, AssetName);
 					if (!CharAsset)
 					{
@@ -920,22 +1111,15 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 
 	for (const FString& ScriptFile : ScriptFiles)
 	{
-		FString Filename = FPaths::GetCleanFilename(ScriptFile);
-
-		// Skip non-script files
-		if (Filename == TEXT("project.json") ||
-			Filename == TEXT("global-variables.json") ||
-			Filename == TEXT("characters.json") ||
-			Filename == TEXT("character-index.json") ||
-			Filename == TEXT("localization.json") ||
-			Filename == TEXT("data-assets.json"))
-		{
-			continue;
-		}
-
 		// Calculate relative path without .json extension
 		FString RelativePath = ScriptFile;
 		FPaths::MakePathRelativeTo(RelativePath, *(BuildDirectory + TEXT("/")));
+
+		// Skip the build's own files, at its root only
+		if (IsBuildSidecar(RelativePath))
+		{
+			continue;
+		}
 		RelativePath = NormalizeScriptPath(RelativePath);
 
 		// Import script
@@ -958,6 +1142,18 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 					// save so the on-disk hash can never outrun the payload.
 					ImportMediaAssets(BuildDirectory, ContentPath, ScriptAsset->Assets, ScriptAsset->ResolvedAssets);
 					SaveAssetRecordingHash(ScriptAsset->GetOutermost(), ScriptAsset, ScriptAsset->ImportedSourceHash);
+				}
+				else if (HasMediaToImport(BuildDirectory, ScriptAsset->Assets, ScriptAsset->ResolvedAssets))
+				{
+					// Unchanged, but missing a medium an earlier sync could not import (refused, or left out of a
+					// data-only build) whose file this build holds. Skipped, it would never get it: the media pass
+					// runs, and the script is saved when it resolved more.
+					const int32 ResolvedBefore = ScriptAsset->ResolvedAssets.Num();
+					ImportMediaAssets(BuildDirectory, ContentPath, ScriptAsset->Assets, ScriptAsset->ResolvedAssets);
+					if (ScriptAsset->ResolvedAssets.Num() != ResolvedBefore)
+					{
+						SaveAssetRecordingHash(ScriptAsset->GetOutermost(), ScriptAsset, ScriptAsset->ImportedSourceHash);
+					}
 				}
 
 				ProjectAsset->Scripts.Add(RelativePath, ScriptAsset);
@@ -1016,6 +1212,17 @@ UStoryFlowProjectAsset* UStoryFlowImporter::ImportProjectFromJson(const TSharedP
 		SaveAssetRecordingHash(ProjectAsset->GetOutermost(), ProjectAsset, ProjectAsset->ImportedSourceHash);
 	}
 
+	// Removals come once the project above no longer names the old assets. The record they leave is outside the hash
+	// that skipped the save above, so a sync that changed only the record saves it here.
+	if (Reconcile.AfterImport())
+	{
+		SavePackageSafe(ProjectAsset->GetOutermost(), ProjectAsset);
+	}
+	if (OutReport)
+	{
+		*OutReport = Reconcile.GetReport();
+	}
+
 	UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Successfully imported project with %d scripts"), ProjectAsset->Scripts.Num());
 
 	return ProjectAsset;
@@ -1042,7 +1249,7 @@ UStoryFlowScriptAsset* UStoryFlowImporter::ImportScriptFromJson(const TSharedPtr
 	if (AssetName != RawAssetName || SubDir != RawSubDir)
 	{
 		UE_LOG(LogStoryFlow, Warning,
-			TEXT("StoryFlow: Script path '%s' contains characters that are invalid in Unreal package names; importing as '%s'. Consider renaming the script or folder in the StoryFlow editor."),
+			TEXT("StoryFlow: Script path '%s' contains characters that are invalid in Unreal package names; importing as '%s'. Consider renaming the script or folder in StoryFlow Editor."),
 			*ScriptPath, *(SubDir.IsEmpty() ? AssetName : FPaths::Combine(SubDir, AssetName)));
 	}
 	FString FullContentPath = SubDir.IsEmpty() ? ContentPath : FPaths::Combine(ContentPath, SubDir);
@@ -1442,7 +1649,8 @@ FStoryFlowNodeData UStoryFlowImporter::ParseNodeData(const TSharedPtr<FJsonObjec
 				}
 				if (OptionObject->HasField(TEXT("weight")))
 				{
-					Option.Weight = FMath::Max(1, static_cast<int32>(OptionObject->GetNumberField(TEXT("weight"))));
+					// 0 is a weight the editor lets an option have; it is never picked while another weighs more
+					Option.Weight = FMath::Max(0, static_cast<int32>(OptionObject->GetNumberField(TEXT("weight"))));
 				}
 				Data.RandomBranchOptions.Add(Option);
 			}
@@ -1591,7 +1799,9 @@ void UStoryFlowImporter::ParseVariables(const TSharedPtr<FJsonObject>& Variables
 		if (VarObject.IsValid())
 		{
 			FStoryFlowVariable Variable = ParseVariable(VariableId, VarObject);
-			FString Key = (bKeyByName && !Variable.Name.IsEmpty()) ? Variable.Name : VariableId;
+			// A TMap ignores case and the editor's names do not, so a name that differs only in case
+			// from one already stored keys its variable by id: both variables are kept
+			FString Key = (bKeyByName && !Variable.Name.IsEmpty() && !OutVariables.Contains(Variable.Name)) ? Variable.Name : VariableId;
 			OutVariables.Add(Key, MoveTemp(Variable));
 		}
 	}
@@ -1988,6 +2198,12 @@ static T* CreateAssetInternal(const FString& ContentPath, const FString& AssetNa
 		return nullptr;
 	}
 
+	// A redirector or an asset of another class here would make the NewObject below an editor Fatal
+	if (!ClearImportPath(PackagePath, T::StaticClass()))
+	{
+		return nullptr;
+	}
+
 	// Try to reuse existing asset to avoid refcount crashes during live sync
 	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
 	{
@@ -2008,6 +2224,15 @@ static T* CreateAssetInternal(const FString& ContentPath, const FString& AssetNa
 	}
 
 	Package->FullyLoad();
+
+	// FullyLoad has just loaded whatever the package file holds, which the registry can miss (and is not asked about
+	// during Play In Editor): an object of another class under this name still makes NewObject a Fatal.
+	const UObject* Occupant = FindObjectFast<UObject>(Package, FName(*AssetName));
+	if (Occupant && !Occupant->IsA<T>())
+	{
+		LogImportPathTaken(PackagePath, Occupant->GetClass()->GetName());
+		return nullptr;
+	}
 
 	T* Asset = NewObject<T>(Package, *AssetName, RF_Public | RF_Standalone);
 	if (Asset)
@@ -2075,6 +2300,11 @@ void UStoryFlowImporter::ImportMediaAssets(
 	for (const auto& AssetPair : Assets)
 	{
 		const FStoryFlowAsset& Asset = AssetPair.Value;
+		// Another moved media file claimed the same asset name this sync
+		if (RefusedItem(EStoryFlowOwnedKind::Media, Asset.Path))
+		{
+			continue;
+		}
 		FString SourcePath = FPaths::Combine(BuildDirectory, Asset.Path);
 
 		// Compute type-specific target directory
@@ -2178,12 +2408,18 @@ UTexture2D* UStoryFlowImporter::ImportImageAsset(const FString& SourcePath, cons
 	// Build target path
 	FString PackagePath = FPaths::Combine(ContentPath, AssetName);
 
+	// A redirector here is removed first, and an asset of another class is refused with an error
+	if (!ClearImportPath(PackagePath, UTexture2D::StaticClass()))
+	{
+		return nullptr;
+	}
+
 	// Check if asset already exists
 	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
 	{
 		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Image asset already exists at %s, loading existing"), *PackagePath);
-		UObject* ExistingAsset = UEditorAssetLibrary::LoadAsset(PackagePath);
-		return Cast<UTexture2D>(ExistingAsset);
+		UTexture2D* Existing = Cast<UTexture2D>(UEditorAssetLibrary::LoadAsset(PackagePath));
+		return Existing ? Cast<UTexture2D>(ReimportIfChanged(Existing, Existing->AssetImportData, SourcePath)) : nullptr;
 	}
 
 	// Get asset tools
@@ -2220,7 +2456,8 @@ UTexture2D* UStoryFlowImporter::ImportImageAsset(const FString& SourcePath, cons
 			if (CurrentName != AssetName)
 			{
 				FString NewPackagePath = FPaths::Combine(TargetDirectory, AssetName);
-				UEditorAssetLibrary::RenameAsset(Texture->GetPathName(), NewPackagePath);
+				// By its package name: given an object path, the editor's path conversion warns that it will stop taking one
+				UEditorAssetLibrary::RenameAsset(Texture->GetOutermost()->GetName(), NewPackagePath);
 			}
 
 			return Texture;
@@ -2265,16 +2502,29 @@ USoundWave* UStoryFlowImporter::ImportAudioAsset(const FString& SourcePath, cons
 	// Build target path
 	FString PackagePath = FPaths::Combine(ContentPath, AssetName);
 
-	// Check if asset already exists
-	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
+	// A redirector here is removed first, and an asset of another class is refused with an error
+	if (!ClearImportPath(PackagePath, USoundWave::StaticClass()))
 	{
-		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Audio asset already exists at %s, loading existing"), *PackagePath);
 		if (bNeedsCleanup)
 		{
 			IFileManager::Get().Delete(*TempWavPath);
 		}
-		UObject* ExistingAsset = UEditorAssetLibrary::LoadAsset(PackagePath);
-		return Cast<USoundWave>(ExistingAsset);
+		return nullptr;
+	}
+
+	// Check if asset already exists
+	if (UEditorAssetLibrary::DoesAssetExist(PackagePath))
+	{
+		UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Audio asset already exists at %s, loading existing"), *PackagePath);
+		// Compared against what would be imported: an MP3 is imported through the WAV
+		// it converts to, so that is the file the sound wave records.
+		USoundWave* Existing = Cast<USoundWave>(UEditorAssetLibrary::LoadAsset(PackagePath));
+		USoundWave* Result = Existing ? Cast<USoundWave>(ReimportIfChanged(Existing, Existing->AssetImportData, ImportPath)) : nullptr;
+		if (bNeedsCleanup)
+		{
+			IFileManager::Get().Delete(*TempWavPath);
+		}
+		return Result;
 	}
 
 	// Get asset tools
@@ -2306,7 +2556,8 @@ USoundWave* UStoryFlowImporter::ImportAudioAsset(const FString& SourcePath, cons
 			if (CurrentName != AssetName)
 			{
 				FString NewPackagePath = FPaths::Combine(TargetDirectory, AssetName);
-				UEditorAssetLibrary::RenameAsset(Sound->GetPathName(), NewPackagePath);
+				// By its package name, as the texture above
+				UEditorAssetLibrary::RenameAsset(Sound->GetOutermost()->GetName(), NewPackagePath);
 			}
 
 			UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Successfully imported audio: %s"), *AssetName);
@@ -2321,6 +2572,46 @@ USoundWave* UStoryFlowImporter::ImportAudioAsset(const FString& SourcePath, cons
 
 	UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Failed to import audio: %s"), *SourcePath);
 	return nullptr;
+}
+
+FString UStoryFlowImporter::ItemPackageName(EStoryFlowOwnedKind Kind, const FString& SourcePath, const FString& ContentPath)
+{
+	switch (Kind)
+	{
+	case EStoryFlowOwnedKind::Script:
+	{
+		// As ImportScriptFromJson names it under ContentPath/Data
+		const FString AssetName = SanitizePackageNameSegment(FPaths::GetBaseFilename(SourcePath));
+		const FString SubDir = SanitizePackageRelativePath(FPaths::GetPath(SourcePath));
+		const FString DataPath = FPaths::Combine(ContentPath, TEXT("Data"));
+		return FPaths::Combine(SubDir.IsEmpty() ? DataPath : FPaths::Combine(DataPath, SubDir), AssetName);
+	}
+	case EStoryFlowOwnedKind::Character:
+		return FPaths::Combine(ContentPath, TEXT("Characters"), NormalizeAssetPath(SourcePath));
+	case EStoryFlowOwnedKind::DataAsset:
+		return FPaths::Combine(ContentPath, TEXT("DataAssets"), NormalizeAssetPath(SourcePath));
+	case EStoryFlowOwnedKind::Media:
+		break;
+	}
+
+	// ImportMediaAssets picks the folder by the asset's type, told here by the file's extension: only the formats
+	// ImportImageAsset and ImportAudioAsset take become an asset at all.
+	const FString Extension = FPaths::GetExtension(SourcePath).ToLower();
+	const TCHAR* TypeFolder = nullptr;
+	if (Extension == TEXT("png") || Extension == TEXT("jpg") || Extension == TEXT("jpeg") || Extension == TEXT("bmp") || Extension == TEXT("tga"))
+	{
+		TypeFolder = TEXT("Textures");
+	}
+	else if (Extension == TEXT("wav") || Extension == TEXT("mp3"))
+	{
+		TypeFolder = TEXT("Audio");
+	}
+	return TypeFolder ? FPaths::Combine(ContentPath, TypeFolder, NormalizeAssetPath(SourcePath)) : FString();
+}
+
+bool UStoryFlowImporter::SaveProjectAsset(UStoryFlowProjectAsset& Project)
+{
+	return SavePackageSafe(Project.GetOutermost(), &Project);
 }
 
 FString UStoryFlowImporter::NormalizeAssetPath(const FString& Path)

@@ -35,20 +35,21 @@ inline bool IsCharacterIdRef(const FString& Value)
 /**
  * True when a character-variable access names the Name builtin: the display spelling or the
  * contract-reserved `cf_name` id (P4 contract amendment A1 — character-variable access stays
- * NAME-keyed; the cf_ ids do nothing more than alias the two builtin rows). Case-insensitive
- * like the display spellings it aliases, deliberately unlike IsCharacterIdRef above — these
- * are authored variable names, not stored ids.
+ * NAME-keyed; the cf_ ids do nothing more than alias the two builtin rows). The display
+ * spelling is exact, as the editor's get/setCharacterVariableValue match it: a character's own
+ * variable may be named `name`, since only `Name` is reserved. The cf_ id forgives case
+ * (amendment A6(a)): no variable may carry it, so folding its case shadows nothing.
  */
 inline bool IsCharacterNameBuiltin(const FString& VariableName)
 {
-	return VariableName.Equals(TEXT("Name"), ESearchCase::IgnoreCase)
+	return VariableName.Equals(TEXT("Name"), ESearchCase::CaseSensitive)
 		|| VariableName.Equals(TEXT("cf_name"), ESearchCase::IgnoreCase);
 }
 
 /** Image twin of IsCharacterNameBuiltin (`Image` | `cf_image`, amendment A1) */
 inline bool IsCharacterImageBuiltin(const FString& VariableName)
 {
-	return VariableName.Equals(TEXT("Image"), ESearchCase::IgnoreCase)
+	return VariableName.Equals(TEXT("Image"), ESearchCase::CaseSensitive)
 		|| VariableName.Equals(TEXT("cf_image"), ESearchCase::IgnoreCase);
 }
 

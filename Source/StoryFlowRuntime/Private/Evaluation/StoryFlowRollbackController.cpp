@@ -55,6 +55,7 @@ void FStoryFlowRollbackController::Capture()
     { Clear(Failure); UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: Rollback capture failed: %s"), *Failure); return; }
     if (C->CurrentDialogueAudio && C->CurrentDialogueAudio->ComponentTags.Contains(TEXT("StoryFlowLoop")))
     { Snapshot.LoopSound = C->CurrentDialogueAudio->Sound; Snapshot.LoopPosition = C->CurrentAudioPosition; Snapshot.LoopVolume = C->CurrentDialogueAudio->VolumeMultiplier; }
+    Snapshot.LogMark = C->DialogueLog.Mark();
     Bytes += Snapshot.Bytes; History.Add(MoveTemp(Snapshot)); ++Captures;
     while (History.Num() > Limit+1 || Bytes > PayloadLimit) { Bytes -= History[0].Bytes; History.RemoveAt(0); }
     Reason = TEXT("empty"); CaptureMilliseconds = (FPlatformTime::Seconds()-Start)*1000; Publish(true);
@@ -70,6 +71,8 @@ FStoryFlowRollbackResult FStoryFlowRollbackController::GoBack()
 #if WITH_DEV_AUTOMATION_TESTS
     if (bFailPrepare) { bFailPrepare = false; Failure = TEXT("restoreFailed"); }
 #endif
+    // Prepare builds the target afresh, so the log's mark is read from the history itself
+    const FStoryFlowDialogueLogMark LogMark = History[History.Num()-2].LogMark;
     if (Failure.IsEmpty() && !History[History.Num()-2].Prepare(Live, Target, Failure)) {}
     if (Failure.IsEmpty() && !FStoryFlowExecutionSnapshot::Capture(Live, C->DialogueEntrySerial, Recovery, Failure)) {}
     if (Failure.IsEmpty() && (!S->OwnsRollback(this) || bContentChanged || C->Rollback.Get() != this)) Failure = TEXT("contentChanged");
@@ -107,6 +110,8 @@ FStoryFlowRollbackResult FStoryFlowRollbackController::GoBack()
     // Persistent loop audio is owned presentation; native path only, without replaying host hooks.
     if (Target.LoopSound.IsValid()) C->PlayDialogueAudioNative(Target.LoopSound.Get(), true, Target.LoopPosition, Target.LoopVolume, true);
     C->CurrentSpeakerPath = Live.CurrentDialogueState.Character.CharacterPath;
+    // The log goes back to where it stood on the restored line, which it then presents; its event waits for the caller
+    C->NoteDialogueLogChange(C->DialogueLog.Restore(LogMark)); C->PresentDialogueLine();
     Bytes -= History.Last().Bytes; History.Pop();
     ++C->DialogueEntrySerial; History.Last().Entry = C->DialogueEntrySerial; C->RestoredEntry = C->DialogueEntrySerial;
     CommitMilliseconds = (FPlatformTime::Seconds()-CommitStart)*1000;
@@ -176,6 +181,7 @@ FStoryFlowRollbackAvailability UStoryFlowComponent::GetRollbackAvailability() co
 { return Rollback ? Rollback->Availability() : FStoryFlowRollbackAvailability(); }
 FStoryFlowRollbackResult UStoryFlowComponent::GoBack()
 {
+    const FStoryFlowDialogueLogScope LogScope(*this);
     const auto Owner = Rollback;
     if (Owner) return Owner->GoBack();
     FStoryFlowRollbackResult R; R.Reason = TEXT("disabled"); return R;

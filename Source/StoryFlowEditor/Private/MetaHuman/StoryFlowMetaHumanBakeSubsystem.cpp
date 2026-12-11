@@ -27,6 +27,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
 #include "Misc/EngineVersion.h"
+#include "Misc/EngineVersionComparison.h"
 #include "MetaHuman/StoryFlowMetaHumanBakeBridge.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
@@ -154,8 +155,14 @@ FString RigFingerprint(USkeletalMesh* Mesh)
 FString VoiceFingerprint(USoundWave* Voice, USkeletalMesh* FaceMesh, const FString& Rig)
 {
 	if (!Voice || !FaceMesh || Rig.IsEmpty()) return FString();
+	// 5.4 wrapped the editor bulk data and deprecated the pass-through; the id is the same hash.
+#if UE_VERSION_OLDER_THAN(5, 4, 0)
+	const FIoHash& PayloadId = Voice->RawData.GetPayloadId();
+#else
+	const FIoHash& PayloadId = Voice->RawData.RawData.GetPayloadId();
+#endif
 	const FString Recipe = FString::Printf(TEXT("offline-mouth-neutral-v2|%s|%s|%s|%f|%d"),
-		*FEngineVersion::Current().ToString(), *LexToString(Voice->RawData.GetPayloadId()),
+		*FEngineVersion::Current().ToString(), *LexToString(PayloadId),
 		*Rig, Voice->Duration, Voice->NumChannels);
 	return FMD5::HashAnsiString(*Recipe);
 }

@@ -12,8 +12,9 @@ class UAnimSequence;
 class USoundWave;
 class UStoryFlowMetaHumanLipsyncLibrary;
 class UStoryFlowProjectAsset;
+class UStoryFlowMetaHumanAnimInstance;
 
-/** Add to an assembled MetaHuman. SourceActor/CharacterId are inherited from StoryFlow. */
+/** Add to an assembled MetaHuman. SourceActor/CharacterId are inherited from StoryFlow Lipsync. */
 UCLASS(ClassGroup=(StoryFlow), meta=(BlueprintSpawnableComponent, DisplayName="StoryFlow MetaHuman Lipsync"))
 class STORYFLOWRUNTIME_API UStoryFlowMetaHumanLipsyncComponent : public UStoryFlowLipsyncComponent
 {
@@ -25,7 +26,7 @@ public:
 	TObjectPtr<UStoryFlowMetaHumanLipsyncLibrary> BakeLibrary;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="StoryFlow|MetaHuman|Setup")
 	TObjectPtr<UStoryFlowProjectAsset> BakingProject;
-	/** Optional Epic MetaHuman Animator exports, matched automatically to StoryFlow's voice asset.
+	/** Optional Epic MetaHuman Animator exports, matched automatically to the line's voice asset.
 	 * Unassigned sounds use live analysis. Export mouth-only control curves for this facial rig. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="StoryFlow|MetaHuman|Baked")
 	TMap<TObjectPtr<USoundWave>, TObjectPtr<UAnimSequence>> BakedAnimations;
@@ -67,4 +68,7 @@ private:
 	UPROPERTY(Transient, DuplicateTransient) TObjectPtr<USoundSubmix> OwnedAnalysisSubmix;
 	bool bOwnAnalysisSubmix = false;
 	bool bWarnedFace = false;
+	/** The pose and anim instance of the last rig write, so an unchanged pose is not mapped and copied again. */
+	TMap<FName, float> LastRigWeights;
+	TWeakObjectPtr<UStoryFlowMetaHumanAnimInstance> LastRigTarget;
 };

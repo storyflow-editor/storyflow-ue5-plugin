@@ -69,6 +69,7 @@ void UStoryFlowComponent::StartDialogue()
 
 void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	if (ScriptPath.IsEmpty())
 	{
 		ReportError(TEXT("StartDialogueWithScript called with empty ScriptPath"));
@@ -88,7 +89,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	UStoryFlowProjectAsset* Project = Subsystem->GetProject();
 	if (!Project)
 	{
-		ReportError(TEXT("No StoryFlow project loaded. Import a project to /Game/StoryFlow/ or set it via the subsystem."));
+		ReportError(TEXT("No StoryFlow Editor project loaded. Import a project to /Game/StoryFlow/ or set it via the subsystem."));
 		return;
 	}
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Project loaded: %s"), *Project->GetName());
@@ -111,6 +112,8 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	// deliberately leaves this field alone so a runScript push keeps the same language.
 	const uint64 StartingSession = ++SessionGeneration;
 	ExecutionContext.SeedLanguageCode = ActiveLanguageCode();
+	// The last dialogue's log stays readable until here, where this start clears it: a start refused above keeps it
+	NoteDialogueLogChange(DialogueLog.Clear());
 	DetachRollback();
 
 	// Initialize execution context with project and script
@@ -139,6 +142,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 		Subsystem->RegisterRollback(Rollback);
 	}
 	if (SessionGeneration != StartingSession) return;
+	const int32 ErrorsBefore = ReportedErrors;
 	{
 	FStoryFlowRollbackExecutionScope Execution(Rollback);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: ExecutionContext initialized, CurrentNodeId='%s'"), *ExecutionContext.CurrentNodeId);
@@ -189,7 +193,9 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Broadcasting OnDialogueStarted"));
 	OnDialogueStarted.Broadcast();
 	if (SessionGeneration != StartingSession) return;
-	OnScriptStarted.Broadcast(ScriptPath);
+	// The script's path now, as OnScriptEnded names it, whatever path asked for it: an old one a move left an alias for,
+	// another spelling or the file name
+	OnScriptStarted.Broadcast(ScriptAsset->ScriptPath);
 	if (SessionGeneration != StartingSession) return;
 
 	// Find start node and begin execution
@@ -198,6 +204,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 	{
 		UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Start node found, type='%s', processing..."), *StartNode->TypeString);
 		ProcessNode(StartNode);
+		EndCalledScriptsLeftWithoutALine(0);
 	}
 	else
 	{
@@ -209,6 +216,14 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 		}
 	}
 	}
+	// The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends rather than
+	// staying active, where it would refuse every save load until the game stopped it.
+	if (ReportedErrors != ErrorsBefore && SessionGeneration == StartingSession && ExecutionContext.bIsExecuting
+		&& !ExecutionContext.bIsWaitingForInput && ExecutionContext.CurrentDialogueState.NodeId.IsEmpty())
+	{
+		StopDialogue();
+		return;
+	}
 	if (SessionGeneration == StartingSession)
 	{
 		if (Rollback) Rollback->Publish();
@@ -218,6 +233,7 @@ void UStoryFlowComponent::StartDialogueWithScript(const FString& ScriptPath)
 
 void UStoryFlowComponent::SelectOption(const FString& OptionId)
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	FStoryFlowRollbackExecutionScope Execution(Rollback);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: SelectOption('%s') called"), *OptionId);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow:   bIsExecuting=%s bIsWaitingForInput=%s"),
@@ -279,6 +295,10 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 	// Clear waiting state
 	ExecutionContext.bIsWaitingForInput = false;
 
+	// A pick starts a new walk from the line on screen, and no flow frame from an earlier walk is ever
+	// returned to, so the flow count starts over here as well as where a line is shown
+	ExecutionContext.FlowCallStack.Reset();
+
 	// Clear evaluation cache for fresh evaluation
 	if (Evaluator)
 	{
@@ -289,9 +309,20 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 	// never the end of a ForEach body, so with a loop open it must not reach ProcessNextNode, which
 	// would move that loop on.
 	const FString OptionHandle = StoryFlowHandles::Source(ExecutionContext.CurrentDialogueState.NodeId, OptionId);
+
+	// The dialogue log takes the option's text as shown when a wire leads on from it; with none it logs nothing
+	if (ExecutionContext.FindEdgeBySourceHandle(OptionHandle))
+	{
+		const FStoryFlowDialogueOption* Chosen = ExecutionContext.CurrentDialogueState.Options.FindByPredicate(
+			[&OptionId](const FStoryFlowDialogueOption& Option) { return Option.Id.Equals(OptionId, ESearchCase::CaseSensitive); });
+		NoteDialogueLogChange(Chosen && DialogueLog.Reply(Chosen->Text));
+	}
+
 	if (ExecutionContext.LoopStack.Num() == 0 || ExecutionContext.FindEdgeBySourceHandle(OptionHandle))
 	{
+		const int32 WalkDepth = ExecutionContext.CallStack.Num();
 		ProcessNextNode(OptionHandle);
+		EndCalledScriptsLeftWithoutALine(WalkDepth);
 	}
 
 	// If no edge was found (dead end) and we're still executing but not waiting for input,
@@ -301,8 +332,11 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 		FStoryFlowNode* DialogueNode = ExecutionContext.GetNode(DialogueNodeId);
 		if (DialogueNode && DialogueNode->Type == EStoryFlowNodeType::Dialogue)
 		{
+			// Showing the line again ends this walk too, so the flow count restarts as in HandleDialogue
+			ExecutionContext.FlowCallStack.Reset();
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(DialogueNode);
 			ExecutionContext.bIsWaitingForInput = true;
+			PresentDialogueLine();
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 		}
 	}
@@ -310,6 +344,7 @@ void UStoryFlowComponent::SelectOption(const FString& OptionId)
 
 void UStoryFlowComponent::AdvanceDialogue()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	FStoryFlowRollbackExecutionScope Execution(Rollback);
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: AdvanceDialogue() called"));
 
@@ -362,13 +397,18 @@ void UStoryFlowComponent::AdvanceDialogue()
 	if (InputOwner) InputOwner->BeforeLeave();
 	if (SessionGeneration != InputSession || DialogueEntrySerial != InputEntry || Rollback != InputOwner || !ExecutionContext.bIsExecuting) return;
 
+	// An advance starts a new walk too (see SelectOption)
+	ExecutionContext.FlowCallStack.Reset();
+
 	if (Evaluator)
 	{
 		Evaluator->ClearCache();
 	}
 
 	const FString DialogueNodeId = CurrentNode->Id;
+	const int32 WalkDepth = ExecutionContext.CallStack.Num();
 	ProcessNextNode(HeaderHandle);
+	EndCalledScriptsLeftWithoutALine(WalkDepth);
 
 	// A walk that runs out of edges without reaching a line leaves this one on screen, and it has to
 	// keep taking input the way it does after SelectOption
@@ -377,8 +417,11 @@ void UStoryFlowComponent::AdvanceDialogue()
 		FStoryFlowNode* DialogueNode = ExecutionContext.GetNode(DialogueNodeId);
 		if (DialogueNode && DialogueNode->Type == EStoryFlowNodeType::Dialogue)
 		{
+			// Showing the line again ends this walk too, so the flow count restarts as in HandleDialogue
+			ExecutionContext.FlowCallStack.Reset();
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(DialogueNode);
 			ExecutionContext.bIsWaitingForInput = true;
+			PresentDialogueLine();
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 		}
 	}
@@ -386,6 +429,7 @@ void UStoryFlowComponent::AdvanceDialogue()
 
 void UStoryFlowComponent::StopDialogue()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	if (!ExecutionContext.bIsExecuting)
 	{
 		return;
@@ -405,6 +449,8 @@ void UStoryFlowComponent::StopDialogue()
 	const uint64 OutgoingBinding = OutgoingWidget ? OutgoingWidget->GetComponentBindingSerial() : 0;
 	const bool bRemoveOutgoingWidget = bAutoAddWidgetToViewport;
 
+	// The story leaves the line on screen: the log keeps every entry, readable until the next start clears it
+	DialogueLog.Leave();
 	ExecutionContext.Reset();
 
 	// Nobody is speaking between dialogues, and GetCurrentSpeakerPath promises exactly that. Left set, it
@@ -456,6 +502,7 @@ void UStoryFlowComponent::PauseDialogue()
 
 void UStoryFlowComponent::ResumeDialogue()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	if (!ExecutionContext.bIsPaused)
 	{
 		return;
@@ -466,6 +513,7 @@ void UStoryFlowComponent::ResumeDialogue()
 	// If we're waiting for input, broadcast the current state again
 	if (ExecutionContext.bIsWaitingForInput)
 	{
+		PresentDialogueLine();
 		OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 	}
 }
@@ -477,6 +525,59 @@ void UStoryFlowComponent::ResumeDialogue()
 FStoryFlowDialogueState UStoryFlowComponent::GetCurrentDialogue() const
 {
 	return ExecutionContext.CurrentDialogueState;
+}
+
+TArray<FStoryFlowDialogueLogEntry> UStoryFlowComponent::GetDialogueLog() const
+{
+	return DialogueLog.Entries();
+}
+
+void UStoryFlowComponent::NoteDialogueLogChange(const bool bChanged)
+{
+	if (!bChanged)
+	{
+		return;
+	}
+	bDialogueLogChanged = true;
+	PublishDialogueLog();
+}
+
+void UStoryFlowComponent::PresentDialogueLine()
+{
+	const FStoryFlowDialogueState& State = ExecutionContext.CurrentDialogueState;
+	if (!State.bIsValid)
+	{
+		return;
+	}
+	// The log shows a block only when it has authored text, as StoryFlow Editor's Play does, while the line's state keeps
+	// every block. The export gives a block with no authored text, or with only spaces, an empty key.
+	const FStoryFlowNode* Node = ExecutionContext.GetNode(State.NodeId);
+	TArray<FString> Blocks;
+	for (const FStoryFlowDialogueOption& Block : State.TextBlocks)
+	{
+		const FStoryFlowTextBlock* Authored = Node ? Node->Data.TextBlocks.FindByPredicate(
+			[&Block](const FStoryFlowTextBlock& Candidate) { return Candidate.Id.Equals(Block.Id, ESearchCase::CaseSensitive); }) : nullptr;
+		if (Authored && !Authored->Text.IsEmpty())
+		{
+			Blocks.Add(Block.Text);
+		}
+	}
+	NoteDialogueLogChange(DialogueLog.Present(State.NodeId, State.Character.Name, State.Text, Blocks));
+}
+
+void UStoryFlowComponent::PublishDialogueLog()
+{
+	if (DialogueLogDepth > 0 || bPublishingDialogueLog)
+	{
+		return;
+	}
+	// A listener may stop, start or go back: a change it makes raises the event once more, after this one
+	TGuardValue<bool> Publishing(bPublishingDialogueLog, true);
+	while (bDialogueLogChanged)
+	{
+		bDialogueLogChanged = false;
+		OnDialogueLogChanged.Broadcast();
+	}
 }
 
 TArray<FString> UStoryFlowComponent::GetCurrentDialogueTags() const
@@ -570,15 +671,12 @@ FStoryFlowVariable* UStoryFlowComponent::FindVariableByName(const FString& Varia
 		return nullptr;
 	}
 
-	// Outside dialogue: look up global variables directly from the subsystem
+	// Outside dialogue: look up global variables directly from the subsystem, by the same rule
 	if (UStoryFlowSubsystem* Subsystem = GetStoryFlowSubsystem())
 	{
-		for (auto& Pair : Subsystem->GetGlobalVariables())
+		if (FStoryFlowVariable* Var = FStoryFlowExecutionContext::FindVariableByNameIn(Subsystem->GetGlobalVariables(), VariableName))
 		{
-			if (Pair.Value.Name == VariableName)
-			{
-				return &Pair.Value;
-			}
+			return Var;
 		}
 	}
 
@@ -587,6 +685,20 @@ FStoryFlowVariable* UStoryFlowComponent::FindVariableByName(const FString& Varia
 }
 
 FStoryFlowCharacterDef* UStoryFlowComponent::FindCharacter(const FString& CharacterPath)
+{
+	if (FStoryFlowCharacterDef* CharDef = FindLoadedCharacter(CharacterPath))
+	{
+		return CharDef;
+	}
+
+	// A key a character had before it moved or was renamed in StoryFlow Editor finds it at its key now, when no
+	// character has that key itself. The project warns once a session, naming both.
+	const UStoryFlowProjectAsset* Project = ExecutionContext.bIsExecuting ? ExecutionContext.Project.Get() : GetProject();
+	const FString MovedKey = Project ? Project->ResolveCharacterAlias(NormalizeCharacterPath(CharacterPath)) : FString();
+	return MovedKey.IsEmpty() ? nullptr : FindLoadedCharacter(MovedKey);
+}
+
+FStoryFlowCharacterDef* UStoryFlowComponent::FindLoadedCharacter(const FString& CharacterPath)
 {
 	if (CharacterPath.IsEmpty())
 	{
@@ -1504,9 +1616,13 @@ FStoryFlowVariant UStoryFlowComponent::GetCharacterVariable(const FString& Chara
 		return FStoryFlowVariant();
 	}
 
+	// The exact spelling first, then another case (FindHostField)
+	const FStoryFlowVariable* Variable = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Variable);
+
 	// Handle built-in "Name" field (stored as string table key — resolve it). The cf_name
 	// alias applies on EVERY name-accepting lane (amendment A2a), this public one included.
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		FStoryFlowVariant Result;
 		Result.SetString(ResolveCharacterName(*CharDef));
@@ -1514,7 +1630,7 @@ FStoryFlowVariant UStoryFlowComponent::GetCharacterVariable(const FString& Chara
 	}
 
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		FStoryFlowVariant Result;
 		Result.SetString(CharDef->Image);
@@ -1522,7 +1638,7 @@ FStoryFlowVariant UStoryFlowComponent::GetCharacterVariable(const FString& Chara
 	}
 
 	// Find custom variable
-	if (const FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (Variable)
 	{
 		return Variable->Value;
 	}
@@ -1541,9 +1657,13 @@ void UStoryFlowComponent::SetCharacterVariable(const FString& CharacterPath, con
 		return;
 	}
 
+	// The exact spelling first, then another case (FindHostField)
+	FStoryFlowVariable* Variable = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Variable);
+
 	// Handle built-in "Name" field (or cf_name — amendment A2a: the aliases hold on every
 	// lane, so a cf_ write from Blueprint lands exactly where the node lane's would)
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		CharDef->Name = Value.ToString();
 		CharDef->bNameIsLiteral = true;
@@ -1552,7 +1672,7 @@ void UStoryFlowComponent::SetCharacterVariable(const FString& CharacterPath, con
 	}
 
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		CharDef->Image = Value.ToString();
 		InvalidateVariableReads();
@@ -1560,7 +1680,7 @@ void UStoryFlowComponent::SetCharacterVariable(const FString& CharacterPath, con
 	}
 
 	// Find and set custom variable
-	if (FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (Variable)
 	{
 		Variable->Value = Value;
 		InvalidateVariableReads();
@@ -1624,7 +1744,11 @@ TArray<FString> UStoryFlowComponent::GetCharacterVariableNames(const FString& Ch
 	TArray<FString> Out;
 	if (FStoryFlowCharacterDef* CharDef = FindCharacter(CharacterPath))
 	{
-		CharDef->Variables.GetKeys(Out);
+		// The names, not the keys: a name that differs only in case from another is keyed by its id
+		for (const TPair<FString, FStoryFlowVariable>& Pair : CharDef->Variables)
+		{
+			Out.Add(Pair.Value.Name.IsEmpty() ? Pair.Key : Pair.Value.Name);
+		}
 	}
 	return Out;
 }
@@ -1656,13 +1780,13 @@ UTexture2D* UStoryFlowComponent::ResolveCharacterPortraitTexture(const FString& 
 	UTexture2D* ResolvedImage = nullptr;
 	UStoryFlowProjectAsset* Project = ExecutionContext.bIsExecuting ? ExecutionContext.Project.Get() : GetProject();
 
-	// 1. Try character asset's ResolvedAssets
+	// 1. Try character asset's ResolvedAssets, found by a key it had before it moved in StoryFlow Editor too
 	if (Project)
 	{
 		const FString NormalizedCharPath = NormalizeCharacterPath(CharacterPath);
-		if (UStoryFlowCharacterAsset* const* CharAsset = Project->Characters.Find(NormalizedCharPath))
+		if (UStoryFlowCharacterAsset* CharAsset = Project->GetCharacterAsset(NormalizedCharPath))
 		{
-			if (TSoftObjectPtr<UObject>* CharImagePtr = (*CharAsset)->ResolvedAssets.Find(AssetKey))
+			if (TSoftObjectPtr<UObject>* CharImagePtr = CharAsset->ResolvedAssets.Find(AssetKey))
 			{
 				ResolvedImage = Cast<UTexture2D>(CharImagePtr->LoadSynchronous());
 			}
@@ -1725,8 +1849,8 @@ void UStoryFlowComponent::GetCharacterPathById(const FString& CharacterId, FStri
 
 TArray<FString> UStoryFlowComponent::GetCharacterPaths() const
 {
-	// The LOADED set (amendment A4): RuntimeCharacters' keys in map order — after a save load
-	// that is the save's set, not the project's.
+	// The LOADED set (amendment A4): RuntimeCharacters' keys in map order. A save load keeps
+	// every character the project has, so after one this is still the project's set.
 	TArray<FString> Out;
 	if (UStoryFlowSubsystem* Subsystem = GetStoryFlowSubsystem())
 	{
@@ -1771,7 +1895,7 @@ bool UStoryFlowComponent::GetCharacterBoolVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return false;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		return Var->Value.GetBool();
 	}
@@ -1785,7 +1909,7 @@ void UStoryFlowComponent::SetCharacterBoolVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetBool(bValue);
@@ -1803,7 +1927,7 @@ int32 UStoryFlowComponent::GetCharacterIntVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return 0;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		return Var->Value.GetInt();
 	}
@@ -1817,7 +1941,7 @@ void UStoryFlowComponent::SetCharacterIntVariable(UStoryFlowCharacterAsset* Char
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetInt(Value);
@@ -1835,7 +1959,7 @@ float UStoryFlowComponent::GetCharacterFloatVariable(UStoryFlowCharacterAsset* C
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return 0.0f;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		return Var->Value.GetFloat();
 	}
@@ -1849,7 +1973,7 @@ void UStoryFlowComponent::SetCharacterFloatVariable(UStoryFlowCharacterAsset* Ch
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetFloat(Value);
@@ -1902,18 +2026,22 @@ FString UStoryFlowComponent::GetCharacterStringVariable(UStoryFlowCharacterAsset
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return TEXT("");
 
+	// The exact spelling first, then another case (FindHostField)
+	const FStoryFlowVariable* Var = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Var);
+
 	// Handle built-in "Name" field (stored as string table key; cf_name alias — amendment A2a)
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		return ResolveCharacterName(*CharDef);
 	}
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		return CharDef->Image;
 	}
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (Var)
 	{
 		return Var->Value.GetString();
 	}
@@ -1927,8 +2055,12 @@ void UStoryFlowComponent::SetCharacterStringVariable(UStoryFlowCharacterAsset* C
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
+	// The exact spelling first, then another case (FindHostField)
+	FStoryFlowVariable* Var = nullptr;
+	const EStoryFlowCharacterField Field = CharDef->FindHostField(VariableName, Var);
+
 	// Handle built-in "Name" field (or cf_name — amendment A2a)
-	if (IsCharacterNameBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Name)
 	{
 		CharDef->Name = Value;
 		CharDef->bNameIsLiteral = true;
@@ -1936,14 +2068,14 @@ void UStoryFlowComponent::SetCharacterStringVariable(UStoryFlowCharacterAsset* C
 		return;
 	}
 	// Handle built-in "Image" field (or cf_image — amendment A2a)
-	if (IsCharacterImageBuiltin(VariableName))
+	if (Field == EStoryFlowCharacterField::Image)
 	{
 		CharDef->Image = Value;
 		InvalidateVariableReads();
 		return;
 	}
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (Var)
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetString(Value);
@@ -1967,7 +2099,7 @@ void UStoryFlowComponent::SetCharacterEnumVariable(UStoryFlowCharacterAsset* Cha
 	FStoryFlowCharacterDef* CharDef = FindCharacterFromAsset(Character);
 	if (!CharDef) return;
 
-	if (FStoryFlowVariable* Var = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Var = CharDef->FindHostVariable(VariableName))
 	{
 		FStoryFlowVariant NewValue;
 		NewValue.SetEnum(Value);
@@ -2267,6 +2399,7 @@ const TMap<EStoryFlowNodeType, UStoryFlowComponent::FNodeHandler>& UStoryFlowCom
 		T.Add(EStoryFlowNodeType::GetEnum,    &UStoryFlowComponent::HandleGetEnum);
 		T.Add(EStoryFlowNodeType::SetEnum,    &UStoryFlowComponent::HandleSetEnum);
 		T.Add(EStoryFlowNodeType::SwitchOnEnum, &UStoryFlowComponent::HandleSwitchOnEnum);
+		T.Add(EStoryFlowNodeType::SwitchOnEnumValue, &UStoryFlowComponent::HandleSwitchOnEnumValue);
 		T.Add(EStoryFlowNodeType::RandomBranch, &UStoryFlowComponent::HandleRandomBranch);
 
 		// Logic nodes (no-op, evaluated lazily)
@@ -2479,6 +2612,12 @@ void UStoryFlowComponent::ProcessNextNode(const FString& SourceHandle)
 
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Found edge: source='%s' -> target='%s'"), *Edge->Source, *Edge->Target);
 
+	// A wire out of the line on screen takes the story off it: its dialogue log entry keeps what it showed
+	if (ExecutionContext.CurrentDialogueState.bIsValid && Edge->Source.Equals(ExecutionContext.CurrentDialogueState.NodeId, ESearchCase::CaseSensitive))
+	{
+		DialogueLog.Leave();
+	}
+
 	// Trace parity: suppress the edge OUT of a start node — the HTML runtime
 	// follows it without tracing (see the matching NODE gate in ProcessNode).
 	{
@@ -2581,9 +2720,9 @@ void UStoryFlowComponent::HandleEnd(FStoryFlowNode* Node)
 
 		// Gather output variable values BEFORE popping (still in called script)
 		// Key by variable Name so evaluators can match via ScriptOutputs name lookup
-		TMap<FString, FStoryFlowVariant> OutputValues;
-		TMap<FString, TPair<EStoryFlowVariableType, bool>> OutputDeclarations;
-		TMap<FString, FStoryFlowVariable> MapOutputVariables;
+		decltype(FNodeRuntimeState::OutputValues) OutputValues;
+		decltype(FNodeRuntimeState::OutputDeclarations) OutputDeclarations;
+		decltype(FNodeRuntimeState::MapOutputVariables) MapOutputVariables;
 		for (const auto& VarPair : ExecutionContext.LocalVariables)
 		{
 			if (!VarPair.Value.bIsOutput)
@@ -2743,18 +2882,36 @@ void UStoryFlowComponent::HandleDialogue(FStoryFlowNode* Node)
 		Evaluator->ClearCache();
 	}
 
+	// A line ends the walk that led to it. Run Flow is a jump, so the flow frames pushed on the way are never
+	// returned to, and a story that loops back through Run Flow (a menu's Back, a shop) piled them up until the
+	// 50-frame limit stopped it. That limit is for loops with no pause, so the count restarts here. Exit flows
+	// push and pop in one step.
+	ExecutionContext.FlowCallStack.Reset();
+
+	// The dialogue log enters every line it reaches except the line on screen shown again by a walk back. It enters that
+	// line again only where StoryFlow Editor does: on a walk back from one of the Set types whose exec input is the line,
+	// once the log has left it. The other walks back show the line without an entry.
+	const FStoryFlowDialogueState& OnScreen = ExecutionContext.CurrentDialogueState;
+	const bool bShownAgain = !bIsFreshEntry && OnScreen.bIsValid && OnScreen.NodeId.Equals(Node->Id, ESearchCase::CaseSensitive);
+	if (!bShownAgain || (bReturningToLineBySet && !DialogueLog.FollowsLine()))
+	{
+		DialogueLog.Enter();
+	}
+
 	// Build dialogue state
-	ExecutionContext.CurrentDialogueState = BuildDialogueState(Node);
+	ExecutionContext.CurrentDialogueState = BuildDialogueState(Node, bIsFreshEntry);
 	ExecutionContext.bIsWaitingForInput = true;
 
-	// Trace logging for dialogue media
-	if (!Node->Data.Image.IsEmpty())
+	// Trace logging for dialogue media: what the line shows, wired or picked
+	FString ShownImage, ShownAudio, ShownCharacter;
+	ResolveDialogueInputs(Node, false, ShownImage, ShownAudio, ShownCharacter);
+	if (!ShownImage.IsEmpty())
 	{
-		SF_TRACE(ExecutionContext, "IMAGE \"%s\"", *Node->Data.Image);
+		SF_TRACE(ExecutionContext, "IMAGE \"%s\"", *ShownImage);
 	}
-	if (!Node->Data.Audio.IsEmpty())
+	if (!ShownAudio.IsEmpty())
 	{
-		SF_TRACE(ExecutionContext, "AUDIO \"%s\"", *Node->Data.Audio);
+		SF_TRACE(ExecutionContext, "AUDIO \"%s\"", *ShownAudio);
 	}
 	if (ExecutionContext.CurrentDialogueState.Character.Image)
 	{
@@ -2817,6 +2974,8 @@ void UStoryFlowComponent::HandleDialogue(FStoryFlowNode* Node)
 	// handlers can invalidate.
 	const TArray<FString> TagsToFire = ExecutionContext.CurrentDialogueState.Tags;
 
+	PresentDialogueLine();
+
 	// Broadcast update
 	UE_LOG(LogStoryFlow, Verbose, TEXT("StoryFlow: Broadcasting OnDialogueUpdated"));
 	OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
@@ -2845,16 +3004,37 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 	FString ScriptPath = Node->Data.Script;
 	if (ScriptPath.IsEmpty())
 	{
-		// The editor only warns here: the walk stops and no error is raised
+		// The editor only warns here, raising no error: the walk stops, or ends a ForEach body's iteration
 		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: RunScript node has no script selected"));
+		EndLoopBody();
 		return;
+	}
+
+	// A called script whose Start leads nowhere is refused before it becomes the current script, as a missing one is,
+	// so the walk ends in this script and the line it started from is shown again
+	if (const UStoryFlowScriptAsset* Target = ExecutionContext.FindScript(ScriptPath))
+	{
+		const FStoryFlowNode* TargetStart = Target->Nodes.Find(TEXT("0"));
+		const FStoryFlowConnection* StartEdge = TargetStart ? Target->FindEdgeBySourceHandle(StoryFlowHandles::Source(TargetStart->Id)) : nullptr;
+		if (TargetStart && TargetStart->Type == EStoryFlowNodeType::Start && !StartEdge)
+		{
+			ReportError(TEXT("Script's Start node is not connected"));
+			return;
+		}
+		if (TargetStart && TargetStart->Type == EStoryFlowNodeType::Start && !Target->HasNode(StartEdge->Target))
+		{
+			// The editor's wording for a called script whose Start edge leads to a node it does not have
+			ReportError(TEXT("Script's Start node connects to missing node"));
+			return;
+		}
 	}
 
 	// Evaluate parameter values BEFORE pushing (while still in calling script context)
 	// NOTE: ParamValues is keyed by variable NAME (not Id), because the scriptInterface
 	// stores editor UUIDs as IDs, but the exported JSON variable map uses hash-based IDs.
-	// Matching by Name ensures correct lookup regardless of ID format.
-	TMap<FString, FStoryFlowVariant> ParamValues;
+	// Matching by Name ensures correct lookup regardless of ID format. The exact name: two
+	// may differ only in case
+	TMap<FString, FStoryFlowVariant, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FStoryFlowVariant>> ParamValues;
 	if (Evaluator && Node->Data.ScriptParameters.Num() > 0)
 	{
 		for (const FStoryFlowScriptInterfaceParam& Param : Node->Data.ScriptParameters)
@@ -2959,7 +3139,8 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 	if (ExecutionContext.PushScript(ScriptPath, Node->Id))
 	{
 		SF_TRACE(ExecutionContext, "SCRIPT CALL \"%s\"", *ScriptPath);
-		OnScriptStarted.Broadcast(ScriptPath);
+		// The called script's path now, as OnScriptEnded names it, though the node may name an old path
+		OnScriptStarted.Broadcast(ExecutionContext.CurrentScript.IsValid() ? ExecutionContext.CurrentScript->ScriptPath : ScriptPath);
 
 		// Apply parameter values to the called script's local variables
 		// Match by variable Name since map keys (hash IDs) differ from scriptInterface IDs (UUIDs)
@@ -2967,7 +3148,7 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 		{
 			for (auto& VarPair : ExecutionContext.LocalVariables)
 			{
-				if (VarPair.Value.Name == ParamPair.Key)
+				if (VarPair.Value.Name.Equals(ParamPair.Key, ESearchCase::CaseSensitive))
 				{
 					VarPair.Value.Value = ParamPair.Value;
 					break;
@@ -2977,17 +3158,7 @@ void UStoryFlowComponent::HandleRunScript(FStoryFlowNode* Node)
 
 		// Start from node 0 in new script
 		FStoryFlowNode* StartNode = ExecutionContext.GetNode(TEXT("0"));
-		const FStoryFlowConnection* StartEdge = StartNode ? ExecutionContext.FindEdgeBySourceHandle(StoryFlowHandles::Source(StartNode->Id)) : nullptr;
-		if (StartNode && StartNode->Type == EStoryFlowNodeType::Start && !StartEdge)
-		{
-			ReportError(TEXT("Script's Start node is not connected"));
-		}
-		else if (StartNode && StartNode->Type == EStoryFlowNodeType::Start && !ExecutionContext.GetNode(StartEdge->Target))
-		{
-			// The editor's wording for a called script whose Start edge leads to a node it does not have
-			ReportError(TEXT("Script is missing a Start node"));
-		}
-		else if (StartNode)
+		if (StartNode)
 		{
 			ProcessNode(StartNode);
 		}
@@ -3011,8 +3182,9 @@ void UStoryFlowComponent::HandleRunFlow(FStoryFlowNode* Node)
 	FString FlowId = Node->Data.FlowId;
 	if (FlowId.IsEmpty())
 	{
-		// The editor only warns here: the walk stops and no error is raised
+		// The editor only warns here, raising no error: the walk stops, or ends a ForEach body's iteration
 		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: RunFlow node has no flow selected"));
+		EndLoopBody();
 		return;
 	}
 
@@ -4304,12 +4476,44 @@ void UStoryFlowComponent::HandleSwitchOnEnum(FStoryFlowNode* Node)
 	}
 }
 
+void UStoryFlowComponent::HandleSwitchOnEnumValue(FStoryFlowNode* Node)
+{
+	// The value arrives on the enum pin, so a character's or a Data Asset's enum can drive the switch
+	// as well as an enum variable. Unwired or unreadable: the empty value
+	FString EnumValue;
+	if (Evaluator)
+	{
+		EnumValue = Evaluator->EvaluateEnumInput(Node, StoryFlowHandles::In_Enum1, TEXT(""));
+	}
+
+	// The connection index matches whole handles, so one value that starts another ("Act1", "Act10")
+	// never leaves through the other's output. A value with no output of its own leaves through Default,
+	// the output with the empty suffix, which is the empty value's own output too
+	const FString ValueHandle = StoryFlowHandles::Source(Node->Id, EnumValue);
+	const FString DefaultHandle = StoryFlowHandles::Source(Node->Id, StoryFlowHandles::Out_Default);
+	const FStoryFlowConnection* ValueEdge = ExecutionContext.FindEdgeBySourceHandle(ValueHandle);
+	const FString& SourceHandle = ValueEdge ? ValueHandle : DefaultHandle;
+	const FStoryFlowConnection* Edge = ValueEdge ? ValueEdge : ExecutionContext.FindEdgeBySourceHandle(DefaultHandle);
+
+	// An unconnected output at the end of a ForEach body is a finished iteration:
+	// ProcessNextNode continues the loop
+	if (Edge || ExecutionContext.LoopStack.Num() > 0)
+	{
+		ProcessNextNode(SourceHandle);
+	}
+	else
+	{
+		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: switchOnEnumValue - No output connected for enum value '%s'"), *EnumValue);
+	}
+}
+
 void UStoryFlowComponent::HandleRandomBranch(FStoryFlowNode* Node)
 {
 	const TArray<FStoryFlowWeightedOption>& Options = Node->Data.RandomBranchOptions;
 	if (Options.Num() == 0)
 	{
 		UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: randomBranch '%s' has no options defined"), *Node->Id);
+		EndLoopBody();
 		return;
 	}
 
@@ -4325,9 +4529,11 @@ void UStoryFlowComponent::HandleRandomBranch(FStoryFlowNode* Node)
 		TotalWeight += W;
 	}
 
-	// If all weights are zero, fall back to first option
+	// If all weights are zero, fall back to first option. The editor still draws once here, so the
+	// story's seeded sequence stays in step with it
 	if (TotalWeight <= 0)
 	{
+		ExecutionContext.RandomInt(0, 0);
 		const FStoryFlowWeightedOption& FirstOption = Options[0];
 		FString SourceHandle = StoryFlowHandles::Source(Node->Id, FirstOption.Id);
 		const FStoryFlowConnection* Edge = ExecutionContext.FindEdgeBySourceHandle(SourceHandle);
@@ -4672,7 +4878,7 @@ void UStoryFlowComponent::HandleSetCharacterVar(FStoryFlowNode* Node)
 		{
 			bMutated = true;
 		}
-		else if (PreCharDef->Variables.Contains(VariableName))
+		else if (PreCharDef->FindVariable(VariableName))
 		{
 			// Contract §5 type-mismatch pin (character-contract type-mismatch-write-refused):
 			// a write whose node snapshot disagrees with the declaration is REFUSED, exactly
@@ -4681,7 +4887,7 @@ void UStoryFlowComponent::HandleSetCharacterVar(FStoryFlowNode* Node)
 			// evidence of a mismatch — both stay ungated.
 			if (!VariableType.IsEmpty())
 			{
-				const FStoryFlowVariable* Declaration = PreCharDef->Variables.Find(VariableName);
+				const FStoryFlowVariable* Declaration = PreCharDef->FindVariable(VariableName);
 				if (Declaration && !StoryFlowDataAssets::DeclMatchesNodeData(*Declaration, Node->Data))
 				{
 					UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: SetCharacterVar type mismatch - variable '%s' on '%s' does not declare the node snapshot's type - write refused"), *VariableName, *CharacterPath);
@@ -4973,19 +5179,59 @@ TArray<FStoryFlowVariant> UStoryFlowComponent::EvaluateTypedArrayInput(FStoryFlo
 // Helper Functions
 // ============================================================================
 
-FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* DialogueNode)
+void UStoryFlowComponent::ResolveDialogueInputs(FStoryFlowNode* DialogueNode, bool bFreshEntry, FString& OutImage, FString& OutAudio, FString& OutCharacter)
+{
+	// The HTML runtime evaluates a line's pins when it is entered through an edge and shows the kept values when
+	// the same line is shown again (after an option, a Set node or a variable change), so a wire whose source
+	// changed meanwhile does not change the speaker, image or voice of the line on screen
+	if (!bFreshEntry)
+	{
+		if (const FNodeRuntimeState* Kept = ExecutionContext.NodeRuntimeStates.Find(DialogueNode->Id))
+		{
+			if (Kept->bHasDialogueInputs)
+			{
+				OutImage = Kept->DialogueImage;
+				OutAudio = Kept->DialogueAudio;
+				OutCharacter = Kept->DialogueCharacter;
+				return;
+			}
+		}
+	}
+	if (Evaluator)
+	{
+		Evaluator->EvaluateDialogueInputs(DialogueNode, OutImage, OutAudio, OutCharacter);
+	}
+	else
+	{
+		OutImage = DialogueNode->Data.Image;
+		OutAudio = DialogueNode->Data.Audio;
+		OutCharacter = ExecutionContext.ResolveCharacterRef(DialogueNode->Data.CharacterRefId, DialogueNode->Data.Character);
+	}
+	// Stored only after evaluating: an evaluation may add node states, which would move this one
+	FNodeRuntimeState& Kept = ExecutionContext.GetNodeState(DialogueNode->Id);
+	Kept.DialogueImage = OutImage;
+	Kept.DialogueAudio = OutAudio;
+	Kept.DialogueCharacter = OutCharacter;
+	Kept.bHasDialogueInputs = true;
+}
+
+FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* DialogueNode, bool bFreshEntry)
 {
 	FStoryFlowDialogueState State;
 	State.bIsValid = true;
 	State.NodeId = DialogueNode->Id;
+
+	// The Image, Audio and Character pins: the wired value, else the one picked in the node
+	FString DialogueImage, DialogueAudio, SpeakerRef;
+	ResolveDialogueInputs(DialogueNode, bFreshEntry, DialogueImage, DialogueAudio, SpeakerRef);
 
 	// IMPORTANT: Resolve character FIRST so {Character.Name} interpolation works
 	// The character must be set in CurrentDialogueState BEFORE interpolating text
 	//
 	// Id-first speaker resolution (P4 contract §4): the additive characterRefId wins when it
 	// resolves, the untouched character path field is the contract §3 fall-back. Pre-P4
-	// content carries no id and flows through the path verbatim, exactly as before.
-	const FString SpeakerRef = ExecutionContext.ResolveCharacterRef(DialogueNode->Data.CharacterRefId, DialogueNode->Data.Character);
+	// content carries no id and flows through the path verbatim, exactly as before. A wired
+	// Character pin overrides both (EvaluateDialogueInputs).
 
 	// Remembered for GetCurrentSpeakerPath: the lipsync component (and any game code that cares WHICH
 	// character is talking rather than what they are called) matches on this, because the display name in
@@ -5036,17 +5282,33 @@ FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* 
 	// Presentation tags pass through untouched (raw authored strings, in array order)
 	State.Tags = DialogueNode->Data.Tags;
 
-	// Resolve image asset with persistence logic
-	if (!DialogueNode->Data.Image.IsEmpty())
+	// A wired image or audio may be a global one (a global variable's), so after the script's assets the
+	// project's are tried, as Set Background Image and Play Audio do
+	auto FindMediaAsset = [this](const FString& Key) -> TSoftObjectPtr<UObject>*
 	{
-		// Dialogue has an image - use it and update persistent image
+		TSoftObjectPtr<UObject>* Found = nullptr;
 		if (UStoryFlowScriptAsset* CurrentScriptAsset = ExecutionContext.CurrentScript.Get())
 		{
-			if (TSoftObjectPtr<UObject>* ImagePtr = CurrentScriptAsset->ResolvedAssets.Find(DialogueNode->Data.Image))
+			Found = CurrentScriptAsset->ResolvedAssets.Find(Key);
+		}
+		if (!Found)
+		{
+			if (UStoryFlowProjectAsset* ProjectAsset = ExecutionContext.Project.Get())
 			{
-				State.Image = Cast<UTexture2D>(ImagePtr->LoadSynchronous());
-				ExecutionContext.PersistentBackgroundImage = State.Image;
+				Found = ProjectAsset->ResolvedAssets.Find(Key);
 			}
+		}
+		return Found;
+	};
+
+	// Resolve image asset with persistence logic
+	if (!DialogueImage.IsEmpty())
+	{
+		// Dialogue has an image - use it and update persistent image
+		if (TSoftObjectPtr<UObject>* ImagePtr = FindMediaAsset(DialogueImage))
+		{
+			State.Image = Cast<UTexture2D>(ImagePtr->LoadSynchronous());
+			ExecutionContext.PersistentBackgroundImage = State.Image;
 		}
 	}
 	else if (DialogueNode->Data.bImageReset)
@@ -5067,14 +5329,11 @@ FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* 
 	}
 
 	// Resolve audio asset
-	if (!DialogueNode->Data.Audio.IsEmpty())
+	if (!DialogueAudio.IsEmpty())
 	{
-		if (UStoryFlowScriptAsset* CurrentScriptAsset = ExecutionContext.CurrentScript.Get())
+		if (TSoftObjectPtr<UObject>* AudioPtr = FindMediaAsset(DialogueAudio))
 		{
-			if (TSoftObjectPtr<UObject>* AudioPtr = CurrentScriptAsset->ResolvedAssets.Find(DialogueNode->Data.Audio))
-			{
-				State.Audio = Cast<USoundBase>(AudioPtr->LoadSynchronous());
-			}
+			State.Audio = Cast<USoundBase>(AudioPtr->LoadSynchronous());
 		}
 	}
 
@@ -5133,6 +5392,7 @@ FStoryFlowDialogueState UStoryFlowComponent::BuildDialogueState(FStoryFlowNode* 
 
 void UStoryFlowComponent::NotifyVariableChanged(const FStoryFlowVariable& Variable, bool bIsGlobal)
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	InvalidateVariableReads();
 	OnVariableChanged.Broadcast(Variable, bIsGlobal);
 
@@ -5149,6 +5409,7 @@ void UStoryFlowComponent::NotifyVariableChanged(const FStoryFlowVariable& Variab
 			ExecutionContext.CurrentDialogueState = BuildDialogueState(CurrentNode);
 
 			// Re-broadcast so UI updates
+			PresentDialogueLine();
 			OnDialogueUpdated.Broadcast(ExecutionContext.CurrentDialogueState);
 		}
 	}
@@ -5156,8 +5417,39 @@ void UStoryFlowComponent::NotifyVariableChanged(const FStoryFlowVariable& Variab
 
 void UStoryFlowComponent::ReportError(const FString& ErrorMessage)
 {
+	ReportedErrors++;
 	UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow Error: %s"), *ErrorMessage);
 	OnError.Broadcast(ErrorMessage);
+}
+
+void UStoryFlowComponent::EndCalledScriptsLeftWithoutALine(const int32 WalkDepth)
+{
+	// A walk that ran out of connections inside a called script, before that script showed a line, left the story in
+	// that script while the line on screen is the caller's. Each such script ends where it stopped, as if nothing were
+	// connected after its Run Script: no outputs come back and the Run Script's output is not followed. Back in the
+	// caller a ForEach around the call moves on, and otherwise the walk ends there too.
+	while (ExecutionContext.bIsExecuting && !ExecutionContext.bIsWaitingForInput && ExecutionContext.CallStack.Num() > WalkDepth)
+	{
+		const FString EndedScriptPath = ExecutionContext.CurrentScript.IsValid() ? ExecutionContext.CurrentScript->ScriptPath : TEXT("");
+		SF_TRACE(ExecutionContext, "SCRIPT RETURN \"%s\"", *EndedScriptPath);
+		ExecutionContext.LoopStack.Empty();
+		ExecutionContext.PopScript();
+		const uint64 EndingSession = SessionGeneration;
+		OnScriptEnded.Broadcast(EndedScriptPath);
+		if (SessionGeneration != EndingSession)
+		{
+			return;
+		}
+		EndLoopBody();
+	}
+}
+
+void UStoryFlowComponent::EndLoopBody()
+{
+	if (ExecutionContext.LoopStack.Num() > 0 && ExecutionContext.LoopStack.Last().Type == EStoryFlowLoopType::ForEach)
+	{
+		ContinueForEachLoop(ExecutionContext.LoopStack.Last().NodeId);
+	}
 }
 
 void UStoryFlowComponent::ContinueForEachLoop(const FString& NodeId)
@@ -5196,6 +5488,29 @@ void UStoryFlowComponent::ContinueForEachLoop(const FString& NodeId)
 		}
 	}
 	ProcessNode(LoopNode);
+}
+
+/** StoryFlow Editor's Set types: with nothing after them, its Play shows the line feeding their exec input again */
+static bool WalksBackToLineInStoryFlowEditor(const EStoryFlowNodeType Type)
+{
+	switch (Type)
+	{
+	case EStoryFlowNodeType::SetBool:
+	case EStoryFlowNodeType::SetInt:
+	case EStoryFlowNodeType::SetFloat:
+	case EStoryFlowNodeType::SetString:
+	case EStoryFlowNodeType::SetEnum:
+	case EStoryFlowNodeType::SetImage:
+	case EStoryFlowNodeType::SetCharacter:
+	case EStoryFlowNodeType::SetDataAssetRef:
+	case EStoryFlowNodeType::SetAudio:
+	case EStoryFlowNodeType::SetMap:
+	case EStoryFlowNodeType::SetCharacterVar:
+	case EStoryFlowNodeType::SetDataAssetVariable:
+		return true;
+	default:
+		return false;
+	}
 }
 
 void UStoryFlowComponent::HandleSetNodeEnd(FStoryFlowNode* Node, const FString& SourceHandle)
@@ -5243,6 +5558,10 @@ void UStoryFlowComponent::HandleSetNodeEnd(FStoryFlowNode* Node, const FString& 
 				FStoryFlowNode* SourceNode = ExecutionContext.GetNode(ConnPtr->Source);
 				if (SourceNode && SourceNode->Type == EStoryFlowNodeType::Dialogue)
 				{
+					// The dialogue log enters the line again only where StoryFlow Editor would show it again
+					const FStoryFlowConnection* ExecInput = ExecutionContext.FindInputEdge(Node->Id, TEXT("0"));
+					TGuardValue<bool> ReturningBySet(bReturningToLineBySet, WalksBackToLineInStoryFlowEditor(Node->Type) && ExecInput
+						&& ExecInput->Source.Equals(SourceNode->Id, ESearchCase::CaseSensitive));
 					ProcessNode(SourceNode);
 					return;
 				}
@@ -5358,6 +5677,7 @@ void UStoryFlowComponent::StopDialogueAudio_Implementation()
 
 void UStoryFlowComponent::OnDialogueAudioFinished()
 {
+	const FStoryFlowDialogueLogScope LogScope(*this);
 	// Check if this audio was marked for looping
 	if (CurrentDialogueAudio && CurrentDialogueAudio->ComponentTags.Contains(FName("StoryFlowLoop")))
 	{

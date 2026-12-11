@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Data/StoryFlowTypes.h"
+#include "Data/StoryFlowDialogueLogTypes.h"
+#include "Evaluation/StoryFlowDialogueLog.h"
 #include "Evaluation/StoryFlowExecutionContext.h"
 #include "Evaluation/StoryFlowEvaluator.h"
 #include "StoryFlowComponent.generated.h"
@@ -38,11 +40,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnError, const FString&, ErrorMessa
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBackgroundImageChanged, const FString&, ImagePath);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAudioPlayRequested, const FString&, AudioPath, bool, bLoop);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDialogueWidgetCreated, UStoryFlowDialogueWidget*, Widget);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnDialogueLogChanged);
 
 /**
- * Main runtime component for executing StoryFlow dialogues
+ * Main runtime component for executing StoryFlow Editor dialogues
  *
- * Add this component to any actor that should be able to run StoryFlow scripts.
+ * Add this component to any actor that should be able to run StoryFlow Editor scripts.
  * Select the script to use in the Details panel, then call StartDialogue() to begin.
  *
  * The global project is loaded automatically from /Game/StoryFlow/SF_Project
@@ -197,11 +200,14 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnCharacterVariableChanged OnCharacterVariableChanged;
 
-	/** Called when a script starts executing */
+	/**
+	 * Called when a script starts executing, with the script's path now: the same path OnScriptEnded gives, even when it
+	 * was started by a path it had before it moved in StoryFlow Editor
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnScriptStarted OnScriptStarted;
 
-	/** Called when a script finishes executing */
+	/** Called when a script finishes executing, with the script's path now */
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnScriptEnded OnScriptEnded;
 
@@ -225,6 +231,15 @@ public:
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
 	FOnDialogueWidgetCreated OnDialogueWidgetCreated;
+
+	/**
+	 * Called when the dialogue log changes (see GetDialogueLog): once, as the outermost call that changed it returns
+	 * (a start, a choice, an advance, a Back, a variable write that redraws the line, a resume or an audio-finished
+	 * advance), never in the middle of a walk. OnDialogueUpdated listeners already see the changed log. A listener may
+	 * stop, start or go back, and a change it makes raises this again.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "StoryFlow|Events")
+	FOnDialogueLogChanged OnDialogueLogChanged;
 
 	// ========================================================================
 	// Control Functions
@@ -269,6 +284,14 @@ public:
 	/** Get the current dialogue state */
 	UFUNCTION(BlueprintPure, Category = "StoryFlow")
 	FStoryFlowDialogueState GetCurrentDialogue() const;
+
+	/**
+	 * The dialogue log, oldest first: each line as it was shown and each chosen option a wire leads on from, the newest
+	 * 200 kept, as StoryFlow Editor's Play keeps it. A Back takes back what was logged after the line it returns to.
+	 * The log stays readable after the dialogue ends, until the next start clears it.
+	 */
+	UFUNCTION(BlueprintPure, Category = "StoryFlow")
+	TArray<FStoryFlowDialogueLogEntry> GetDialogueLog() const;
 
 	/** Changes on each fresh line entry, including repeated nodes and script calls; stable on redraws. */
 	uint64 GetDialogueEntrySerial() const { return DialogueEntrySerial; }
@@ -662,30 +685,29 @@ public:
 
 	/**
 	 * The live runtime character a character FILE id resolves to, through the id bridge.
-	 * bFound is false for a dangling id (no bridge entry) and for an id whose record is not
-	 * among the loaded runtime characters (the post-save-load shape) — GetCharacterPathById
-	 * can still answer in that second case, because the bridge itself is project-derived.
+	 * bFound is false for a dangling id (no bridge entry) and for an index entry with no
+	 * character record behind it. GetCharacterPathById can still answer in that second case,
+	 * because the bridge itself is project-derived.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Variables|Character (By Id)")
 	void GetCharacterById(const FString& CharacterId, FStoryFlowCharacterDef& OutCharacter, bool& bFound);
 
 	/**
 	 * The character record key (the path the runtime keys the record by) for a character
-	 * FILE id — a PURE BRIDGE LOOKUP, deliberately unlike GetCharacterById: it requires no
-	 * loaded runtime record, so after a save load it still answers for a character the save
-	 * did not carry. The key comes back verbatim (lowercase, backslashes) and is valid
-	 * input to every path-taking character API.
+	 * FILE id. A PURE BRIDGE LOOKUP, deliberately unlike GetCharacterById: it requires no
+	 * loaded runtime record, so it still answers for an index entry with no record behind it.
+	 * The key comes back verbatim (lowercase, backslashes) and is valid input to every
+	 * path-taking character API.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "StoryFlow|Variables|Character (By Id)")
 	void GetCharacterPathById(const FString& CharacterId, FString& OutPath, bool& bFound);
 
 	/**
-	 * Record keys of every LOADED character, in map order (no sort promise) — the amendment A4
+	 * Record keys of every LOADED character, in map order (no sort promise): the amendment A4
 	 * enumeration surface. Ids serve stable BINDING, record keys serve enumeration and the
 	 * path-taking APIs above, so by-id enumeration is deliberately not provided: the bridge is
-	 * an implementation mapping, not an enumeration surface. After a save load this reflects
-	 * the LOADED set — which the asset registry cannot tell you, because the project's
-	 * character assets outlive what a save carried.
+	 * an implementation mapping, not an enumeration surface. Loading a save keeps every
+	 * character the project has, so this lists the project's characters after a load too.
 	 *
 	 * The block's one NON-wrapper (a direct read of the loaded set, no resolution involved),
 	 * and pure: a list query mutates nothing and warrants no exec pins.
@@ -968,9 +990,14 @@ protected:
 	void HandleForEachLoop(FStoryFlowNode* Node);
 	void HandleForEachMap(FStoryFlowNode* Node);
 	void ContinueForEachLoop(const FString& NodeId);
+	/** A node set up wrong runs nothing after it, so inside a ForEach body it ends the iteration as an unconnected one does. */
+	void EndLoopBody();
+	/** Ends each called script a walk left the story in without showing a line, down to WalkDepth calls */
+	void EndCalledScriptsLeftWithoutALine(int32 WalkDepth);
 
 	// Enum Handlers
 	void HandleSwitchOnEnum(FStoryFlowNode* Node);
+	void HandleSwitchOnEnumValue(FStoryFlowNode* Node);
 	void HandleRandomBranch(FStoryFlowNode* Node);
 
 	// Media Handlers
@@ -1047,8 +1074,11 @@ protected:
 	 */
 	FStoryFlowVariable* FindMapVariableForAccess(const FString& VariableName, bool bGlobal);
 
-	/** Find a character def, falling back to subsystem when outside dialogue */
+	/** Find a character def, falling back to subsystem when outside dialogue. A key the character had before it moved in StoryFlow Editor finds it too. */
 	FStoryFlowCharacterDef* FindCharacter(const FString& CharacterPath);
+
+	/** FindCharacter's lookup among the loaded characters, which follows no old key */
+	FStoryFlowCharacterDef* FindLoadedCharacter(const FString& CharacterPath);
 
 	/** Find a character def from an asset reference */
 	FStoryFlowCharacterDef* FindCharacterFromAsset(UStoryFlowCharacterAsset* CharacterAsset);
@@ -1076,8 +1106,11 @@ protected:
 	/** Resolve a string table key to localized text using ActiveLanguageCode */
 	FString ResolveString(const FString& Key) const;
 
-	/** Build dialogue state from current node */
-	FStoryFlowDialogueState BuildDialogueState(FStoryFlowNode* DialogueNode);
+	/** Build dialogue state from current node. A fresh entry evaluates the node's Image, Audio and Character pins again */
+	FStoryFlowDialogueState BuildDialogueState(FStoryFlowNode* DialogueNode, bool bFreshEntry = false);
+
+	/** The Image, Audio and Character a Dialogue node's line shows: evaluated on a fresh entry or when none are kept, else the kept ones */
+	void ResolveDialogueInputs(FStoryFlowNode* DialogueNode, bool bFreshEntry, FString& OutImage, FString& OutAudio, FString& OutCharacter);
 
 	/**
 	 * Resolve a character image asset key to a texture by walking the standard three asset pools.
@@ -1121,6 +1154,8 @@ private:
 	uint64 RestoredDeliveryEntry = 0;
 	uint64 AudioGeneration = 0;
 	uint64 SessionGeneration = 0;
+	/** Errors reported so far, so a walk can tell whether it stopped on one */
+	int32 ReportedErrors = 0;
 	float CurrentAudioPosition = 0.0f;
 	void PlayDialogueAudioNative(USoundBase* Sound, bool bLoop, float Position, float Volume, bool bNativeOnly);
 	FString ResolveCharacterName(const FStoryFlowCharacterDef& Character) const;
@@ -1147,6 +1182,29 @@ private:
 
 	/** Component-lifetime identity; not restored from saves or reset between conversations. */
 	uint64 DialogueEntrySerial = 0;
+
+	/** Kept by a stop, cleared by the next start; each rollback snapshot keeps its mark. */
+	FStoryFlowDialogueLog DialogueLog;
+	/** How many public calls that can change the log are running: the outermost raises its event as it returns */
+	int32 DialogueLogDepth = 0;
+	/** The log changed since its event was last raised */
+	bool bDialogueLogChanged = false;
+	bool bPublishingDialogueLog = false;
+	/** A walk returns to the line on screen from one of StoryFlow Editor's Set types whose exec input is that line */
+	bool bReturningToLineBySet = false;
+	/** Remembers a change of the log and raises its event at once when no public call is running */
+	void NoteDialogueLogChange(bool bChanged);
+	/** Presents the line on screen to the log, leaving out the blocks with no authored text as StoryFlow Editor does */
+	void PresentDialogueLine();
+	/** Raises OnDialogueLogChanged until the log stops changing, unless a public call is still running */
+	void PublishDialogueLog();
+	/** Held by each public call that can change the log */
+	struct FStoryFlowDialogueLogScope
+	{
+		explicit FStoryFlowDialogueLogScope(UStoryFlowComponent& InOwner) : Owner(InOwner) { ++Owner.DialogueLogDepth; }
+		~FStoryFlowDialogueLogScope() { --Owner.DialogueLogDepth; Owner.PublishDialogueLog(); }
+		UStoryFlowComponent& Owner;
+	};
 	/** Member function pointer type for node handlers */
 	using FNodeHandler = void (UStoryFlowComponent::*)(FStoryFlowNode*);
 

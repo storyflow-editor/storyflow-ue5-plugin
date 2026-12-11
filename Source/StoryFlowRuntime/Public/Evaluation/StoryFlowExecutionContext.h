@@ -70,10 +70,14 @@ struct FNodeRuntimeState
 	FStoryFlowVariant LoopKey;
 	FStoryFlowVariant LoopValue;
 
-	/** Output values from a completed RunScript call (keyed by variable ID) */
-	TMap<FString, FStoryFlowVariant> OutputValues;
-	/** Actual callee declarations: caller interface snapshots can become stale. */
-	TMap<FString, TPair<EStoryFlowVariableType, bool>> OutputDeclarations;
+	/**
+	 * Output values from a completed RunScript call, keyed by the callee variable's exact name: the
+	 * export joins the run node's interface to the callee's variables by name alone, and two names
+	 * may differ only in case
+	 */
+	TMap<FString, FStoryFlowVariant, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FStoryFlowVariant>> OutputValues;
+	/** Actual callee declarations: caller interface snapshots can become stale. Keyed as OutputValues is */
+	TMap<FString, TPair<EStoryFlowVariableType, bool>, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<TPair<EStoryFlowVariableType, bool>>> OutputDeclarations;
 	bool bHasOutputValues = false;
 
 	/**
@@ -83,9 +87,9 @@ struct FNodeRuntimeState
 	 * map storage is DETACHED from the dead invocation at capture (HandleEnd) —
 	 * the HTML runtime converts _outputValues to a fresh Map at the read site,
 	 * so the boundary is observably a snapshot. Read-only by contract (see
-	 * EMapSourceKind::RunScriptOutput).
+	 * EMapSourceKind::RunScriptOutput). Keyed by exact name, as OutputValues is.
 	 */
-	TMap<FString, FStoryFlowVariable> MapOutputVariables;
+	TMap<FString, FStoryFlowVariable, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FStoryFlowVariable>> MapOutputVariables;
 
 	/**
 	 * Scratch storage for a map-typed `.sfd` accessor's read (contract §4). The store resolves
@@ -100,6 +104,17 @@ struct FNodeRuntimeState
 	/** Detached map mutation output, retained until this execution context is reset. */
 	FStoryFlowVariable MapExecutionOutput;
 	bool bHasMapExecutionOutput = false;
+
+	/**
+	 * A Dialogue node's Image, Audio and Character as its line showed them: the wired pin's value, else the
+	 * picked one (the HTML runtime's _cachedImage/_cachedAudio/_cachedCharacter). Evaluated when the line is
+	 * entered through an edge and reused when it is shown again, and what the node's own outputs return.
+	 * The character is the record key it resolved to. Kept apart from CachedOutput, which every walk clears.
+	 */
+	FString DialogueImage;
+	FString DialogueAudio;
+	FString DialogueCharacter;
+	bool bHasDialogueInputs = false;
 };
 
 /** Runtime state parked with each script activation, including recursive calls. */
@@ -213,11 +228,11 @@ public:
 
 	// === Variable Name Index (Name -> ID for O(1) lookup by name) ===
 
-	/** Name-to-ID index for local variables. Rebuilt when local vars change. */
-	TMap<FString, FString> LocalVariableNameIndex;
+	/** Name-to-ID index for local variables, by exact name. Rebuilt when local vars change. */
+	TMap<FString, FString, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FString>> LocalVariableNameIndex;
 
-	/** Name-to-ID index for global variables. Rebuilt when global vars change. */
-	TMap<FString, FString> GlobalVariableNameIndex;
+	/** Name-to-ID index for global variables, by exact name. Rebuilt when global vars change. */
+	TMap<FString, FString, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<FString>> GlobalVariableNameIndex;
 
 	/**
 	 * Non-owning pointer to external runtime characters (owned by UStoryFlowSubsystem).
@@ -388,6 +403,12 @@ public:
 	/** Find variable by display name (for public Blueprint API). Uses name-to-ID index with lazy fallback. */
 	FStoryFlowVariable* FindVariableByName(const FString& VariableName, bool bIsGlobal);
 
+	/**
+	 * The variable named exactly VariableName, else the first whose name matches it ignoring case: Blueprint
+	 * lookups by name ignored case before, and game code may rely on it. Null when neither matches.
+	 */
+	static FStoryFlowVariable* FindVariableByNameIn(TMap<FString, FStoryFlowVariable>& Variables, const FString& VariableName);
+
 	/** Set variable value by ID (internal use) */
 	void SetVariable(const FString& VariableId, const FStoryFlowVariant& Value, bool bIsGlobal);
 
@@ -481,16 +502,19 @@ public:
 	 * from the runtime characters, the post-LoadFromSlot shape — the bridge is project-derived
 	 * while a loaded save carries only what it saved) warns once via MaybeWarnCharacterId and
 	 * falls THROUGH to path treatment of the input. Non-id input normalizes as a path exactly
-	 * as before P4. Callers holding BOTH an id field and a path field pick through
-	 * ResolveCharacterRef, which adds the contract §3 path-field fall-back on top.
+	 * as before P4, and a path no loaded character has that a character had before it moved or
+	 * was renamed in StoryFlow Editor answers the key it has now (the project's CharacterAliases,
+	 * through Project, warning once a session). Callers holding BOTH an id field and a path field
+	 * pick through ResolveCharacterRef, which adds the contract §3 path-field fall-back on top.
 	 */
 	FString ResolveCharacterKey(const FString& IdOrPath);
 
 	/**
 	 * ResolveCharacterKey against EXPLICIT maps — the shared core, for the one caller that
 	 * resolves outside a wired context (UStoryFlowComponent::FindCharacter's outside-dialogue
-	 * lane reads the subsystem's maps directly). WarnLatch supplies the warn-once state; the
-	 * maps may be null (no bridge / no characters), which degrades to plain path treatment.
+	 * lane reads the subsystem's maps directly). WarnLatch supplies the warn-once state and the
+	 * project whose CharacterAliases a moved character's old key follows; the maps may be null
+	 * (no bridge / no characters), which degrades to plain path treatment.
 	 */
 	static FString ResolveCharacterKeyIn(const TMap<FString, FString>* IdToPath, const TMap<FString, FStoryFlowCharacterDef>* Characters, const FString& IdOrPath, FStoryFlowExecutionContext& WarnLatch);
 
@@ -500,6 +524,8 @@ public:
 	 * loaded character, the path field — returned VERBATIM, so pre-P4 content flows
 	 * byte-identically through the path lane — is the fall-back for everything else. An empty
 	 * id (pre-migration content) short-circuits to the path with no bridge consult and no warn.
+	 * The one exception: a path a moved character had, which no loaded character has, answers the
+	 * key the character has now, so a speaker is always recorded under its key now.
 	 */
 	FString ResolveCharacterRef(const FString& CharacterId, const FString& CharacterPath);
 
@@ -538,6 +564,9 @@ public:
 	const FStoryFlowConnection* FindEdgeByTarget(const FString& TargetNodeId) const;
 
 	// === Script Navigation ===
+
+	/** The project's script at this path, the one PushScript would switch to, or null */
+	UStoryFlowScriptAsset* FindScript(const FString& ScriptPath) const;
 
 	/** Push current state to call stack and switch to new script */
 	bool PushScript(const FString& ScriptPath, const FString& ReturnNodeId);

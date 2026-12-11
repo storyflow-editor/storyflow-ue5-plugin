@@ -137,6 +137,9 @@ void UStoryFlowLipsyncComponent::Activate(bool bReset)
 {
 	Super::Activate(bReset);
 
+	// Whatever wrote these morphs while this was off, a face switched back on writes its own pose again.
+	bRestWritten = false;
+
 	// A face switched back on starts listening fresh. Inheriting the loudness history of whenever it was
 	// switched off would scale the next line against a peak from a scene ago.
 	if (Driver.IsValid())
@@ -262,13 +265,34 @@ void UStoryFlowLipsyncComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		Driver->AdvanceIdle(RealDelta);
 		break;
 	default:
-		Driver->AdvanceSilent(RealDelta);
+		if (!bRestWritten)
+		{
+			Driver->AdvanceSilent(RealDelta);
+		}
 		if (!bLineIsMine && !bManualLipsync)
 		{
 			// A completed tail cannot adopt a later replay of the same audio component.
 			StopLipsync();
 		}
 		break;
+	}
+
+	// THE REST WRITE. The ease never lands on zero by itself, so a silent face used to ease an already-closed
+	// pose and stamp it onto every morph it owns every frame, forever. Once it is closed to below what the
+	// engine keeps, snap it shut, write that once, and stop: the face ends exactly closed, never mid-vowel, and
+	// nothing it does not need is written until a drive other than Silent moves it again.
+	if (Drive != EMouthDrive::Silent)
+	{
+		bRestWritten = false;
+	}
+	else if (bRestWritten)
+	{
+		return;
+	}
+	else if (Driver->IsAtRest())
+	{
+		Driver->SnapToRest();
+		bRestWritten = true;
 	}
 
 	ApplyWeights();
@@ -604,8 +628,13 @@ void UStoryFlowLipsyncComponent::ResolveSource()
  */
 void UStoryFlowLipsyncComponent::ResolveFace(const StoryFlowVisemeTable::FTable& Table)
 {
-	// Detached live parts must release the last pose. Current parts get their weights later this tick.
-	ZeroOwnedMorphs();
+	// Detached live parts must release the last pose. Current parts get their weights later this tick. A face
+	// whose last write was already rest has nothing to release, and zeroing it again would stomp, once a
+	// second, whatever else is posing those morphs now.
+	if (!bRestWritten)
+	{
+		ZeroOwnedMorphs();
+	}
 	Targets.Reset();
 
 	USceneComponent* Root = Cast<USceneComponent>(FaceRoot.GetComponent(GetOwner()));

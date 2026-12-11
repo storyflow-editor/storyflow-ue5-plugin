@@ -23,8 +23,10 @@
 
 /**
  * P4 character SAVE pins (contract §3 save ownership + §5): character state rides the `characters`
- * save section in the exact V2 shape — path-keyed, typed records, wholesale-replace load — no
- * matter how the writes were bound, and the V2 `dataAssets` machinery never captures a character.
+ * save section in the exact V2 shape (path-keyed, typed records) no matter how the writes were
+ * bound, and the V2 `dataAssets` machinery never captures a character. A load puts the section onto
+ * the project's characters, as the HTML runtime does: a character or variable the save lacks keeps
+ * its project value, and a saved value whose field has changed since is dropped.
  * Everything here walks the REAL SaveToSlot / LoadFromSlot pair, not the serializer alone, because
  * the §3 promise is about what a shipped game's slot actually holds.
  *
@@ -221,11 +223,11 @@ bool FStoryFlowCharacterSaveShapeTest::RunTest(const FString& Parameters)
 }
 
 // ============================================================================
-// An old-shape (V2) save restores against a P4 import: wholesale replace, unchanged
+// An old-shape (V2) save loads onto a P4 import: every character stays
 // ============================================================================
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowCharacterOldSaveTest,
-	"StoryFlow.Characters.Save.OldSaveWholesaleReplace",
+	"StoryFlow.Characters.Save.OldSaveLoadsOntoTheProject",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FStoryFlowCharacterOldSaveTest::RunTest(const FString& Parameters)
@@ -246,8 +248,7 @@ bool FStoryFlowCharacterOldSaveTest::RunTest(const FString& Parameters)
 	W.Subsystem->SetProject(Project);
 
 	// A hand-built V2-era save: no dataAssets key (written before it existed), no id anywhere,
-	// and only the HERO — a save's characters section replaces WHOLESALE, so the villain must
-	// be gone after the load, exactly as V2 behaved.
+	// and only the HERO, with two of its five variables.
 	UStoryFlowSaveGame* OldSave = NewObject<UStoryFlowSaveGame>();
 	OldSave->SaveDataJson = TEXT(R"JSON({"version":"1","globalVariables":{},"characters":{
 		"chars\\hero.sfc":{"name":"Hero","image":"","variables":{
@@ -260,10 +261,14 @@ bool FStoryFlowCharacterOldSaveTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	// A pre-load session write, to prove the load replaces rather than merges.
+	// Session writes before the load: one to the character the save carries, one to the
+	// character it does not.
 	FStoryFlowVariant PreLoadCoins;
 	PreLoadCoins.SetInt(88);
 	W.Component->SetCharacterVariableById(HeroId, TEXT("Coins"), PreLoadCoins);
+	FStoryFlowVariant VillainSessionCoins;
+	VillainSessionCoins.SetInt(42);
+	W.Component->SetCharacterVariableById(VillainId, TEXT("Coins"), VillainSessionCoins);
 
 	if (!TestTrue(TEXT("the V2 save loads against the P4 import"), W.Subsystem->LoadFromSlot(SlotName, 0)))
 	{
@@ -271,56 +276,58 @@ bool FStoryFlowCharacterOldSaveTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	// Wholesale replace: the runtime store IS the save's characters section now.
-	TestEqual(TEXT("only the save's one character is loaded"), W.Subsystem->GetRuntimeCharacters().Num(), 1);
-	TestFalse(TEXT("the villain did not survive the load"), W.Subsystem->GetRuntimeCharacters().Contains(VillainKey));
+	// The load puts the save onto the project's characters, as the HTML runtime does: the villain,
+	// which the save does not carry, is still there, with the project's values rather than the
+	// session's, and the hero keeps the variables the save left out.
+	TestEqual(TEXT("both of the project's characters are loaded"), W.Subsystem->GetRuntimeCharacters().Num(), 2);
 	if (const FStoryFlowCharacterDef* Hero = W.Subsystem->GetRuntimeCharacters().Find(HeroKey))
 	{
 		TestEqual(TEXT("the saved value replaced the session write"), Hero->Variables[TEXT("Coins")].Value.GetInt(), 3);
-		TestEqual(TEXT("the hero carries exactly what the save carried"), Hero->Variables.Num(), 2);
+		TestEqual(TEXT("the hero keeps every variable the project declares"), Hero->Variables.Num(), 5);
+		const FStoryFlowVariable* IsBrave = Hero->Variables.Find(TEXT("IsBrave"));
+		TestTrue(TEXT("a variable the save left out keeps the project's value"), IsBrave && IsBrave->Value.GetBool());
 	}
 	else
 	{
 		AddError(TEXT("the load lost the hero"));
 	}
+	if (const FStoryFlowCharacterDef* Villain = W.Subsystem->GetRuntimeCharacters().Find(VillainKey))
+	{
+		TestEqual(TEXT("the character the save left out has the project's values"), Villain->Variables[TEXT("Coins")].Value.GetInt(), 1);
+	}
+	else
+	{
+		AddError(TEXT("the load lost the villain, which the save did not carry"));
+	}
 
-	// The bridge is project-derived, not save state: untouched by the load, so the id lane
-	// still reaches the loaded record...
+	// The bridge is project-derived, not save state, and every id in it still reaches a record.
 	TestEqual(TEXT("the bridge survived the load intact"), W.Subsystem->GetCharacterIdToPath().Num(), 2);
 	TestEqual(TEXT("an id-bound read reaches the loaded V2 record"),
 		W.Component->GetCharacterVariableById(HeroId, TEXT("Title")).GetString(), FString(TEXT("old save title")));
-
-	// ...while the villain's id is now the unloaded shape: bridge hit, record missing. The
-	// pure bridge lookup still answers; the record lookup reports not found and warns once.
-	AddExpectedError(TEXT("is not among the loaded runtime characters"), EAutomationExpectedErrorFlags::Contains, 1);
 	bool bFound = false;
-	FString VillainPath;
-	W.Component->GetCharacterPathById(VillainId, VillainPath, bFound);
-	TestTrue(TEXT("GetCharacterPathById answers for the unloaded character (pure bridge lookup)"), bFound);
-	TestEqual(TEXT("with the verbatim record key"), VillainPath, FString(VillainKey));
 	FStoryFlowCharacterDef VillainDef;
 	W.Component->GetCharacterById(VillainId, VillainDef, bFound);
-	TestFalse(TEXT("GetCharacterById reports the unloaded character as not found"), bFound);
+	TestTrue(TEXT("GetCharacterById finds the character the save did not carry"), bFound);
 
 	CleanUpWithSlot();
 	return true;
 }
 
 // ============================================================================
-// Enumeration reflects the LOADED set (amendment A4)
+// Enumeration lists every character after a load too (amendment A4)
 // ============================================================================
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowCharacterEnumerationTest,
-	"StoryFlow.Characters.Save.EnumerationReflectsLoadedSet",
+	"StoryFlow.Characters.Save.EnumerationKeepsEveryCharacter",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FStoryFlowCharacterEnumerationTest::RunTest(const FString& Parameters)
 {
 	using namespace StoryFlowCharacterSaveTestHelpers;
 
-	// GetCharacterPaths is the A4 enumeration surface, and its whole reason to exist beside
-	// the asset registry is the second half of this test: after a save load it answers with
-	// the LOADED set, which no asset enumeration can know.
+	// GetCharacterPaths is the A4 enumeration surface: the runtime characters' record keys. A
+	// load keeps every character the project has, so a save that carries one of two still
+	// enumerates both.
 	FScopedWorld W;
 	if (!TestTrue(TEXT("world initializes"), W.Init()))
 	{
@@ -339,7 +346,7 @@ bool FStoryFlowCharacterEnumerationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the hero's record key is enumerated"), Paths.Contains(FString(HeroKey)));
 	TestTrue(TEXT("the villain's record key is enumerated"), Paths.Contains(FString(VillainKey)));
 
-	// A hero-only save (the OldSaveWholesaleReplace shape), loaded through the real slot.
+	// A hero-only save (the OldSaveLoadsOntoTheProject shape), loaded through the real slot.
 	UStoryFlowSaveGame* OldSave = NewObject<UStoryFlowSaveGame>();
 	OldSave->SaveDataJson = TEXT(R"JSON({"version":"1","globalVariables":{},"characters":{
 		"chars\\hero.sfc":{"name":"Hero","image":"","variables":{}}
@@ -352,20 +359,20 @@ bool FStoryFlowCharacterEnumerationTest::RunTest(const FString& Parameters)
 	}
 
 	Paths = W.Component->GetCharacterPaths();
-	TestEqual(TEXT("after the load, enumeration is the save's set"), Paths.Num(), 1);
-	TestTrue(TEXT("the save-carried key is the one enumerated"), Paths.Contains(FString(HeroKey)));
-	TestFalse(TEXT("the character the save did not carry is not enumerated"), Paths.Contains(FString(VillainKey)));
+	TestEqual(TEXT("after the load, both characters are still enumerated"), Paths.Num(), 2);
+	TestTrue(TEXT("the save-carried key is enumerated"), Paths.Contains(FString(HeroKey)));
+	TestTrue(TEXT("the character the save did not carry is enumerated too"), Paths.Contains(FString(VillainKey)));
 
 	CleanUpWithSlot();
 	return true;
 }
 
 // ============================================================================
-// THE post-load divergence: a save older than the project's newest character
+// A save older than the project's newest character: the newcomer still speaks
 // ============================================================================
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowCharacterPostLoadDivergenceTest,
-	"StoryFlow.Characters.Save.PostLoadDivergence",
+	"StoryFlow.Characters.Save.SaveOlderThanANewCharacter",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FStoryFlowCharacterPostLoadDivergenceTest::RunTest(const FString& Parameters)
@@ -410,40 +417,38 @@ bool FStoryFlowCharacterPostLoadDivergenceTest::RunTest(const FString& Parameter
 	TestEqual(TEXT("the grown project loads three characters"), W.Subsystem->GetRuntimeCharacters().Num(), 3);
 	TestEqual(TEXT("and a three-entry bridge"), W.Subsystem->GetCharacterIdToPath().Num(), 3);
 
+	// A session write to the newcomer before the load, which the loaded game must not keep.
+	FStoryFlowVariant SessionTitle;
+	SessionTitle.SetString(TEXT("session title"));
+	W.Component->SetCharacterVariableById(NewcomerId, TEXT("Title"), SessionTitle);
+
 	if (!TestTrue(TEXT("the phase A save loads against the grown project"), W.Subsystem->LoadFromSlot(SlotName, 0)))
 	{
 		CleanUpWithSlot();
 		return false;
 	}
 
-	// UP1's lifecycle asymmetry, now observable through the real pair: the character store
-	// holds only what the save carried, while the bridge — refreshed from the project at
-	// SetProject, untouched by the load — still knows the newcomer.
-	TestEqual(TEXT("the loaded store holds only the save's two characters"), W.Subsystem->GetRuntimeCharacters().Num(), 2);
-	TestFalse(TEXT("the newcomer's record is not among them"), W.Subsystem->GetRuntimeCharacters().Contains(NewcomerKey));
+	// The newcomer is still a character after the load, with the project's values: the save
+	// predates it, so it carries nothing to put onto it. The bridge, refreshed from the project
+	// at SetProject and untouched by the load, still knows all three ids.
+	TestEqual(TEXT("the loaded game still has all three characters"), W.Subsystem->GetRuntimeCharacters().Num(), 3);
+	TestTrue(TEXT("the newcomer is among them"), W.Subsystem->GetRuntimeCharacters().Contains(NewcomerKey));
 	TestEqual(TEXT("the bridge still carries all three ids"), W.Subsystem->GetCharacterIdToPath().Num(), 3);
-	TestNotNull(TEXT("the newcomer's id included"), W.Subsystem->GetCharacterIdToPath().Find(NewcomerId));
+	TestEqual(TEXT("the newcomer has the project's value, not the session's"),
+		W.Component->GetCharacterVariableById(NewcomerId, TEXT("Title")).GetString(), FString(TEXT("the new")));
 	TestEqual(TEXT("the phase A write restored"),
 		W.Component->GetCharacterVariableById(HeroId, TEXT("Coins")).GetInt(), 55);
 
-	// Two EMITTING sites share the one latch (the pure bridge lookup below deliberately does
-	// not warn — amendment A3a): the record-lookup probe, then — Reset() re-arms at dialogue
-	// start — exactly one across the run's two id-bound lines.
-	AddExpectedError(TEXT("is not among the loaded runtime characters"), EAutomationExpectedErrorFlags::Contains, 2);
-
 	bool bFound = false;
-	FString NewcomerPath;
-	W.Component->GetCharacterPathById(NewcomerId, NewcomerPath, bFound);
-	TestTrue(TEXT("the pure bridge lookup still answers for the unloaded newcomer"), bFound);
-	TestEqual(TEXT("with its verbatim record key"), NewcomerPath, FString(NewcomerKey));
 	FStoryFlowCharacterDef NewcomerDef;
 	W.Component->GetCharacterById(NewcomerId, NewcomerDef, bFound);
-	TestFalse(TEXT("the record lookup reports not found"), bFound);
+	TestTrue(TEXT("the record lookup finds the newcomer"), bFound);
 
-	// An id-bound node for the newcomer, driven through the REAL run: warns once, falls back
-	// to its path field. Two lines, one warn — the latch, not luck. The second dialogue has
-	// no continuation on purpose: the run must still be live when the seam is read, because
-	// Reset() (dialogue stop) clears the counter with the latch.
+	// The newcomer's lines, driven through the REAL run, show its name: what a player saw go
+	// missing when a load dropped the character. Each line carries the VILLAIN as its decoy
+	// path field, so an id that failed to reach the newcomer would read "Villain" rather than
+	// miss. The run is still live when the warn seam is read, because Reset() (dialogue stop)
+	// clears the counter with the latch.
 	UStoryFlowScriptAsset* Script = NewObject<UStoryFlowScriptAsset>(GetTransientPackage());
 	FGCObjectScopeGuard ScriptGuard(Script);
 	Script->StartNode = TEXT("0");
@@ -452,25 +457,111 @@ bool FStoryFlowCharacterPostLoadDivergenceTest::RunTest(const FString& Parameter
 	{
 		FStoryFlowNode D = MakeNode(FString::FromInt(LineIndex), EStoryFlowNodeType::Dialogue, TEXT("dialogue"));
 		D.Data.Text = TEXT("line");
-		D.Data.Character = VillainKey;      // the fall-back the id must degrade to
-		D.Data.CharacterRefId = NewcomerId; // bridged, but not loaded
+		D.Data.Character = VillainKey;      // the decoy a lost id would fall back to
+		D.Data.CharacterRefId = NewcomerId;
 		Script->Nodes.Add(D.Id, D);
 	}
 	Script->Connections.Add(MakeEdge(TEXT("0"), TEXT("1"), StoryFlowHandles::Source(TEXT("0")), StoryFlowHandles::Target(TEXT("1"))));
 	Script->Connections.Add(MakeEdge(TEXT("1"), TEXT("2"), StoryFlowHandles::Source(TEXT("1")), StoryFlowHandles::Target(TEXT("2"))));
 	Script->BuildConnectionIndices();
 
-	ProjectB->Scripts.Add(TEXT("divergence"), Script);
-	W.Component->StartDialogueWithScript(TEXT("divergence"));
-	TestEqual(TEXT("the unloaded id falls back to the path field (line 1)"),
-		W.Component->GetCurrentDialogue().Character.Name, FString(TEXT("Villain")));
+	ProjectB->Scripts.Add(TEXT("newcomer"), Script);
+	W.Component->StartDialogueWithScript(TEXT("newcomer"));
+	TestEqual(TEXT("the newcomer's first line shows its name"),
+		W.Component->GetCurrentDialogue().Character.Name, FString(TEXT("Newcomer")));
 	W.Component->AdvanceDialogue();
-	TestEqual(TEXT("and again on line 2"),
-		W.Component->GetCurrentDialogue().Character.Name, FString(TEXT("Villain")));
+	TestEqual(TEXT("and so does its second"),
+		W.Component->GetCurrentDialogue().Character.Name, FString(TEXT("Newcomer")));
 	TestTrue(TEXT("the run is still live when the warn seam is read"), W.Component->IsDialogueActive());
-	TestEqual(TEXT("the run emitted exactly one warn for the unloaded id"),
-		W.Component->GetCharacterIdWarningsEmitted(), 1);
+	TestEqual(TEXT("reaching the newcomer warned nothing"), W.Component->GetCharacterIdWarningsEmitted(), 0);
 	W.Component->StopDialogue();
+
+	CleanUpWithSlot();
+	return true;
+}
+
+// ============================================================================
+// A saved value whose field changed since is dropped; the rest of the save loads
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowCharacterSavedValueFitTest,
+	"StoryFlow.Characters.Save.SavedValuesMustFitTheirFields",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowCharacterSavedValueFitTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowCharacterSaveTestHelpers;
+
+	FScopedWorld W;
+	if (!TestTrue(TEXT("world initializes"), W.Init()))
+	{
+		return false;
+	}
+	UStoryFlowProjectAsset* Project = ImportFixture(*this, TwoCharacterIndex, TwoCharacterVariablesJson);
+	if (!Project)
+	{
+		return false;
+	}
+	FGCObjectScopeGuard ProjectGuard(Project);
+	W.Subsystem->SetProject(Project);
+
+	// A save from before the project changed: Coins was text then, Inventory a single item and
+	// Reputation's values text, and Nickname and the ghost character are gone now. The hero's name
+	// was written by the story, so it comes back. The villain's is an authored key from an older
+	// export, and authored names belong to the project, so the project's name stands.
+	UStoryFlowSaveGame* Save = NewObject<UStoryFlowSaveGame>();
+	Save->SaveDataJson = TEXT(R"JSON({"version":"1","globalVariables":{},"characters":{
+		"chars\\hero.sfc":{"name":"Sir Hero","nameIsLiteral":true,"image":"","variables":{
+			"Title":{"id":"var_s1","name":"Title","type":"String","isArray":false,"value":"saved title"},
+			"Coins":{"id":"var_i1","name":"Coins","type":"String","isArray":false,"value":"lots"},
+			"Inventory":{"id":"var_a1","name":"Inventory","type":"String","isArray":false,"value":"sword"},
+			"Reputation":{"id":"var_m1","name":"Reputation","type":"Map","isArray":false,"keyType":"String","valueType":"String","value":[{"key":"guards","value":"friendly"}]},
+			"Nickname":{"id":"var_n1","name":"Nickname","type":"String","isArray":false,"value":"sneaky"}}},
+		"chars\\villain.sfc":{"name":"chars/villain.sfc.old_name","nameIsLiteral":false,"image":"","variables":{}},
+		"chars\\ghost.sfc":{"name":"Ghost","nameIsLiteral":true,"image":"","variables":{}}
+		},"usedOnceOnlyOptions":[],"dataAssets":{}})JSON");
+	if (!TestTrue(TEXT("the save writes to the slot"), UGameplayStatics::SaveGameToSlot(Save, SlotName, 0)))
+	{
+		CleanUpWithSlot();
+		return false;
+	}
+
+	// A save that outlived a character says so once, as a save that outlived a Data Asset does.
+	AddExpectedMessage(TEXT("Save load dropped character"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	if (!TestTrue(TEXT("the save loads"), W.Subsystem->LoadFromSlot(SlotName, 0)))
+	{
+		CleanUpWithSlot();
+		return false;
+	}
+
+	TestEqual(TEXT("the project's two characters are loaded"), W.Subsystem->GetRuntimeCharacters().Num(), 2);
+	TestFalse(TEXT("a saved character the project no longer has is not"), W.Subsystem->GetRuntimeCharacters().Contains(TEXT("chars\\ghost.sfc")));
+
+	if (const FStoryFlowCharacterDef* Hero = W.Subsystem->GetRuntimeCharacters().Find(HeroKey))
+	{
+		TestEqual(TEXT("a name the story wrote comes back"), Hero->Name, FString(TEXT("Sir Hero")));
+		TestTrue(TEXT("still as written text"), Hero->bNameIsLiteral);
+		TestEqual(TEXT("a value that still fits comes back"), Hero->Variables[TEXT("Title")].Value.GetString(), FString(TEXT("saved title")));
+		TestEqual(TEXT("a value saved as another type leaves the project's value"), Hero->Variables[TEXT("Coins")].Value.GetInt(), 7);
+		TestEqual(TEXT("a single value saved for a list leaves the project's list"), Hero->Variables[TEXT("Inventory")].Value.GetArray().Num(), 2);
+		TestEqual(TEXT("a map saved with another value type leaves the project's map"), Hero->Variables[TEXT("Reputation")].Value.GetMap().Num(), 2);
+		TestEqual(TEXT("the hero declares exactly the project's five variables"), Hero->Variables.Num(), 5);
+		TestFalse(TEXT("a saved variable the project no longer declares is dropped"), Hero->Variables.Contains(TEXT("Nickname")));
+	}
+	else
+	{
+		AddError(TEXT("the load lost the hero"));
+	}
+
+	if (const FStoryFlowCharacterDef* Villain = W.Subsystem->GetRuntimeCharacters().Find(VillainKey))
+	{
+		TestEqual(TEXT("an authored name keeps the project's name"), Villain->Name, FString(TEXT("Villain")));
+		TestFalse(TEXT("and stays authored"), Villain->bNameIsLiteral);
+	}
+	else
+	{
+		AddError(TEXT("the load lost the villain"));
+	}
 
 	CleanUpWithSlot();
 	return true;

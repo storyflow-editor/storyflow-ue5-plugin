@@ -1,6 +1,7 @@
 // Copyright 2026 StoryFlow. All Rights Reserved.
 #pragma once
 #include "Evaluation/StoryFlowExecutionContext.h"
+#include "Evaluation/StoryFlowDialogueLog.h"
 
 /** Detached bounded mutable payload. Authored content/media references are weak. */
 struct STORYFLOWRUNTIME_API FStoryFlowExecutionSnapshot
@@ -13,6 +14,8 @@ struct STORYFLOWRUNTIME_API FStoryFlowExecutionSnapshot
 	TWeakObjectPtr<UTexture2D> Background, Image, Portrait;
 	TWeakObjectPtr<USoundBase> Audio, LoopSound;
 	float LoopPosition = 0.0f, LoopVolume = 1.0f;
+	/** Where the component's dialogue log stood, set by the rollback controller as it captures */
+	FStoryFlowDialogueLogMark LogMark;
 	TMap<FString, TWeakObjectPtr<UTexture2D>> CachedPortraits;
 	StoryFlowDataAssets::FSharedState ResolverShared;
 	uint64 Entry = 0;

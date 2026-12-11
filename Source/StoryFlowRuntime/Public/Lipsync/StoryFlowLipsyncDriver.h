@@ -78,6 +78,19 @@ public:
 	/** Close immediately, including a zero-time restore frame. */
 	void ResetPose();
 
+	/**
+	 * Nothing left to ease: every current and motion weight is below ZERO_ANIMWEIGHT_THRESH, the level under
+	 * which the engine drops a morph weight altogether. The ease is exponential and never lands on zero by
+	 * itself, so this is how a component knows a silent face has finished closing.
+	 */
+	bool IsAtRest() const;
+
+	/**
+	 * Land exactly on rest, pose only. Unlike ResetPose it keeps the loudness history, so GetRawPeak still
+	 * answers for the line that just ended, which is when a user calibrating FullScale reads it.
+	 */
+	void SnapToRest();
+
 	// Tunables. Defaults are the three.js build's, which is the point of them.
 	float Strength = 0.55f;
 	float Sensitivity = 1.0f;

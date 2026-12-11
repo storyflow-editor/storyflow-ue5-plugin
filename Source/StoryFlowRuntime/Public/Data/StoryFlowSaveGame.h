@@ -8,8 +8,10 @@
 #include "Data/StoryFlowTypes.h"
 #include "StoryFlowSaveGame.generated.h"
 
+class UStoryFlowProjectAsset;
+
 /**
- * Save game object for StoryFlow state persistence.
+ * Save game object that persists the state of a StoryFlow Editor story.
  *
  * Stores global variables, runtime characters, and once-only option tracking
  * as a JSON string. JSON is used because FStoryFlowVariant::ArrayValue is not
@@ -63,11 +65,21 @@ namespace StoryFlowSaveHelpers
 	 * Deserialize a JSON string back into global variables, runtime characters, once-only
 	 * options and the Data Asset overlay.
 	 *
+	 * OutGlobalVariables and OutRuntimeCharacters come back holding exactly the records the save
+	 * carries. A game never runs on them as they are: LoadFromSlot puts them onto the project's own
+	 * records with ApplySavedState.
+	 *
 	 * The overlay load is REPLACE, never merge (contract §7): OutDataAssetOverlay is cleared
 	 * first, so an absent or malformed `dataAssets` key — every save written before this key
 	 * existed — correctly restores seed state. The saved table carries bare values, so the
 	 * SEED's declarations are the type authority on the way back in, the same two-pass posture
 	 * the importer takes with overrides.
+	 *
+	 * Project, when given, loads a character saved under a key it had before it moved or was renamed in
+	 * StoryFlow Editor at the key it has now (the project's CharacterAliases). A saved key a character
+	 * of the project has loads where it is, as does an old key whose new key the save holds itself: a
+	 * real character always wins. So does every old key of two or more that would land on one
+	 * character: what loads never depends on the save's order.
 	 */
 	STORYFLOWRUNTIME_API bool DeserializeSaveData(
 		const FString& JsonString,
@@ -75,5 +87,29 @@ namespace StoryFlowSaveHelpers
 		TMap<FString, FStoryFlowCharacterDef>& OutRuntimeCharacters,
 		TSet<FString>& OutUsedOnceOnlyOptions,
 		const StoryFlowDataAssets::FSeed& DataAssetSeed,
-		StoryFlowDataAssets::FOverlay& OutDataAssetOverlay);
+		StoryFlowDataAssets::FOverlay& OutDataAssetOverlay,
+		const UStoryFlowProjectAsset* Project = nullptr);
+
+	/**
+	 * Put a save's global variables and characters onto the project's own records, as the HTML
+	 * runtime's Load Game does (runtime-save.js mergeSavedVariables, runtime-media.js
+	 * restoreCharacterValues).
+	 *
+	 * GlobalVariables and RuntimeCharacters come in holding the project's records as a new game has
+	 * them. A global takes its saved value by id, and a character takes its saved name, image and
+	 * variable values by record key, each variable by id and then by name. Everything the save does
+	 * not carry keeps the project's value, so a variable or character added since the save is still
+	 * there after loading it. Dropped instead: a saved record the project no longer has, and a saved
+	 * value that no longer fits its declaration (another type, array flag or map key or value type,
+	 * or an enum option the declaration has lost). Declarations always stay the project's.
+	 *
+	 * A character name the save marks as authored (not written by the story) keeps the project's
+	 * name: no runtime write produces one, so the saved copy can only be the project's own key, or
+	 * an older export's key that no longer resolves.
+	 */
+	STORYFLOWRUNTIME_API void ApplySavedState(
+		const TMap<FString, FStoryFlowVariable>& SavedGlobalVariables,
+		const TMap<FString, FStoryFlowCharacterDef>& SavedCharacters,
+		TMap<FString, FStoryFlowVariable>& GlobalVariables,
+		TMap<FString, FStoryFlowCharacterDef>& RuntimeCharacters);
 }

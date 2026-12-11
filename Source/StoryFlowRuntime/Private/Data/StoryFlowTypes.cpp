@@ -1,6 +1,7 @@
 // Copyright 2026 StoryFlow. All Rights Reserved.
 
 #include "Data/StoryFlowTypes.h"
+#include "StoryFlowRuntime.h"
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/MemoryReader.h"
 
@@ -327,6 +328,99 @@ void DeepCopyMapVariants(TMap<FString, FStoryFlowVariant>& Variants)
 	}
 }
 
+const FStoryFlowVariable* FStoryFlowCharacterDef::FindVariable(const FString& IdOrName) const
+{
+	if (IdOrName.IsEmpty())
+	{
+		return nullptr;
+	}
+	// The editor's findCharacterVariable: the id first, then the exact name. Not the map key, which
+	// ignores case and is an id for a name that differs only in case from another
+	for (const TPair<FString, FStoryFlowVariable>& Pair : Variables)
+	{
+		if (Pair.Value.Id.Equals(IdOrName, ESearchCase::CaseSensitive))
+		{
+			return &Pair.Value;
+		}
+	}
+	for (const TPair<FString, FStoryFlowVariable>& Pair : Variables)
+	{
+		if (Pair.Value.Name.Equals(IdOrName, ESearchCase::CaseSensitive))
+		{
+			return &Pair.Value;
+		}
+	}
+	return nullptr;
+}
+
+FStoryFlowVariable* FStoryFlowCharacterDef::FindVariable(const FString& IdOrName)
+{
+	return const_cast<FStoryFlowVariable*>(static_cast<const FStoryFlowCharacterDef*>(this)->FindVariable(IdOrName));
+}
+
+const FStoryFlowVariable* FStoryFlowCharacterDef::FindHostVariable(const FString& IdOrName) const
+{
+	if (const FStoryFlowVariable* Exact = FindVariable(IdOrName))
+	{
+		return Exact;
+	}
+	if (IdOrName.IsEmpty())
+	{
+		return nullptr;
+	}
+	// No exact match: the name in another case, which these lookups accepted before
+	for (const TPair<FString, FStoryFlowVariable>& Pair : Variables)
+	{
+		if (Pair.Value.Name.Equals(IdOrName, ESearchCase::IgnoreCase))
+		{
+			return &Pair.Value;
+		}
+	}
+	return nullptr;
+}
+
+FStoryFlowVariable* FStoryFlowCharacterDef::FindHostVariable(const FString& IdOrName)
+{
+	return const_cast<FStoryFlowVariable*>(static_cast<const FStoryFlowCharacterDef*>(this)->FindHostVariable(IdOrName));
+}
+
+EStoryFlowCharacterField FStoryFlowCharacterDef::FindHostField(const FString& VariableName, const FStoryFlowVariable*& OutVariable) const
+{
+	OutVariable = nullptr;
+	if (IsCharacterNameBuiltin(VariableName))
+	{
+		return EStoryFlowCharacterField::Name;
+	}
+	if (IsCharacterImageBuiltin(VariableName))
+	{
+		return EStoryFlowCharacterField::Image;
+	}
+	OutVariable = FindVariable(VariableName);
+	if (OutVariable)
+	{
+		return EStoryFlowCharacterField::Variable;
+	}
+	// Nothing exact: the name in another case, a builtin before a variable, as these lookups answered before
+	if (VariableName.Equals(TEXT("Name"), ESearchCase::IgnoreCase))
+	{
+		return EStoryFlowCharacterField::Name;
+	}
+	if (VariableName.Equals(TEXT("Image"), ESearchCase::IgnoreCase))
+	{
+		return EStoryFlowCharacterField::Image;
+	}
+	OutVariable = FindHostVariable(VariableName);
+	return OutVariable ? EStoryFlowCharacterField::Variable : EStoryFlowCharacterField::None;
+}
+
+EStoryFlowCharacterField FStoryFlowCharacterDef::FindHostField(const FString& VariableName, FStoryFlowVariable*& OutVariable)
+{
+	const FStoryFlowVariable* Found = nullptr;
+	const EStoryFlowCharacterField Field = static_cast<const FStoryFlowCharacterDef*>(this)->FindHostField(VariableName, Found);
+	OutVariable = const_cast<FStoryFlowVariable*>(Found);
+	return Field;
+}
+
 EStoryFlowVariableType ParseVariableType(const FString& TypeString)
 {
 	// A scanned table, not a TMap, BECAUSE it must be exact: FString's TMap key funcs hash and
@@ -435,6 +529,7 @@ EStoryFlowNodeType ParseNodeType(const FString& TypeString)
 		{ TEXT("setEnum"), EStoryFlowNodeType::SetEnum },
 		{ TEXT("equalEnum"), EStoryFlowNodeType::EqualEnum },
 		{ TEXT("switchOnEnum"), EStoryFlowNodeType::SwitchOnEnum },
+		{ TEXT("switchOnEnumValue"), EStoryFlowNodeType::SwitchOnEnumValue },
 		{ TEXT("randomBranch"), EStoryFlowNodeType::RandomBranch },
 
 		// Type Conversion

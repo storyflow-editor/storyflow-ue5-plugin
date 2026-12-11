@@ -44,7 +44,9 @@ public class StoryFlowEditor : ModuleRules
 				"ToolMenus",
 				"Projects",
 				"DesktopPlatform",
-				"SourceControl"
+				"SourceControl",
+				// The automation tests put an asset in a collection, so that renaming it leaves a redirector
+				"CollectionManager"
 			}
 		);
 	}

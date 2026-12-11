@@ -813,8 +813,9 @@ bool FStoryFlowCharacterBridgeHitRecordMissingTest::RunTest(const FString& Param
 	FGCObjectScopeGuard ProjectGuard(Project);
 	W.Subsystem->SetProject(Project);
 
-	// Simulate the post-LoadFromSlot shape: the bridge still knows the hero (project-derived),
-	// but the runtime store no longer holds the record (a loaded save carries only what it saved).
+	// The unloaded shape: the bridge still knows the hero (project-derived), but the runtime store
+	// holds no record for it, as for a character index entry no record backs. A save load can no
+	// longer produce it, since a load keeps every character the project has.
 	W.Subsystem->GetRuntimeCharacters().Remove(HeroKey);
 	TestNotNull(TEXT("the bridge still maps the hero id"), W.Subsystem->GetCharacterIdToPath().Find(HeroId));
 

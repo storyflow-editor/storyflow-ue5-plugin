@@ -35,6 +35,51 @@ void SendMetaHumanAnalysisSubmix(UAudioComponent* Audio, USoundSubmix* Submix, u
 		});
 	}
 }
+
+/** One MetaHuman rig control and the ARKit weight(s) it reads. The max of both when there are two. */
+struct FRigControlSource
+{
+	FName Control;
+	FName Input;
+	FName AlsoInput;
+};
+
+/**
+ * THE RIG CONTROL TABLE, built once. The names used to be assembled by FString concatenation and FName lookup
+ * on every write, about fifty of them a frame per face, for a mapping that never changes.
+ */
+const TArray<FRigControlSource>& RigControlSources()
+{
+	static const TArray<FRigControlSource> Sources = []
+	{
+		TArray<FRigControlSource> Out;
+		auto Add = [&Out](const FString& Control, const FString& Input, const TCHAR* AlsoInput = nullptr)
+		{
+			Out.Add({FName(FString(TEXT("CTRL_expressions_")) + Control), FName(*Input), AlsoInput ? FName(AlsoInput) : NAME_None});
+		};
+		Add(TEXT("jawOpen"), TEXT("jawOpen"));
+		for (const TCHAR* Quadrant : {TEXT("UL"), TEXT("UR"), TEXT("DL"), TEXT("DR")})
+		{
+			Add(FString(TEXT("mouthFunnel")) + Quadrant, TEXT("mouthFunnel"));
+			Add(FString(TEXT("mouthLipsPurse")) + Quadrant, TEXT("mouthPucker"));
+			Add(FString(TEXT("mouthLipsTogether")) + Quadrant, TEXT("mouthClose"));
+		}
+		for (const TCHAR* Side : {TEXT("L"), TEXT("R")})
+		{
+			const FString Suffix = FString(Side) == TEXT("L") ? TEXT("Left") : TEXT("Right");
+			Add(FString(TEXT("mouthStretch")) + Side, TEXT("mouthStretch") + Suffix);
+			Add(FString(TEXT("mouthLowerLipDepress")) + Side, TEXT("mouthLowerDown") + Suffix);
+			Add(FString(TEXT("mouthUpperLipRaise")) + Side, TEXT("mouthUpperUp") + Suffix);
+			Add(FString(TEXT("mouthCornerPull")) + Side, TEXT("mouthSmile") + Suffix);
+			Add(FString(TEXT("mouthLipsPress")) + Side, TEXT("mouthPress") + Suffix);
+			Add(FString(TEXT("mouthLowerLipRollIn")) + Side, TEXT("mouthRollLower"));
+		}
+		Add(TEXT("tongueOut"), TEXT("tongueOut"));
+		Add(TEXT("tongueUp"), TEXT("tongueUp"), TEXT("tongueRaise"));
+		return Out;
+	}();
+	return Sources;
+}
 }
 
 UStoryFlowMetaHumanLipsyncComponent::UStoryFlowMetaHumanLipsyncComponent()
@@ -241,7 +286,7 @@ bool UStoryFlowMetaHumanLipsyncComponent::CanDriveFace(USkeletalMeshComponent* M
 	else if (Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->GetClass() != UStoryFlowMetaHumanAnimInstance::StaticClass())
 		OutReason = FString::Printf(TEXT("Animation instance '%s' already controls the face. Custom integration is required to preserve its animation."), *Mesh->GetAnimInstance()->GetClass()->GetPathName());
 	else if (Mesh->LeaderPoseComponent.IsValid())
-		OutReason = TEXT("The face follows a leader pose component. Custom integration is required before StoryFlow can drive this face.");
+		OutReason = TEXT("The face follows a leader pose component. Custom integration is required before the StoryFlow MetaHuman Lipsync component can drive this face.");
 #if ENGINE_MAJOR_VERSION > 5 || ENGINE_MINOR_VERSION >= 5
 	else if (!Mesh->GetPostProcessAnimBPClassToBeUsed())
 #else
@@ -249,7 +294,7 @@ bool UStoryFlowMetaHumanLipsyncComponent::CanDriveFace(USkeletalMeshComponent* M
 #endif
 		OutReason = TEXT("The face has no effective postprocess animation Blueprint. An assembled MetaHuman RigLogic postprocess is required.");
 	else if (Mesh->GetDisablePostProcessBlueprint())
-		OutReason = TEXT("The facial postprocess animation Blueprint is disabled. Enable the assembled MetaHuman RigLogic postprocess before using StoryFlow.");
+		OutReason = TEXT("The facial postprocess animation Blueprint is disabled. Enable the assembled MetaHuman RigLogic postprocess so the StoryFlow MetaHuman Lipsync component can drive this face.");
 	return OutReason.IsEmpty();
 }
 
@@ -270,32 +315,16 @@ void UStoryFlowMetaHumanLipsyncComponent::RestoreFace()
 	}
 	Face.Reset();
 	OriginalAnimClass = nullptr;
+	LastRigTarget.Reset();
 }
 
 TMap<FName, float> UStoryFlowMetaHumanLipsyncComponent::MapRigControls(const TMap<FName, float>& Weights)
 {
 	TMap<FName, float> Controls;
-	auto Read = [&](const TCHAR* Name) { return FMath::Clamp(Weights.FindRef(FName(Name)), 0.f, 1.f); };
-	auto Set = [&](const TCHAR* Name, float Value) { Controls.Add(FName(FString(TEXT("CTRL_expressions_")) + Name), Value); };
-	Set(TEXT("jawOpen"), Read(TEXT("jawOpen")));
-	for (const TCHAR* Quadrant : {TEXT("UL"), TEXT("UR"), TEXT("DL"), TEXT("DR")})
-	{
-		Set(*(FString(TEXT("mouthFunnel")) + Quadrant), Read(TEXT("mouthFunnel")));
-		Set(*(FString(TEXT("mouthLipsPurse")) + Quadrant), Read(TEXT("mouthPucker")));
-		Set(*(FString(TEXT("mouthLipsTogether")) + Quadrant), Read(TEXT("mouthClose")));
-	}
-	for (const TCHAR* Side : {TEXT("L"), TEXT("R")})
-	{
-		const FString Suffix = FString(Side) == TEXT("L") ? TEXT("Left") : TEXT("Right");
-		Set(*(FString(TEXT("mouthStretch")) + Side), Read(*(TEXT("mouthStretch") + Suffix)));
-		Set(*(FString(TEXT("mouthLowerLipDepress")) + Side), Read(*(TEXT("mouthLowerDown") + Suffix)));
-		Set(*(FString(TEXT("mouthUpperLipRaise")) + Side), Read(*(TEXT("mouthUpperUp") + Suffix)));
-		Set(*(FString(TEXT("mouthCornerPull")) + Side), Read(*(TEXT("mouthSmile") + Suffix)));
-		Set(*(FString(TEXT("mouthLipsPress")) + Side), Read(*(TEXT("mouthPress") + Suffix)));
-		Set(*(FString(TEXT("mouthLowerLipRollIn")) + Side), Read(TEXT("mouthRollLower")));
-	}
-	Set(TEXT("tongueOut"), Read(TEXT("tongueOut")));
-	Set(TEXT("tongueUp"), FMath::Max(Read(TEXT("tongueUp")), Read(TEXT("tongueRaise"))));
+	Controls.Reserve(RigControlSources().Num());
+	auto Read = [&](const FName& Name) { return FMath::Clamp(Weights.FindRef(Name), 0.f, 1.f); };
+	for (const FRigControlSource& Source : RigControlSources())
+		Controls.Add(Source.Control, Source.AlsoInput.IsNone() ? Read(Source.Input) : FMath::Max(Read(Source.Input), Read(Source.AlsoInput)));
 	return Controls;
 }
 
@@ -324,7 +353,15 @@ void UStoryFlowMetaHumanLipsyncComponent::ApplyWeights()
 					Anim->BakedTime = FMath::Clamp(BakedPlaybackTime, 0.f, Sequence->GetPlayLength());
 				}
 			}
-			Anim->RigControls = MapRigControls(GetOutputWeights());
+			// An unchanged pose (a held frame, a paused game) is not mapped and copied again: the anim
+			// instance already holds exactly these controls, and nothing but this component writes them.
+			const TMap<FName, float>& Weights = GetOutputWeights();
+			if (LastRigTarget.Get() != Anim || !LastRigWeights.OrderIndependentCompareEqual(Weights))
+			{
+				Anim->RigControls = MapRigControls(Weights);
+				LastRigWeights = Weights;
+				LastRigTarget = Anim;
+			}
 		}
 }
 
@@ -337,6 +374,7 @@ void UStoryFlowMetaHumanLipsyncComponent::ZeroOwnedMorphs()
 			if (Anim->GetClass() != UStoryFlowMetaHumanAnimInstance::StaticClass()) return;
 			Anim->BakedAnimation = nullptr;
 			Anim->RigControls = MapRigControls({});
+			LastRigTarget.Reset();
 		}
 }
 

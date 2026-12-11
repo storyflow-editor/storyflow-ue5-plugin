@@ -231,6 +231,13 @@ public:
 	 */
 	FString ResolveCharacterTarget(FStoryFlowNode* Node);
 
+	/**
+	 * A Dialogue node's Image, Audio and Character evaluated now: each wired pin's value, else the one picked
+	 * in the node. The character comes back as the record key it resolves to (a wired id or path through
+	 * ResolveCharacterKey, a picked one id-first through ResolveCharacterRef).
+	 */
+	void EvaluateDialogueInputs(FStoryFlowNode* DialogueNode, FString& OutImage, FString& OutAudio, FString& OutCharacter);
+
 private:
 	/** Evaluate an integer comparison (GT, GTE, LT, LTE, EQ) */
 	bool EvaluateIntegerComparison(FStoryFlowNode* Node, EStoryFlowNodeType ComparisonType);
@@ -238,10 +245,10 @@ private:
 	/** Evaluate a float comparison (GT, GTE, LT, LTE, EQ with NearlyEqual) */
 	bool EvaluateFloatComparison(FStoryFlowNode* Node, EStoryFlowNodeType ComparisonType);
 
-	/** Evaluate an intToEnum conversion (integer input clamped into the enum value list as an index) */
+	/** Evaluate an intToEnum conversion (integer input clamped into the enum value list as an index, empty when unwired) */
 	FString EvaluateIntToEnum(FStoryFlowNode* Node);
 
-	/** Evaluate a stringToEnum conversion (exact match passes through, else falls back to the first value) */
+	/** Evaluate a stringToEnum conversion (exact match passes through, else falls back to the first value, empty when unwired) */
 	FString EvaluateStringToEnum(FStoryFlowNode* Node);
 
 	/** Resolve the enum value list an intToEnum/stringToEnum node converts into */

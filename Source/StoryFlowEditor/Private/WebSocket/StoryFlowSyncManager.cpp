@@ -5,9 +5,13 @@
 #include "StoryFlowRuntime.h"
 #include "WebSocket/StoryFlowWebSocketClient.h"
 #include "Import/StoryFlowImporter.h"
+#include "Import/StoryFlowReconcile.h"
 #include "Data/StoryFlowProjectAsset.h"
 #include "Async/Async.h"
 #include "Editor.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Notifications/NotificationManager.h"
+#include "Widgets/Notifications/SNotificationList.h"
 
 FStoryFlowSyncManager::FStoryFlowSyncManager()
 {
@@ -54,6 +58,16 @@ void FStoryFlowSyncManager::HandleMessage(const FString& Type, TSharedPtr<FJsonO
 	if (Type == TEXT("project-updated"))
 	{
 		HandleProjectUpdated(Payload);
+	}
+	else if (Type == TEXT("sync-failed"))
+	{
+		// A sync StoryFlow Editor could not run: its export failed or its files could not be saved
+		FString Reason;
+		if (Payload.IsValid())
+		{
+			Payload->TryGetStringField(TEXT("message"), Reason);
+		}
+		UE_LOG(LogStoryFlow, Error, TEXT("StoryFlow: Sync failed in StoryFlow Editor: %s"), *Reason);
 	}
 }
 
@@ -106,14 +120,24 @@ void FStoryFlowSyncManager::HandleProjectUpdated(const TSharedPtr<FJsonObject>& 
 
 		Self->bImporting = true;
 
-		UStoryFlowProjectAsset* ImportedAsset = UStoryFlowImporter::ImportProject(CapturedBuildDir, CapturedContentPath);
+		FStoryFlowReconcileReport Report;
+		UStoryFlowProjectAsset* ImportedAsset = UStoryFlowImporter::ImportProject(CapturedBuildDir, CapturedContentPath, Report);
 		Self->ProjectAsset.Reset(ImportedAsset);
 
 		Self->bImporting = false;
 
 		if (ImportedAsset)
 		{
+			// The import has logged what it moved, removed and kept, and why it did not, each once
 			UE_LOG(LogStoryFlow, Log, TEXT("StoryFlow: Project synced successfully"));
+			const FString Summary = Report.Summary();
+			if (!Summary.IsEmpty() && FSlateApplication::IsInitialized())
+			{
+				FNotificationInfo Info(FText::FromString(TEXT("StoryFlow Editor project synced")));
+				Info.SubText = FText::FromString(Summary);
+				Info.ExpireDuration = 5.0f;
+				FSlateNotificationManager::Get().AddNotification(Info);
+			}
 			Self->OnSyncComplete.Broadcast(ImportedAsset);
 		}
 		else

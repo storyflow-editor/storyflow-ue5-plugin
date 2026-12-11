@@ -132,8 +132,20 @@ namespace StoryFlowLoopTests
 		{ TEXT("Random Branch whose selected output is unconnected"), TEXT("randomBranch"), TEXT(R"("options":[{"id":"only","weight":1}])"), nullptr },
 		{ TEXT("Random Branch with every weight at zero"), TEXT("randomBranch"), TEXT(R"("options":[{"id":"only","weight":1}])"),
 			[](FScript& Script, const FString& Id) { Script.Edge(TEXT("zero"), TEXT("integer-"), Id, TEXT("integer-only")); } },
+		{ TEXT("Random Branch with every weight below zero"), TEXT("randomBranch"), TEXT(R"("options":[{"id":"only","weight":-1}])"), nullptr },
 		{ TEXT("Switch On Enum with no output for the value"), TEXT("switchOnEnum"), TEXT(R"("variable":"var_Mode","enumValues":["x"])"), nullptr },
+		{ TEXT("Switch on Enum with a value pin and no output for the value"), TEXT("switchOnEnumValue"), TEXT(R"("enumValues":["x"])"),
+			[](FScript& Script, const FString& Id)
+			{
+				Script.Node(Id + TEXT("Mode"), TEXT("getEnum"), TEXT(R"("variable":"var_Mode")"))
+					.Edge(Id + TEXT("Mode"), TEXT("enum-"), Id, TEXT("enum-1"));
+			} },
+		{ TEXT("Switch on Enum with nothing on its value pin"), TEXT("switchOnEnumValue"), TEXT(R"("enumValues":["x"])"), nullptr },
 		{ TEXT("Run Script whose output is unconnected"), TEXT("runScript"), TEXT(R"("script":"empty.json")"), nullptr },
+		// A node set up wrong runs nothing, so it ends the body as an unconnected one does.
+		{ TEXT("Run Script with no script"), TEXT("runScript"), TEXT(""), nullptr },
+		{ TEXT("Run Flow with no flow"), TEXT("runFlow"), TEXT(""), nullptr },
+		{ TEXT("Random Branch with no options"), TEXT("randomBranch"), TEXT(R"("options":[])"), nullptr },
 		{ TEXT("Block Rollback"), TEXT("blockRollback"), TEXT(""), nullptr },
 		{ TEXT("Run Flow into an Entry Flow with nothing after it"), TEXT("runFlow"), TEXT(R"("flowId":"side")"), nullptr },
 		{ TEXT("Branch whose taken output is unconnected"), TEXT("branch"), TEXT(R"("value":true)"), nullptr },
@@ -372,7 +384,7 @@ namespace StoryFlowLoopTests
 
 	/**
 	 * halting: For Each [1, 2, 3] -> Branch(Stop): false -> Set Bool(Stop = true),
-	 * true -> Set Int(Seen = element) -> Run Script with no script selected, where the walk stops.
+	 * true -> Set Int(Seen = element) -> a line, where the walk stops.
 	 * The second element leaves the loop mid-way.
 	 */
 	FScript Halting()
@@ -383,7 +395,7 @@ namespace StoryFlowLoopTests
 			.Node(TEXT("gate"), TEXT("branch"))
 			.Node(TEXT("arm"), TEXT("setBool"), TEXT(R"("variable":"var_Stop","value":true)"))
 			.Node(TEXT("seen"), TEXT("setInt"), TEXT(R"("variable":"var_Seen","isGlobal":true)"))
-			.Node(TEXT("halt"), TEXT("runScript"))
+			.Line(TEXT("halt"))
 			.Edge(TEXT("0"), TEXT(""), TEXT("loop"))
 			.Edge(TEXT("loop"), TEXT("loopBody"), TEXT("gate"))
 			.Edge(TEXT("gate"), TEXT("false"), TEXT("arm"))
@@ -625,7 +637,7 @@ bool FStoryFlowLoopLineInsideBodyTest::RunTest(const FString& Parameters)
 {
 	using namespace StoryFlowLoopTests;
 	// inside: For Each [1, 2] -> Loop Body -> line Item, Completed -> line After. Item.take -> Add To Array(Log, element).
-	// The editor refuses a line inside a For Each body. This plugin has always played one, so an option
+	// Every runtime plays a line inside a For Each body, the StoryFlow Editor's too, so an option
 	// with nothing connected has to keep doing what SelectOption promises: stay on the line. Only a
 	// node's own output finishes the iteration.
 	FFixture F;
@@ -654,6 +666,18 @@ bool FStoryFlowLoopLineInsideBodyTest::RunTest(const FString& Parameters)
 		F.W.Component->SelectOption(TEXT("take"));
 		TestEqual(Run + TEXT("the loop reaches Completed after its last element"), F.State(), FString(TEXT("After log=[1,2] done=0 errors=0")));
 	}
+
+	// Back from the line for the second element returns to the line for the first, and the loop then runs on to
+	// Completed once.
+	F.Start(TEXT("inside"), true);
+	F.W.Component->SelectOption(TEXT("take"));
+	TestEqual(TEXT("rollback: the line for the second element"), F.State(), FString(TEXT("Item log=[1] done=0 errors=0")));
+	TestTrue(TEXT("rollback: Back to the line for the first element"), F.W.Component->GoBack().bOk);
+	TestEqual(TEXT("rollback: Back restores the first element"), F.State(), FString(TEXT("Item log=[] done=0 errors=0")));
+	F.W.Component->SelectOption(TEXT("take"));
+	TestEqual(TEXT("rollback: the loop goes on from the first element"), F.State(), FString(TEXT("Item log=[1] done=0 errors=0")));
+	F.W.Component->SelectOption(TEXT("take"));
+	TestEqual(TEXT("rollback: and reaches Completed once"), F.State(), FString(TEXT("After log=[1,2] done=0 errors=0")));
 	return true;
 }
 
@@ -771,7 +795,7 @@ bool FStoryFlowLoopReplacedPositionTest::RunTest(const FString& Parameters)
 	F.Script(TEXT("halts"), Story(TEXT("halting"), true));
 	F.Script(TEXT("halting"), Halting());
 	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
-	// Every run of halting stops on its Run Script with no script selected.
+	// Every run of halting stops on the line in its loop body.
 
 	for (const bool bRollback : { false, true })
 	{
@@ -985,6 +1009,66 @@ bool FStoryFlowLoopLongTest::RunTest(const FString& Parameters)
 				FString::Printf(TEXT("%s logged=%d last=%d done=%d errors=%d"), *F.Line(), Log.Num(), Log.Num() ? Log.Last() : 0, F.Global(TEXT("Done")), F.Errors->Tags.Num()),
 				FString(TEXT("A logged=700 last=700 done=1 errors=0")));
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowRandomBranchNoWeightTest,
+	"StoryFlow.Walk.RandomBranchWithNoWeightTakesFirstOptionAndOneDraw",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowRandomBranchNoWeightTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// Line A, rollback on so the draws come from the story's own seeded sequence:
+	//   control -> Set Int(Seen = Random) -> Set Int(Last = Random) -> B
+	//   zero, below -> Random Branch whose weights are all 0 or below 0: first -> Set Int(Last = Random) -> B,
+	//   second -> Set Int(Done = 1) -> B
+	// Back restores A with the sequence where it was, so a branch that spends one draw, as the editor's
+	// does, leaves its Set Int the control's second draw.
+	const TCHAR* const Draw = TEXT(R"("value1":0,"value2":1000000000)");
+	FFixture F;
+	FScript Script;
+	Script.Line(TEXT("A"), { TEXT("control"), TEXT("zero"), TEXT("below") }).Line(TEXT("B"))
+		.Node(TEXT("seen"), TEXT("setInt"), TEXT(R"("variable":"var_Seen","isGlobal":true)"))
+		.Node(TEXT("last"), TEXT("setInt"), TEXT(R"("variable":"var_Last","isGlobal":true)"))
+		.Node(TEXT("seenDraw"), TEXT("random"), Draw).Node(TEXT("lastDraw"), TEXT("random"), Draw)
+		.Edge(TEXT("0"), TEXT(""), TEXT("A")).Edge(TEXT("A"), TEXT("control"), TEXT("seen"))
+		.Edge(TEXT("seen"), TEXT("1"), TEXT("last")).Edge(TEXT("last"), TEXT("1"), TEXT("B"))
+		.Edge(TEXT("seenDraw"), TEXT("integer-"), TEXT("seen"), TEXT("integer-2")).Edge(TEXT("lastDraw"), TEXT("integer-"), TEXT("last"), TEXT("integer-2"))
+		.Variable(TEXT("Zero"), TEXT("integer"), TEXT("0"));
+	Script.Node(TEXT("zeroWeight"), TEXT("getInt"), TEXT(R"("variable":"var_Zero")"));
+	for (const TCHAR* Option : { TEXT("zero"), TEXT("below") })
+	{
+		const FString Id = Option;
+		const bool bZero = Id == TEXT("zero");
+		Script.Node(Id, TEXT("randomBranch"), bZero
+				? TEXT(R"("options":[{"id":"first","weight":1},{"id":"second","weight":0}])")
+				: TEXT(R"("options":[{"id":"first","weight":-1},{"id":"second","weight":-3}])"))
+			.Node(Id + TEXT("Last"), TEXT("setInt"), TEXT(R"("variable":"var_Last","isGlobal":true)"))
+			.Node(Id + TEXT("Draw"), TEXT("random"), Draw)
+			.Node(Id + TEXT("Done"), TEXT("setInt"), DoneOne)
+			.Edge(TEXT("A"), Id, Id)
+			.Edge(Id, TEXT("first"), Id + TEXT("Last")).Edge(Id + TEXT("Last"), TEXT("1"), TEXT("B"))
+			.Edge(Id + TEXT("Draw"), TEXT("integer-"), Id + TEXT("Last"), TEXT("integer-2"))
+			.Edge(Id, TEXT("second"), Id + TEXT("Done")).Edge(Id + TEXT("Done"), TEXT("1"), TEXT("B"));
+		if (bZero) { Script.Edge(TEXT("zeroWeight"), TEXT("integer-"), Id, TEXT("integer-first")); }
+	}
+	F.Script(TEXT("draws"), Script);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	F.Start(TEXT("draws"), true);
+	F.W.Component->SelectOption(TEXT("control"));
+	const int32 First = F.Global(TEXT("Seen"));
+	const int32 Second = F.Global(TEXT("Last"));
+	TestNotEqual(TEXT("the control's two draws differ"), First, Second);
+	for (const TCHAR* Option : { TEXT("zero"), TEXT("below") })
+	{
+		const FString Label = FString(Option) + TEXT(": ");
+		TestTrue(Label + TEXT("Back succeeds"), F.W.Component->GoBack().bOk);
+		F.W.Component->SelectOption(Option);
+		TestEqual(Label + TEXT("the first option is taken and the story carries on"), F.State(), FString(TEXT("B log=[] done=0 errors=0")));
+		TestEqual(Label + TEXT("the branch spends one draw"), F.Global(TEXT("Last")), Second);
 	}
 	return true;
 }
@@ -1258,10 +1342,12 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	//   astray:  Run Script(astray), a script whose Start is connected to a node it does not have
 	//   noentry: Run Flow(Lost Road), a flow the script declares with no Entry Flow node
 	//   unknown: Run Flow(ghost), a flow the script does not declare
-	// adrift and astray are also started on their own.
+	//   next:    line B
+	// adrift and astray are also started on their own, and so is lost: Start -> Run Script(nowhere) -> line Unreached.
 	FFixture F;
 	FScript Calls;
-	Calls.Line(TEXT("A"), { TEXT("nopath"), TEXT("noflow"), TEXT("missing"), TEXT("adrift"), TEXT("astray"), TEXT("noentry"), TEXT("unknown") }).Edge(TEXT("0"), TEXT(""), TEXT("A"))
+	Calls.Line(TEXT("A"), { TEXT("nopath"), TEXT("noflow"), TEXT("missing"), TEXT("adrift"), TEXT("astray"), TEXT("noentry"), TEXT("unknown"), TEXT("next") }).Edge(TEXT("0"), TEXT(""), TEXT("A"))
+		.Line(TEXT("B")).Edge(TEXT("A"), TEXT("next"), TEXT("B"))
 		.Node(TEXT("astray"), TEXT("runScript"), TEXT(R"("script":"astray.json")")).Edge(TEXT("A"), TEXT("astray"), TEXT("astray"))
 		.Node(TEXT("noentry"), TEXT("runFlow"), TEXT(R"("flowId":"lost")")).Edge(TEXT("A"), TEXT("noentry"), TEXT("noentry"))
 		.Node(TEXT("unknown"), TEXT("runFlow"), TEXT(R"("flowId":"ghost")")).Edge(TEXT("A"), TEXT("unknown"), TEXT("unknown"))
@@ -1274,7 +1360,11 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	Adrift.Line(TEXT("Unreached"));
 	FScript Astray;
 	Astray.Edge(TEXT("0"), TEXT(""), TEXT("ghost"));
+	FScript Lost;
+	Lost.Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"nowhere.json")")).Edge(TEXT("0"), TEXT(""), TEXT("call"))
+		.Line(TEXT("Unreached")).Edge(TEXT("call"), TEXT("output"), TEXT("Unreached"));
 	F.Script(TEXT("astray"), Astray);
+	F.Script(TEXT("lost"), Lost);
 	F.Script(TEXT("calls"), Calls);
 	F.Script(TEXT("adrift"), Adrift);
 	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
@@ -1283,7 +1373,7 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	AddExpectedError(TEXT("StoryFlow Error: Script not found"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Script's Start node is not connected"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Start node is not connected"), EAutomationExpectedErrorFlags::Contains, 0);
-	AddExpectedError(TEXT("StoryFlow Error: Script is missing a Start node"), EAutomationExpectedErrorFlags::Contains, 0);
+	AddExpectedError(TEXT("StoryFlow Error: Script's Start node connects to missing node"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Start node connects to missing node"), EAutomationExpectedErrorFlags::Contains, 0);
 	AddExpectedError(TEXT("StoryFlow Error: Flow "), EAutomationExpectedErrorFlags::Contains, 0);
 	const auto Reported = [&F](const TCHAR* Option)
@@ -1297,13 +1387,236 @@ bool FStoryFlowWalkCallDiagnosticsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Run Flow with no flow selected reports no error"), Reported(TEXT("noflow")), FString(TEXT("[]")));
 	TestEqual(TEXT("Run Script naming a script the project lacks reports it"), Reported(TEXT("missing")), FString(TEXT("[Script not found: nowhere]")));
 	TestEqual(TEXT("Run Script into a script whose Start is unconnected reports it"), Reported(TEXT("adrift")), FString(TEXT("[Script's Start node is not connected]")));
-	TestEqual(TEXT("Run Script into a script whose Start leads to a missing node reports it"), Reported(TEXT("astray")), FString(TEXT("[Script is missing a Start node]")));
+	TestEqual(TEXT("Run Script into a script whose Start leads to a missing node reports it"), Reported(TEXT("astray")), FString(TEXT("[Script's Start node connects to missing node]")));
 	TestEqual(TEXT("Run Flow into a flow with no Entry Flow node names the flow"), Reported(TEXT("noentry")), FString(TEXT("[Flow \"Lost Road\" not found]")));
 	TestEqual(TEXT("Run Flow into a flow the script does not declare names its id"), Reported(TEXT("unknown")), FString(TEXT("[Flow \"ghost\" not found]")));
+
+	// The call is refused before the called script becomes current, so line A comes back and takes input, the
+	// refused script never starts and A's other options still work
+	for (const TCHAR* Option : { TEXT("adrift"), TEXT("astray") })
+	{
+		Reported(Option);
+		TestEqual(FString::Printf(TEXT("after Run Script into %s, line A is shown again"), Option), F.Line(), FString(TEXT("A")));
+		TestEqual(FString::Printf(TEXT("Run Script into %s never starts it"), Option), F.Calls(Option), 0);
+		F.W.Component->SelectOption(TEXT("next"));
+		TestEqual(FString::Printf(TEXT("after Run Script into %s, line A's other options still work"), Option), F.Line(), FString(TEXT("B")));
+	}
+
+	// The first walk stops on an error before any line is shown. The dialogue ends instead of staying active, where
+	// it would refuse every save load until the game stopped it.
+	const auto Ended = [this, &F](const FString& What)
+	{
+		TestFalse(What + TEXT(" ends the dialogue"), F.W.Component->IsDialogueActive());
+		TestFalse(What + TEXT(", leaving no dialogue active"), F.W.Subsystem->IsDialogueActive());
+	};
 	F.Start(TEXT("astray"), false);
 	TestEqual(TEXT("starting a script whose Start leads to a missing node reports it"), FString::Printf(TEXT("[%s]"), *FString::Join(F.Errors->Tags, TEXT("|"))), FString(TEXT("[Start node connects to missing node]")));
+	Ended(TEXT("starting a script whose Start leads to a missing node"));
 	F.Start(TEXT("adrift"), false);
 	TestEqual(TEXT("starting a script whose Start is unconnected reports it"), FString::Printf(TEXT("[%s]"), *FString::Join(F.Errors->Tags, TEXT("|"))), FString(TEXT("[Start node is not connected]")));
+	Ended(TEXT("starting a script whose Start is unconnected"));
+	F.Start(TEXT("lost"), false);
+	TestEqual(TEXT("starting a script that stops on an error before its first line reports it"), FString::Printf(TEXT("[%s]"), *FString::Join(F.Errors->Tags, TEXT("|"))), FString(TEXT("[Script not found: nowhere]")));
+	Ended(TEXT("starting a script that stops on an error before its first line"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkCalledScriptRunsOutTest,
+	"StoryFlow.Walk.CalledScriptThatRunsOutEndsThere",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkCalledScriptRunsOutTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// sub: Set Int with nothing connected after it. It runs out of connections before it shows a line, so it ends
+	// there, as if nothing were connected after its Run Script.
+	// calls:  line A, Go -> Run Script(sub), Next -> line B. Line A comes back and takes input.
+	// looped: line A, Go -> For Each [1, 2] -> Loop Body -> Run Script(sub), Completed -> line Done. The loop moves on.
+	FFixture F;
+	FScript Sub;
+	Sub.Variable(TEXT("N"), TEXT("integer"), TEXT("0")).Node(TEXT("tick"), TEXT("setInt"), TEXT(R"("variable":"var_N","value":1)")).Edge(TEXT("0"), TEXT(""), TEXT("tick"));
+	FScript Calls;
+	Calls.Line(TEXT("A"), { TEXT("go"), TEXT("next") }).Line(TEXT("B")).Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"sub.json")"))
+		.Edge(TEXT("0"), TEXT(""), TEXT("A")).Edge(TEXT("A"), TEXT("go"), TEXT("call")).Edge(TEXT("A"), TEXT("next"), TEXT("B"));
+	FScript Looped;
+	Looped.Variable(TEXT("Numbers"), TEXT("integer"), TEXT("[1,2]"), IsArray).Line(TEXT("A"), { TEXT("go") }).Line(TEXT("Done")).ForEach(TEXT("loop"), TEXT("Numbers"))
+		.Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"sub.json")"))
+		.Edge(TEXT("0"), TEXT(""), TEXT("A")).Edge(TEXT("A"), TEXT("go"), TEXT("loop")).Edge(TEXT("loop"), TEXT("loopBody"), TEXT("call"))
+		.Edge(TEXT("loop"), TEXT("completed"), TEXT("Done"));
+	F.Script(TEXT("sub"), Sub);
+	F.Script(TEXT("calls"), Calls);
+	F.Script(TEXT("looped"), Looped);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+	UStoryFlowTagAccumulator* Ended = NewObject<UStoryFlowTagAccumulator>(F.W.Component);
+	F.W.Component->OnScriptEnded.AddDynamic(Ended, &UStoryFlowTagAccumulator::OnTag);
+
+	for (const bool bRollback : { false, true })
+	{
+		const FString Mode = bRollback ? TEXT("rollback on: ") : TEXT("rollback off: ");
+		F.Start(TEXT("calls"), bRollback);
+		Ended->Tags.Reset();
+		F.W.Component->SelectOption(TEXT("go"));
+		TestEqual(Mode + TEXT("sub ran"), F.Calls(TEXT("sub")), 1);
+		TestEqual(Mode + TEXT("sub ended where it ran out"), FString::Join(Ended->Tags, TEXT(",")), FString(TEXT("sub")));
+		TestEqual(Mode + TEXT("line A is shown again"), F.Line(), FString(TEXT("A")));
+		F.W.Component->SelectOption(TEXT("next"));
+		TestEqual(Mode + TEXT("line A's other option still works"), F.Line(), FString(TEXT("B")));
+		TestEqual(Mode + TEXT("no error"), F.Errors->Tags.Num(), 0);
+
+		F.Start(TEXT("looped"), bRollback);
+		Ended->Tags.Reset();
+		F.W.Component->SelectOption(TEXT("go"));
+		TestEqual(Mode + TEXT("the loop called sub once per element"), F.Calls(TEXT("sub")), 2);
+		TestEqual(Mode + TEXT("each call ended where sub ran out"), FString::Join(Ended->Tags, TEXT(",")), FString(TEXT("sub,sub")));
+		TestEqual(Mode + TEXT("the loop moved on to Completed"), F.Line(), FString(TEXT("Done")));
+		TestEqual(Mode + TEXT("no error in the loop"), F.Errors->Tags.Num(), 0);
+	}
+	return true;
+}
+
+// ============================================================================
+// Run Flow loops and the flow depth limit
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkRunFlowThroughLineTest,
+	"StoryFlow.Walk.RunFlowLoopThroughLinePassesFlowLimit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkRunFlowThroughLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// menu: line Menu. again -> Run Flow(Start), back onto Menu. side -> Run Flow(Side) -> Entry Flow(Side) with
+	//       nothing after it, so Menu is shown again. on -> line Note, which advances into Run Flow(Side) the same way.
+	// Every Run Flow pushes a flow frame and only an End pops one, so each lap left one behind until the 50-frame
+	// limit stopped the story. A line ends the walk that led to it, and showing it, or showing it again, starts the
+	// count over, so each loop runs 60 laps
+	FFixture F;
+	FScript Menu;
+	Menu.Line(TEXT("Menu"), { TEXT("again"), TEXT("side"), TEXT("on") }).Edge(TEXT("0"), TEXT(""), TEXT("Menu"))
+		.Node(TEXT("back"), TEXT("runFlow"), TEXT(R"("flowId":"start")")).Edge(TEXT("Menu"), TEXT("again"), TEXT("back"))
+		.Node(TEXT("toSide"), TEXT("runFlow"), TEXT(R"("flowId":"side")")).Edge(TEXT("Menu"), TEXT("side"), TEXT("toSide"))
+		.Node(TEXT("entry"), TEXT("entryFlow"), TEXT(R"("flowId":"side")"))
+		.Line(TEXT("Note")).Edge(TEXT("Menu"), TEXT("on"), TEXT("Note"))
+		.Node(TEXT("noteSide"), TEXT("runFlow"), TEXT(R"("flowId":"side")")).Edge(TEXT("Note"), TEXT(""), TEXT("noteSide"));
+	Menu.Flows.Add(TEXT(R"({"id":"side","name":"Side"})"));
+	F.Script(TEXT("menu"), Menu);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	const auto Laps = [&F](const TFunctionRef<void()> Lap)
+	{
+		for (int32 Index = 0; Index < 60; ++Index) { Lap(); }
+		return F.State();
+	};
+	for (const bool bRollback : { false, true })
+	{
+		const FString Run = RunLabel(bRollback);
+		F.Start(TEXT("menu"), bRollback);
+		TestEqual(Run + TEXT("60 laps back to Start through the line"),
+			Laps([&F] { F.W.Component->SelectOption(TEXT("again")); }), FString(TEXT("Menu log=[] done=0 errors=0")));
+		F.Start(TEXT("menu"), bRollback);
+		TestEqual(Run + TEXT("60 laps of an option whose Run Flow ends with nothing after it"),
+			Laps([&F] { F.W.Component->SelectOption(TEXT("side")); }), FString(TEXT("Menu log=[] done=0 errors=0")));
+		F.Start(TEXT("menu"), bRollback);
+		F.W.Component->SelectOption(TEXT("on"));
+		TestEqual(Run + TEXT("60 laps of a line that advances into a Run Flow ending with nothing after it"),
+			Laps([&F] { F.W.Component->AdvanceDialogue(); }), FString(TEXT("Note log=[] done=0 errors=0")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkRunFlowWithoutLineTest,
+	"StoryFlow.Walk.RunFlowLoopWithoutLineStopsAtFlowLimit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkRunFlowWithoutLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// spin: Run Flow(Spin) -> Entry Flow(Spin) -> Run Flow(Spin) and round again, with no line to pause at. This is
+	// the loop the limit is for: it still stops at 50 frames with the error
+	FFixture F;
+	FScript Spin;
+	Spin.Node(TEXT("go"), TEXT("runFlow"), TEXT(R"("flowId":"spin")")).Edge(TEXT("0"), TEXT(""), TEXT("go"))
+		.Node(TEXT("entry"), TEXT("entryFlow"), TEXT(R"("flowId":"spin")"))
+		.Node(TEXT("again"), TEXT("runFlow"), TEXT(R"("flowId":"spin")")).Edge(TEXT("entry"), TEXT(""), TEXT("again"));
+	Spin.Flows.Add(TEXT(R"({"id":"spin","name":"Spin"})"));
+	F.Script(TEXT("spin"), Spin);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+	AddExpectedError(TEXT("StoryFlow Error: Too many nested flows"), EAutomationExpectedErrorFlags::Contains, 2);
+
+	for (const bool bRollback : { false, true })
+	{
+		F.Start(TEXT("spin"), bRollback);
+		TestEqual(RunLabel(bRollback) + TEXT("a Run Flow loop with no line in it stops at the limit"),
+			FString::Join(F.Errors->Tags, TEXT("|")), FString(TEXT("Too many nested flows - possible infinite loop")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkExitFlowAfterLineTest,
+	"StoryFlow.Walk.ExitFlowAfterLineLeavesThroughCallerExit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkExitFlowAfterLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// main: Run Script(sub), its Quit exit into line Quit and its default output into line Normal.
+	// sub: line Inside. leave -> Run Flow(Quit, an exit flow). The line empties the flow stack before the exit is
+	// taken, and an exit flow pushes its frame and ends in one step, so the story leaves through Quit
+	FFixture F;
+	FScript Sub;
+	Sub.Line(TEXT("Inside"), { TEXT("leave") }).Edge(TEXT("0"), TEXT(""), TEXT("Inside"))
+		.Node(TEXT("quit"), TEXT("runFlow"), TEXT(R"("flowId":"quit")")).Edge(TEXT("Inside"), TEXT("leave"), TEXT("quit"));
+	Sub.Flows.Add(TEXT(R"({"id":"quit","name":"Quit","isExit":true})"));
+	FScript Main;
+	Main.Node(TEXT("call"), TEXT("runScript"), TEXT(R"("script":"sub.json")")).Edge(TEXT("0"), TEXT(""), TEXT("call"))
+		.Line(TEXT("Quit")).Line(TEXT("Normal"))
+		.Edge(TEXT("call"), TEXT("exit-quit"), TEXT("Quit")).Edge(TEXT("call"), TEXT("output"), TEXT("Normal"));
+	F.Script(TEXT("main"), Main);
+	F.Script(TEXT("sub"), Sub);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	for (const bool bRollback : { false, true })
+	{
+		const FString Run = RunLabel(bRollback);
+		F.Start(TEXT("main"), bRollback);
+		TestEqual(Run + TEXT("the called script shows its line"), F.Line(), FString(TEXT("Inside")));
+		F.W.Component->SelectOption(TEXT("leave"));
+		TestEqual(Run + TEXT("the exit flow leaves through the caller's Quit route"), F.State(), FString(TEXT("Quit log=[] done=0 errors=0")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryFlowWalkFlowEndingWithoutLineTest,
+	"StoryFlow.Walk.FlowEndingWithoutLinePassesFlowLimit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FStoryFlowWalkFlowEndingWithoutLineTest::RunTest(const FString& Parameters)
+{
+	using namespace StoryFlowLoopTests;
+	// shop: line Shop. buy -> Run Flow(Voice) -> Entry Flow(Voice) -> Set Int(Done = 1) -> Play Audio with nothing
+	// after it, the shape of the example project's purchases. The walk ends without a line and Shop stays up for
+	// the next pick, which starts a new walk, so 60 purchases in a row leave Shop up with no error
+	FFixture F;
+	FScript Shop;
+	Shop.Line(TEXT("Shop"), { TEXT("buy") }).Edge(TEXT("0"), TEXT(""), TEXT("Shop"))
+		.Node(TEXT("voice"), TEXT("runFlow"), TEXT(R"("flowId":"voice")")).Edge(TEXT("Shop"), TEXT("buy"), TEXT("voice"))
+		.Node(TEXT("entry"), TEXT("entryFlow"), TEXT(R"("flowId":"voice")"))
+		.Node(TEXT("count"), TEXT("setInt"), DoneOne).Edge(TEXT("entry"), TEXT(""), TEXT("count"))
+		.Node(TEXT("play"), TEXT("playAudio")).Edge(TEXT("count"), TEXT("1"), TEXT("play"));
+	Shop.Flows.Add(TEXT(R"({"id":"voice","name":"Voice"})"));
+	F.Script(TEXT("shop"), Shop);
+	if (!TestTrue(TEXT("fixture imported"), F.Import())) { return false; }
+
+	for (const bool bRollback : { false, true })
+	{
+		F.Start(TEXT("shop"), bRollback);
+		for (int32 Purchase = 0; Purchase < 60; ++Purchase)
+		{
+			F.W.Component->SelectOption(TEXT("buy"));
+		}
+		TestEqual(RunLabel(bRollback) + TEXT("60 purchases whose flow ends without a line leave the line up with no error"),
+			F.State(), FString(TEXT("Shop log=[] done=1 errors=0")));
+	}
 	return true;
 }
 

@@ -279,6 +279,25 @@ bool FStoryFlowExecutionContext::TryResolveDataAssetBinding(const FStoryFlowNode
 	return true;
 }
 
+namespace StoryFlowExecutionContextPrivate
+{
+	/**
+	 * The key a character has now for Key, a key it had before it moved or was renamed in StoryFlow Editor, through the
+	 * project's CharacterAliases, which warns once a session naming both. Empty when no characters are loaded to find it
+	 * in, when Key is a loaded character's own, so a real character always wins, or when no character of the project moved
+	 * from it.
+	 */
+	FString AliasedCharacterKey(const TMap<FString, FStoryFlowCharacterDef>* Characters, const FString& Key, const FStoryFlowExecutionContext& Context)
+	{
+		if (!Characters || Characters->Contains(Key))
+		{
+			return FString();
+		}
+		const UStoryFlowProjectAsset* Project = Context.Project.Get();
+		return Project ? Project->ResolveCharacterAlias(Key) : FString();
+	}
+}
+
 FString FStoryFlowExecutionContext::ResolveCharacterKeyIn(const TMap<FString, FString>* IdToPath, const TMap<FString, FStoryFlowCharacterDef>* Characters, const FString& IdOrPath, FStoryFlowExecutionContext& WarnLatch)
 {
 	if (IsCharacterIdRef(IdOrPath))
@@ -310,7 +329,11 @@ FString FStoryFlowExecutionContext::ResolveCharacterKeyIn(const TMap<FString, FS
 		// field (via ResolveCharacterRef) or the existing missing-character behavior takes
 		// over, never a crash.
 	}
-	return NormalizeCharacterPath(IdOrPath);
+	// A key a character had before it moved or was renamed in StoryFlow Editor answers the key it has now, when no loaded
+	// character has it: every node lookup, map read and speaker then names the character as it is now
+	const FString Key = NormalizeCharacterPath(IdOrPath);
+	const FString Moved = StoryFlowExecutionContextPrivate::AliasedCharacterKey(Characters, Key, WarnLatch);
+	return Moved.IsEmpty() ? Key : Moved;
 }
 
 FString FStoryFlowExecutionContext::ResolveCharacterKey(const FString& IdOrPath)
@@ -330,6 +353,13 @@ FString FStoryFlowExecutionContext::ResolveCharacterRef(const FString& Character
 		// Dangling or unloaded id (warned once inside ResolveCharacterKey): contract §3 —
 		// the path field is the fall-back.
 	}
+	// A path a character had before it moved or was renamed in StoryFlow Editor answers the key it has now, so a speaker
+	// found through it is recorded under that key, as rollback and lipsync match it
+	const FString Moved = StoryFlowExecutionContextPrivate::AliasedCharacterKey(ExternalCharacters, NormalizeCharacterPath(CharacterPath), *this);
+	if (!Moved.IsEmpty())
+	{
+		return Moved;
+	}
 	// VERBATIM, not normalized: pre-P4 content must flow byte-identically through the path
 	// lane, warnings included (they print the authored spelling, as they always have).
 	return CharacterPath;
@@ -337,8 +367,8 @@ FString FStoryFlowExecutionContext::ResolveCharacterRef(const FString& Character
 
 void FStoryFlowExecutionContext::MaybeWarnCharacterId(const FString& CharacterId, const TCHAR* Reason, const FString& Message)
 {
-	// Id AND reason, like MaybeWarnDataAsset above: an id that is dangling now and unloaded
-	// after a save load names both problems once each.
+	// Id AND reason, like MaybeWarnDataAsset above, so an id already warned for one reason
+	// (dangling, or unloaded: an index entry no record backs) still warns once for the other.
 	const FString Key = CharacterId + TEXT("|") + Reason;
 	if (WarnedCharacterIds.Contains(Key))
 	{
@@ -385,7 +415,7 @@ FStoryFlowVariable* FStoryFlowExecutionContext::FindCharacterVariable(const FStr
 	// be answered here. That is correct for every caller: this function serves the map and
 	// array paths, and the builtins are scalar strings. Builtin-aware access goes through
 	// SetCharacterVariable / GetCharacterVariableValue below.
-	return CharDef->Variables.Find(VariableName);
+	return CharDef->FindVariable(VariableName);
 }
 
 void FStoryFlowExecutionContext::SetCharacterVariable(const FString& CharacterPath, const FString& VariableName, const FStoryFlowVariant& Value)
@@ -416,7 +446,7 @@ void FStoryFlowExecutionContext::SetCharacterVariable(const FString& CharacterPa
 	}
 
 	// Find and set custom variable
-	if (FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
 	{
 		Variable->Value = Value;
 		NotifyStateChanged();
@@ -453,7 +483,7 @@ FStoryFlowVariant FStoryFlowExecutionContext::GetCharacterVariableValue(const FS
 	}
 
 	// Find custom variable
-	if (const FStoryFlowVariable* Variable = CharDef->Variables.Find(VariableName))
+	if (const FStoryFlowVariable* Variable = CharDef->FindVariable(VariableName))
 	{
 		return Variable->Value;
 	}
@@ -503,6 +533,12 @@ int32 FStoryFlowExecutionContext::GetMaxScriptDepth() const
 	const UStoryFlowProjectAsset* Proj = DataAssetStore.SharedState ? DataAssetStore.SharedState->Project.Get() : Project.Get();
 	const int32 Limit = Proj ? Proj->Metadata.MaxScriptNesting : STORYFLOW_MAX_SCRIPT_DEPTH;
 	return Limit >= 1 && Limit <= 100 ? Limit : STORYFLOW_MAX_SCRIPT_DEPTH;
+}
+
+UStoryFlowScriptAsset* FStoryFlowExecutionContext::FindScript(const FString& ScriptPath) const
+{
+	UStoryFlowProjectAsset* Proj = DataAssetStore.SharedState ? DataAssetStore.SharedState->Project.Get() : Project.Get();
+	return Proj ? Proj->GetScriptByPath(ScriptPath) : nullptr;
 }
 
 bool FStoryFlowExecutionContext::PushScript(const FString& ScriptPath, const FString& ReturnNodeId)
@@ -694,7 +730,8 @@ FString FStoryFlowExecutionContext::GetString(const FString& Key, const FString&
 
 FString FStoryFlowExecutionContext::InterpolateVariables(const FString& Text) const
 {
-	TMap<FString, const FStoryFlowVariable*> Roots;
+	// Exact names, as the editor's roots[v.name]: a TMap's default keys ignore case
+	TMap<FString, const FStoryFlowVariable*, FDefaultSetAllocator, TStoryFlowCaseSensitiveKeyFuncs<const FStoryFlowVariable*>> Roots;
 	const auto* Globals = ExternalGlobalVariables ? ExternalGlobalVariables : (Project.IsValid() ? &Project->GlobalVariables : nullptr);
 	if (Globals) { for (const auto& Pair : *Globals) { Roots.Add(Pair.Value.Name, &Pair.Value); Roots.Add(Pair.Value.Id, &Pair.Value); } }
 	for (const auto& Pair : LocalVariables) { Roots.Add(Pair.Value.Name, &Pair.Value); Roots.Add(Pair.Value.Id, &Pair.Value); }
@@ -720,17 +757,22 @@ FString FStoryFlowExecutionContext::InterpolateVariables(const FString& Text) co
 			const FString* Path = CharacterIdToPath ? CharacterIdToPath->Find(Ref) : nullptr;
 			if (!Path) { return false; } Key = *Path;
 		}
-		const auto* Character = ExternalCharacters ? ExternalCharacters->Find(Key) : nullptr;
+		// A key a character had before it moved or was renamed in StoryFlow Editor reads the character as it is now
+		const FString Moved = StoryFlowExecutionContextPrivate::AliasedCharacterKey(ExternalCharacters, Key, *this);
+		const auto* Character = ExternalCharacters ? ExternalCharacters->Find(Moved.IsEmpty() ? Key : Moved) : nullptr;
 		if (!Character) {
 			// Legacy callers can provide a presentation-only speaker without a live ref.
 			if (!Ref.IsEmpty() || !CurrentDialogueState.Character.CharacterPath.IsEmpty()) { return false; }
 			if (Name.Equals(TEXT("name"), ESearchCase::IgnoreCase)) {
 				Out.Type = EStoryFlowVariableType::String; Out.Value.SetString(CurrentDialogueState.Character.Name); return true;
 			}
-			if (const auto* Value = CurrentDialogueState.Character.Variables.Find(Name)) { Out.Type = Value->GetType(); Out.Value = *Value; return true; }
+			for (const auto& Pair : CurrentDialogueState.Character.Variables) {
+				if (Pair.Key.Equals(Name, ESearchCase::CaseSensitive)) { Out.Type = Pair.Value.GetType(); Out.Value = Pair.Value; return true; }
+			}
 			return false;
 		}
-		if (IsCharacterNameBuiltin(Name)) {
+		// The editor lowercases before comparing here, unlike Get and Set Character Variable
+		if (Name.Equals(TEXT("Name"), ESearchCase::IgnoreCase) || IsCharacterNameBuiltin(Name)) {
 			Out.Type = EStoryFlowVariableType::String;
 			Out.Value.SetString(ResolveCharacterName(*Character)); return true;
 		}
@@ -866,9 +908,9 @@ void FStoryFlowExecutionContext::RebuildGlobalNameIndex()
 FStoryFlowVariable* FStoryFlowExecutionContext::FindVariableByName(const FString& VariableName, bool bIsGlobal)
 {
 	RefreshSharedState();
-	TMap<FString, FString>& Index = bIsGlobal ? GlobalVariableNameIndex : LocalVariableNameIndex;
+	auto& Index = bIsGlobal ? GlobalVariableNameIndex : LocalVariableNameIndex;
 
-	// Fast path: O(1) index lookup
+	// Fast path: O(1) index lookup of the exact name
 	if (const FString* FoundId = Index.Find(VariableName))
 	{
 		if (FStoryFlowVariable* Var = FindVariable(*FoundId, bIsGlobal))
@@ -895,19 +937,39 @@ FStoryFlowVariable* FStoryFlowExecutionContext::FindVariableByName(const FString
 
 	if (VarMap)
 	{
-		for (auto& Pair : *VarMap)
+		if (FStoryFlowVariable* Var = FindVariableByNameIn(*VarMap, VariableName))
 		{
-			if (Pair.Value.Name == VariableName)
+			// Repair index entry, which holds exact names only
+			if (Var->Name.Equals(VariableName, ESearchCase::CaseSensitive))
 			{
-				// Repair index entry
-				Index.Add(VariableName, Pair.Key);
-				return &Pair.Value;
+				Index.Add(VariableName, Var->Id);
 			}
+			return Var;
 		}
 	}
 
 	UE_LOG(LogStoryFlow, Warning, TEXT("StoryFlow: Variable '%s' not found by name (bIsGlobal=%s)"),
 		*VariableName, bIsGlobal ? TEXT("true") : TEXT("false"));
+	return nullptr;
+}
+
+FStoryFlowVariable* FStoryFlowExecutionContext::FindVariableByNameIn(TMap<FString, FStoryFlowVariable>& Variables, const FString& VariableName)
+{
+	for (auto& Pair : Variables)
+	{
+		if (Pair.Value.Name.Equals(VariableName, ESearchCase::CaseSensitive))
+		{
+			return &Pair.Value;
+		}
+	}
+	// No exact match: the name in another case, which Blueprint lookups accepted before
+	for (auto& Pair : Variables)
+	{
+		if (Pair.Value.Name.Equals(VariableName, ESearchCase::IgnoreCase))
+		{
+			return &Pair.Value;
+		}
+	}
 	return nullptr;
 }
 

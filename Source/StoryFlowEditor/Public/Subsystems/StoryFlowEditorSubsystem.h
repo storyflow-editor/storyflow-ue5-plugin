@@ -16,7 +16,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStoryFlowDisconnected);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnStoryFlowSyncCompleteDelegate, UStoryFlowProjectAsset*, Project);
 
 /**
- * Editor subsystem for StoryFlow integration
+ * Editor subsystem for the StoryFlow Editor integration
  *
  * Provides live sync with StoryFlow Editor via WebSocket
  */
@@ -64,7 +64,7 @@ public:
 	// ========================================================================
 
 	/**
-	 * Import a StoryFlow project from a build directory
+	 * Import a StoryFlow Editor project from a build directory
 	 * @param BuildDirectory Path to the build directory (containing project.json)
 	 * @param ContentPath Unreal content path for imported assets (default: /Game/StoryFlow)
 	 * @return The imported project asset
