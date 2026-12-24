@@ -50,9 +50,11 @@ jobs:
           # causes a fatal exception. The JSON records ship for ALL platforms regardless of what was
           # installed. Fix: remove any JSON record whose TargetPath DLL doesn't exist on disk.
           # See: CompileScriptModules.cs Build() method, lines ~317-356 in UE source.
-          $engines = "C:\Program Files\Epic Games"
+          # Newer Epic launchers install engines in the user's folder instead of Program Files.
           foreach ($ue in $env:UE_VERSIONS.Trim() -split '\s+') {
-            $dir = "$engines\UE_$ue\Engine\Intermediate\ScriptModules"
+            $engine = "C:\Program Files\Epic Games\UE_$ue"
+            if (!(Test-Path $engine)) { $engine = "$env:USERPROFILE\Epic Games\UE_$ue" }
+            $dir = "$engine\Engine\Intermediate\ScriptModules"
             if (!(Test-Path $dir)) { continue }
             Get-ChildItem "$dir\*.json" | ForEach-Object {
               try {
@@ -104,7 +106,9 @@ jobs:
             $failed = $true
           }
           foreach ($ue in $env:UE_VERSIONS.Trim() -split '\s+') {
-            if (!(Test-Path "C:\Program Files\Epic Games\UE_$ue\Engine\Binaries\Linux")) {
+            $engine = "C:\Program Files\Epic Games\UE_$ue"
+            if (!(Test-Path $engine)) { $engine = "$env:USERPROFILE\Epic Games\UE_$ue" }
+            if (!(Test-Path "$engine\Engine\Binaries\Linux")) {
               Write-Host "::error::UE $ue has no Linux Target Support installed (Epic launcher > engine options)."
               $failed = $true
             }
@@ -114,16 +118,18 @@ jobs:
       - name: Build plugin for all UE versions
         shell: cmd
         run: |
+          setlocal EnableDelayedExpansion
           set PLUGIN=%GITHUB_WORKSPACE%\StoryFlowPlugin.uplugin
           set OUTPUT=%GITHUB_WORKSPACE%\BuildOutput
-          set ENGINES=C:\Program Files\Epic Games
 
           for %%V in (%UE_VERSIONS%) do (
             echo Building for UE %%V targeting %TARGET_PLATFORMS%...
             if exist "%OUTPUT%\StoryFlowPlugin_%%V" rmdir /s /q "%OUTPUT%\StoryFlowPlugin_%%V"
-            call "%ENGINES%\UE_%%V\Engine\Build\BatchFiles\RunUAT.bat" BuildPlugin -Plugin="%PLUGIN%" -Package="%OUTPUT%\StoryFlowPlugin_%%V" -TargetPlatforms=%TARGET_PLATFORMS% -Rocket
+            set "ENGINE=C:\Program Files\Epic Games\UE_%%V"
+            if not exist "!ENGINE!" set "ENGINE=%USERPROFILE%\Epic Games\UE_%%V"
+            call "!ENGINE!\Engine\Build\BatchFiles\RunUAT.bat" BuildPlugin -Plugin="%PLUGIN%" -Package="%OUTPUT%\StoryFlowPlugin_%%V" -TargetPlatforms=%TARGET_PLATFORMS% -Rocket
             if errorlevel 1 (
-              echo [FAILED] UE %%V build failed!
+              echo [FAILED] UE %%V build failed.
               exit /b 1
             )
             echo [OK] UE %%V build succeeded.
