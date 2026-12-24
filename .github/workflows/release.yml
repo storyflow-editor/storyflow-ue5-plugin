@@ -3,8 +3,21 @@ name: Release
 on:
   release:
     types: [published]
+  # Builds more engine versions for a release that is already out, from its tag,
+  # and adds their zips to it. No changelog PR and no version bump.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, such as v2.0.0
+        required: true
+      ue_versions:
+        description: Unreal Engine versions to build, separated by spaces
+        required: true
+        default: "5.9"
 
 env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  UE_VERSIONS: ${{ inputs.ue_versions || '5.3 5.4 5.5 5.6 5.7 5.8 5.9' }}
   # Platforms baked into every zip. Set to "Win64+Linux" ONLY after the runner
   # has (a) Linux Target Support installed for every engine version below and
   # (b) Epic's Linux cross-compile toolchain installed (LINUX_MULTIARCH_ROOT
@@ -18,12 +31,14 @@ jobs:
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Get version from tag
         id: version
         shell: powershell
         run: |
-          $version = "${{ github.ref_name }}" -replace '^v', ''
+          $version = $env:RELEASE_TAG -replace '^v', ''
           echo "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Remove stale AutomationTool script module records
@@ -36,7 +51,7 @@ jobs:
           # installed. Fix: remove any JSON record whose TargetPath DLL doesn't exist on disk.
           # See: CompileScriptModules.cs Build() method, lines ~317-356 in UE source.
           $engines = "C:\Program Files\Epic Games"
-          foreach ($ue in @("5.3", "5.4", "5.5", "5.6", "5.7", "5.8")) {
+          foreach ($ue in $env:UE_VERSIONS.Trim() -split '\s+') {
             $dir = "$engines\UE_$ue\Engine\Intermediate\ScriptModules"
             if (!(Test-Path $dir)) { continue }
             Get-ChildItem "$dir\*.json" | ForEach-Object {
@@ -88,7 +103,7 @@ jobs:
             Write-Host "::error::LINUX_MULTIARCH_ROOT is not set or missing on this runner. Install Epic's Linux cross-compile toolchain."
             $failed = $true
           }
-          foreach ($ue in @("5.3", "5.4", "5.5", "5.6", "5.7", "5.8")) {
+          foreach ($ue in $env:UE_VERSIONS.Trim() -split '\s+') {
             if (!(Test-Path "C:\Program Files\Epic Games\UE_$ue\Engine\Binaries\Linux")) {
               Write-Host "::error::UE $ue has no Linux Target Support installed (Epic launcher > engine options)."
               $failed = $true
@@ -103,7 +118,7 @@ jobs:
           set OUTPUT=%GITHUB_WORKSPACE%\BuildOutput
           set ENGINES=C:\Program Files\Epic Games
 
-          for %%V in (5.3 5.4 5.5 5.6 5.7 5.8) do (
+          for %%V in (%UE_VERSIONS%) do (
             echo Building for UE %%V targeting %TARGET_PLATFORMS%...
             if exist "%OUTPUT%\StoryFlowPlugin_%%V" rmdir /s /q "%OUTPUT%\StoryFlowPlugin_%%V"
             call "%ENGINES%\UE_%%V\Engine\Build\BatchFiles\RunUAT.bat" BuildPlugin -Plugin="%PLUGIN%" -Package="%OUTPUT%\StoryFlowPlugin_%%V" -TargetPlatforms=%TARGET_PLATFORMS% -Rocket
@@ -127,7 +142,7 @@ jobs:
         shell: powershell
         run: |
           $version = "${{ steps.version.outputs.version }}"
-          foreach ($ue in @("5.3", "5.4", "5.5", "5.6", "5.7", "5.8")) {
+          foreach ($ue in $env:UE_VERSIONS.Trim() -split '\s+') {
             $src = "BuildOutput\StoryFlowPlugin_$ue"
             $zip = "StoryFlow-Plugin-v$version-UE$ue.zip"
             if (Test-Path $src) {
@@ -166,7 +181,7 @@ jobs:
         shell: powershell
         run: |
           $version = "${{ steps.version.outputs.version }}"
-          foreach ($ue in @("5.3", "5.4", "5.5", "5.6", "5.7", "5.8")) {
+          foreach ($ue in $env:UE_VERSIONS.Trim() -split '\s+') {
             $zip = "StoryFlow-Plugin-v$version-UE$ue.zip"
             aws s3 cp $zip "s3://${{ secrets.R2_BUCKET_NAME }}/ue5/$version/$zip" --endpoint-url "https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           }
@@ -178,8 +193,8 @@ jobs:
         shell: powershell
         run: |
           $version = "${{ steps.version.outputs.version }}"
-          foreach ($ue in @("5.3", "5.4", "5.5", "5.6", "5.7", "5.8")) {
-            gh release upload ${{ github.ref_name }} "StoryFlow-Plugin-v$version-UE$ue.zip" --clobber
+          foreach ($ue in $env:UE_VERSIONS.Trim() -split '\s+') {
+            gh release upload $env:RELEASE_TAG "StoryFlow-Plugin-v$version-UE$ue.zip" --clobber
           }
         env:
           GH_TOKEN: ${{ github.token }}
@@ -192,11 +207,12 @@ jobs:
     steps:
       - name: Download one release zip and extract it the way a user would
         run: |
-          gh release download ${{ github.ref_name }} \
+          read -r UE _ <<< "$UE_VERSIONS"
+          gh release download "$RELEASE_TAG" \
             --repo ${{ github.repository }} \
-            --pattern "*-UE5.3.zip" \
+            --pattern "*-UE$UE.zip" \
             --dir .
-          ZIP=$(ls *-UE5.3.zip)
+          ZIP=$(ls *-UE$UE.zip)
           unzip -q "$ZIP" -d extracted
           if [ ! -f "extracted/StoryFlowPlugin/StoryFlowPlugin.uplugin" ]; then
             echo "::error::$ZIP did not extract to StoryFlowPlugin/StoryFlowPlugin.uplugin on Linux."
@@ -209,6 +225,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   changelog:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     needs: build
     steps:
@@ -254,6 +271,7 @@ jobs:
           GH_TOKEN: ${{ secrets.WEB_REPO_PAT }}
 
   bump-version:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     needs: build
     steps:
